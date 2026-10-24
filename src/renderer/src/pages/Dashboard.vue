@@ -14,6 +14,8 @@ const health = ref(null)
 const summary = ref(null)
 const busy = ref(false)
 const lastCheck = ref('')
+/** 技术细节默认折叠：平时不需要看，展开会淹没"能不能开工"的信息 */
+const showTech = ref(false)
 
 const db = computed(() => health.value?.database || {})
 const data = computed(() => health.value?.data || {})
@@ -79,52 +81,47 @@ onMounted(refresh)
 
 <template>
   <div class="page">
-    <div class="panel block">
+    <!-- 1. 今日营业：老板/收银员每天最关心的数字，放最上面 -->
+    <div class="panel">
       <div class="row">
-        <h3>运行自检</h3>
-        <span v-if="lastCheck" class="muted">上次检查 {{ lastCheck }}</span>
+        <h3>今日营业</h3>
         <div class="grow"></div>
-        <button class="btn sm" :disabled="busy" @click="refresh">{{ busy ? '检查中…' : '重新检查' }}</button>
+        <button class="btn sm" :disabled="busy" @click="refresh">{{ busy ? '检查中…' : '刷新' }}</button>
+        <span v-if="lastCheck" class="muted tiny">上次 {{ lastCheck }}</span>
       </div>
+      <div class="cards">
+        <div class="stat">
+          <div class="stat-value">{{ summary?.totals?.order_count ?? 0 }}</div>
+          <div class="muted small">开单数</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value green">¥{{ ((summary?.totals?.paid_amount || 0) / 100).toFixed(2) }}</div>
+          <div class="muted small">已收金额</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value">{{ summary?.totals?.pending_count ?? 0 }}</div>
+          <div class="muted small">待支付</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value">{{ summary?.totals?.cancelled_count ?? 0 }}</div>
+          <div class="muted small">已作废</div>
+        </div>
+      </div>
+    </div>
 
+    <!-- 2. 系统状态：营业前扫一眼就知道能不能开工 -->
+    <div class="panel">
+      <h3>系统状态</h3>
       <div class="kv-grid">
         <div class="kv">
           <span class="muted">运行模式</span>
-          <strong>{{ session.appInfo?.dev ? '开发' : '生产' }}</strong>
-        </div>
-        <div class="kv">
-          <span class="muted">SQLite 驱动</span>
-          <strong>{{ db.driver || '-' }}</strong>
-        </div>
-        <div class="kv">
-          <span class="muted">SQLite 版本</span>
-          <strong>{{ db.version || '-' }}</strong>
-        </div>
-        <div class="kv">
-          <span class="muted">WAL 模式</span>
-          <strong>{{ db.journal || '-' }}</strong>
-        </div>
-        <div class="kv">
-          <span class="muted">外键约束</span>
-          <strong>{{ db.foreignKeys ? '已开启' : '未开启' }}</strong>
-        </div>
-        <div class="kv">
-          <span class="muted">数据库版本</span>
-          <strong>v{{ health?.migrations?.current ?? '-' }}</strong>
-        </div>
-        <div class="kv">
-          <span class="muted">本机 IP</span>
-          <strong class="mono">{{ session.appInfo?.net?.localIPv4 }}</strong>
-        </div>
-        <div class="kv">
-          <span class="muted">Node / Electron</span>
-          <strong class="mono">
-            {{ session.appInfo?.platform?.node }} / {{ session.appInfo?.platform?.electron || '-' }}
+          <strong>
+            <span class="tag" :class="session.isDevMode ? 'orange' : 'green'">{{ session.appModeText }}</span>
           </strong>
         </div>
         <div class="kv">
           <span class="muted">磁盘剩余</span>
-          <strong :class="{ danger: runtime.diskFreeMB != null && runtime.diskFreeMB < 200 }">
+          <strong :class="{ 'danger-text': runtime.diskFreeMB != null && runtime.diskFreeMB < 200 }">
             {{ runtime.diskFreeMB != null ? `${runtime.diskFreeMB} MB` : '-' }}
           </strong>
         </div>
@@ -153,133 +150,139 @@ onMounted(refresh)
         </div>
       </div>
 
-      <div class="row ops">
+      <div v-if="problems.length" class="note err">
+        <div>
+          <div v-for="(p, i) in problems" :key="i">⚠ {{ p }}</div>
+        </div>
+      </div>
+      <div v-else class="note ok"><span>✓ 未发现阻塞性问题</span></div>
+    </div>
+
+    <!-- 3. 运维工具：现场出问题时用 -->
+    <div class="panel">
+      <h3>运维工具</h3>
+      <div class="row wrap">
         <span class="muted small">
-          现场出问题时：先点「导出诊断信息」，把生成的 txt 发过来即可定位
+          出问题时先「导出诊断信息」，把生成的 txt 发过来即可定位；换机器前先「备份数据库」。
         </span>
         <div class="grow"></div>
         <button class="btn sm" :disabled="busy" @click="exportDiagnostics">导出诊断信息</button>
         <button class="btn sm" :disabled="busy" @click="backupDatabase">备份数据库</button>
       </div>
-
-      <div v-if="problems.length" class="alert">
-        <div v-for="(p, i) in problems" :key="i">⚠ {{ p }}</div>
-      </div>
-      <div v-else class="alert ok">✓ 未发现阻塞性问题</div>
     </div>
 
-    <div class="panel block">
-      <h3>本机资料</h3>
-      <div class="cards">
-        <div v-for="s in stats" :key="s.label" class="stat">
-          <div class="stat-value">{{ s.value ?? '-' }}</div>
-          <div class="muted">{{ s.label }}</div>
-        </div>
-      </div>
-    </div>
+    <!-- 4. 技术细节：平时不需要看，折叠起来保持界面干净 -->
+    <div class="panel">
+      <button class="fold-head" @click="showTech = !showTech">
+        <h3>技术细节</h3>
+        <span class="muted small">本机资料 · 数据库 · 运行环境</span>
+        <div class="grow"></div>
+        <span class="muted small">{{ showTech ? '收起 ▴' : '展开 ▾' }}</span>
+      </button>
 
-    <div class="panel block">
-      <h3>今日营业</h3>
-      <div class="cards">
-        <div class="stat">
-          <div class="stat-value">{{ summary?.totals?.order_count ?? 0 }}</div>
-          <div class="muted">开单数</div>
+      <template v-if="showTech">
+        <h4>本机资料</h4>
+        <div class="cards">
+          <div v-for="s in stats" :key="s.label" class="stat">
+            <div class="stat-value">{{ s.value ?? '-' }}</div>
+            <div class="muted small">{{ s.label }}</div>
+          </div>
         </div>
-        <div class="stat">
-          <div class="stat-value green">¥{{ ((summary?.totals?.paid_amount || 0) / 100).toFixed(2) }}</div>
-          <div class="muted">已收金额</div>
-        </div>
-        <div class="stat">
-          <div class="stat-value">{{ summary?.totals?.pending_count ?? 0 }}</div>
-          <div class="muted">待支付</div>
-        </div>
-        <div class="stat">
-          <div class="stat-value">{{ summary?.totals?.cancelled_count ?? 0 }}</div>
-          <div class="muted">已作废</div>
-        </div>
-      </div>
-    </div>
 
-    <div class="panel block">
-      <h3>数据库表</h3>
-      <div class="tables">
-        <span v-for="t in db.tables || []" :key="t" class="tag">{{ t }}</span>
-      </div>
-      <p class="muted small mono">{{ db.file }}</p>
+        <h4>运行环境</h4>
+        <div class="kv-grid">
+          <div class="kv">
+            <span class="muted">SQLite 驱动</span>
+            <strong class="mono">{{ db.driver || '-' }}</strong>
+          </div>
+          <div class="kv">
+            <span class="muted">SQLite 版本</span>
+            <strong class="mono">{{ db.version || '-' }}</strong>
+          </div>
+          <div class="kv">
+            <span class="muted">日志模式</span>
+            <strong class="mono">{{ db.journal || '-' }}</strong>
+          </div>
+          <div class="kv">
+            <span class="muted">外键约束</span>
+            <strong>{{ db.foreignKeys ? '已开启' : '未开启' }}</strong>
+          </div>
+          <div class="kv">
+            <span class="muted">结构版本</span>
+            <strong>v{{ health?.migrations?.current ?? '-' }}</strong>
+          </div>
+          <div class="kv">
+            <span class="muted">本机 IP</span>
+            <strong class="mono">{{ session.appInfo?.net?.localIPv4 }}</strong>
+          </div>
+          <div class="kv">
+            <span class="muted">Node / Electron</span>
+            <strong class="mono">
+              {{ session.appInfo?.platform?.node }} / {{ session.appInfo?.platform?.electron || '-' }}
+            </strong>
+          </div>
+        </div>
+
+        <h4>数据库</h4>
+        <div class="tables">
+          <span v-for="t in db.tables || []" :key="t" class="tag">{{ t }}</span>
+        </div>
+        <p class="muted small mono">{{ db.file }}</p>
+      </template>
     </div>
   </div>
 </template>
 
 <style scoped>
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.block {
-  padding: 16px;
-}
-h3 {
-  margin: 0 0 12px;
-  font-size: 15px;
-}
+/* 页面骨架与 .panel/.kv/.tag/.note 的通用样式来自全局令牌，这里只留本页特有的卡片网格 */
 .kv-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .kv {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  background: #fafbfc;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--c-subtle);
   border-radius: var(--radius);
 }
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: var(--sp-3);
 }
 .stat {
-  padding: 12px;
-  background: #fafbfc;
+  padding: var(--sp-3);
+  background: var(--c-subtle);
   border-radius: var(--radius);
   text-align: center;
 }
 .stat-value {
-  font-size: 22px;
+  font-size: var(--fs-xl);
   font-weight: 700;
 }
 .stat-value.green {
   color: var(--c-success);
 }
-.alert {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  background: #fdf3e3;
-  color: var(--c-warn);
-  font-size: 13px;
-}
-.alert.ok {
-  background: #e6f6ee;
-  color: var(--c-success);
-}
 .tables {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
 }
-.small {
-  font-size: 12px;
+/* 折叠标题：点标题整行都能展开/收起 */
+.fold-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
 }
-.ops {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--c-border);
-}
-.danger {
-  color: var(--c-danger);
+.note {
+  margin-top: var(--sp-3);
 }
 </style>

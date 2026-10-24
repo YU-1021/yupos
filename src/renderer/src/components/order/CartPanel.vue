@@ -243,7 +243,7 @@ const qtyTotal = computed(() => liveRows.value.reduce((s, r) => s + (Number(r.qt
 .cart-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   min-height: 0;
   flex: 1;
 }
@@ -253,10 +253,10 @@ const qtyTotal = computed(() => liveRows.value.reduce((s, r) => s + (Number(r.qt
   overflow: auto;
 }
 .cart tr.addition td {
-  background: #fff8ef;
+  background: var(--c-row-add);
 }
 .cart tr.draft td {
-  background: #f4f8ff;
+  background: var(--c-primary-dim);
 }
 .cart tr.voided td {
   opacity: 0.5;
@@ -270,19 +270,19 @@ const qtyTotal = computed(() => liveRows.value.reduce((s, r) => s + (Number(r.qt
 .remark {
   border: 1px dashed var(--c-border);
   border-radius: 4px;
-  padding: 3px 6px;
+  padding: var(--sp-1) var(--sp-2);
   font-size: 12px;
   width: 100%;
   margin-top: 4px;
 }
 .qty {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   align-items: center;
 }
 .empty-cell {
   text-align: center;
-  padding: 24px;
+  padding: var(--sp-6);
   color: var(--c-text-dim);
 }
 .voided-fold {
@@ -292,21 +292,21 @@ const qtyTotal = computed(() => liveRows.value.reduce((s, r) => s + (Number(r.qt
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   background: transparent;
   border: none;
-  padding: 6px 4px;
+  padding: var(--sp-2) var(--sp-1);
 }
 .voided-table {
-  background: #fdf7f6;
+  background: var(--c-row-void);
   border-radius: var(--radius);
 }
 .cart-foot {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--sp-2);
   border-top: 1px solid var(--c-border);
-  padding-top: 8px;
+  padding-top: var(--sp-2);
 }
 .total {
   font-size: 24px;

@@ -293,7 +293,7 @@ onMounted(loadAll)
               <option :value="0">停售</option>
             </select>
           </div>
-          <div class="field span2">
+          <div class="field span-2">
             <label>备注</label>
             <input v-model="dishForm.remark" />
           </div>
@@ -309,33 +309,25 @@ onMounted(loadAll)
 </template>
 
 <style scoped>
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.panel {
-  padding: 14px;
-}
-h3 {
-  margin: 0;
-  font-size: 15px;
-}
+/* 页面骨架、.panel、.field、.form-grid、h3/h4、.small 来自全局令牌 */
 .cat-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
 }
 .cat {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
   cursor: pointer;
-  background: #fff;
+  background: var(--c-panel);
+}
+.cat:hover {
+  border-color: var(--c-primary);
 }
 .cat.active {
   border-color: var(--c-primary);
@@ -344,7 +336,7 @@ h3 {
 .mini {
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  padding: 6px 10px;
+  padding: var(--sp-2) var(--sp-3);
   width: 160px;
 }
 .modal {
@@ -359,26 +351,12 @@ h3 {
   width: min(680px, 92vw);
   max-height: 88vh;
   overflow: auto;
-  padding: 18px;
+  padding: var(--sp-5);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-4);
 }
-.form-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-.span2 {
-  grid-column: span 2;
-}
-.field input,
-.field select {
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius);
-  padding: 7px 10px;
-}
-.small {
-  font-size: 12px;
+.modal-body h4 {
+  margin-top: 0;
 }
 </style>

@@ -128,9 +128,9 @@ function go(name) {
 }
 .brand {
   display: flex;
-  gap: 10px;
+  gap: var(--sp-3);
   align-items: center;
-  padding: 16px 14px;
+  padding: var(--sp-4) var(--sp-4);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .logo {
@@ -138,13 +138,13 @@ function go(name) {
   height: 32px;
   border-radius: 8px;
   background: var(--c-primary);
-  color: #fff;
+  color: var(--c-panel);
   display: grid;
   place-items: center;
   font-weight: 700;
 }
 .brand-name {
-  color: #fff;
+  color: var(--c-panel);
   font-weight: 600;
 }
 .brand-sub {
@@ -152,17 +152,17 @@ function go(name) {
   opacity: 0.6;
 }
 nav {
-  padding: 8px;
+  padding: var(--sp-2);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-1);
   flex: 1;
 }
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-3);
   border: none;
   background: transparent;
   color: var(--c-side-text);
@@ -171,11 +171,11 @@ nav {
 }
 .nav-item:hover {
   background: rgba(255, 255, 255, 0.06);
-  color: #fff;
+  color: var(--c-panel);
 }
 .nav-item.active {
   background: var(--c-primary);
-  color: #fff;
+  color: var(--c-panel);
 }
 .nav-icon {
   width: 18px;
@@ -183,7 +183,7 @@ nav {
   opacity: 0.9;
 }
 .side-foot {
-  padding: 12px 14px;
+  padding: var(--sp-3) var(--sp-4);
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   font-size: 12px;
 }
@@ -191,15 +191,15 @@ nav {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #6b7684;
+  background: var(--c-dot-off);
   display: inline-block;
 }
 .dot.ok {
-  background: #22c55e;
+  background: var(--c-dot-on);
 }
 /* 模拟模式用橙色警示：与生产模式必须一眼可分 */
 .dot.dev {
-  background: #f59e0b;
+  background: var(--c-dot-dev);
 }
 .tiny {
   font-size: 11px;
@@ -209,11 +209,11 @@ nav {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 12px;
-  gap: 12px;
+  padding: var(--sp-3);
+  gap: var(--sp-3);
 }
 .topbar {
-  padding: 10px 14px;
+  padding: var(--sp-3) var(--sp-4);
   display: flex;
   align-items: center;
 }
@@ -228,15 +228,15 @@ nav {
   bottom: 18px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   z-index: 999;
   max-width: 380px;
 }
 .toast {
-  padding: 10px 14px;
+  padding: var(--sp-3) var(--sp-4);
   border-radius: var(--radius);
-  background: #333c4a;
-  color: #fff;
+  background: var(--c-side-bg);
+  color: var(--c-panel);
   box-shadow: 0 6px 18px rgba(16, 24, 40, 0.18);
   cursor: pointer;
   font-size: 13px;

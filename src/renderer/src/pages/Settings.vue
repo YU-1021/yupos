@@ -198,61 +198,10 @@ onMounted(async () => {
 
 <template>
   <div class="page">
-    <!-- 运行模式：生产 / 模拟。唯一开关，决定"用不用真实打印机与真实支付" -->
-    <div class="panel mode-panel" :class="appMode.mode">
-      <div class="row">
-        <h3>运行模式</h3>
-        <span class="tag" :class="appMode.mode === 'dev' ? 'orange' : 'green'">{{ appMode.modeText }}</span>
-        <div class="grow"></div>
-        <div class="mode-switch">
-          <button
-            class="mode-btn"
-            :class="{ on: appMode.mode === 'prod' }"
-            :disabled="busy"
-            @click="switchMode('prod')"
-          >
-            生产模式
-          </button>
-          <button
-            class="mode-btn"
-            :class="{ on: appMode.mode === 'dev' }"
-            :disabled="busy"
-            @click="switchMode('dev')"
-          >
-            模拟模式
-          </button>
-        </div>
-      </div>
-
-      <div class="mode-detail">
-        <div class="kv">
-          <span class="muted">打印</span>
-          <strong>{{ appMode.simulate ? '写成桌面 txt（不送打印机）' : '送真实打印机' }}</strong>
-        </div>
-        <div class="kv">
-          <span class="muted">微信收款</span>
-          <strong>{{ appMode.mock ? '本地模拟（不产生真实扣款）' : '真实商户（会真实扣款）' }}</strong>
-        </div>
-      </div>
-
-      <div class="mode-tip" :class="{ warn: appMode.mode === 'dev' }">
-        <template v-if="appMode.mode === 'dev'">
-          模拟模式适合培训与流程演练：不会真实扣款、不会出纸。切换后立即生效。
-        </template>
-        <template v-else>
-          生产模式用于正式营业：收款会真实扣款、小票会真实出纸。请确认打印机与微信商户号已配置好。
-        </template>
-        <br />
-        <span class="muted">
-          两种模式**共用同一份数据**：菜单、订单、操作员完全相同，切换模式不会看不到历史单。
-        </span>
-      </div>
-    </div>
-
     <div class="cols">
       <div class="panel">
         <h3>门店信息</h3>
-        <div class="form">
+        <div class="form-grid">
           <div class="field">
             <label>门店名称</label>
             <input v-model="form['app.shopName']" />
@@ -271,8 +220,8 @@ onMounted(async () => {
           </div>
         </div>
 
-        <h3 style="margin-top: 16px">小票与厨房单</h3>
-        <div class="form">
+        <h4>小票与厨房单</h4>
+        <div class="form-grid">
           <div class="field">
             <label>小票标题</label>
             <input v-model="form['receipt.title']" />
@@ -307,9 +256,9 @@ onMounted(async () => {
 
       <div class="panel">
         <h3>微信支付（商户版 v2）</h3>
-        <div class="banner" :class="appMode.mock ? 'warn' : form['pay.wxpay.appid'] ? 'ok' : ''">
+        <div class="note" :class="appMode.mock ? 'warn' : form['pay.wxpay.appid'] ? 'ok' : 'err'">
           <span v-if="appMode.mock">
-            当前是模拟模式（由顶部「运行模式」决定），不会产生真实扣款。下面的商户号配置在切到生产模式后才会真正使用。
+            当前是模拟模式，不会产生真实扣款。下面的商户号配置在切到生产模式后才会真正使用。
           </span>
           <span v-else-if="form['pay.wxpay.appid']">
             已配置 appid={{ form['pay.wxpay.appid'] }}，密钥{{ meta.hasApiKey ? '已保存' : '未设置' }}。
@@ -317,7 +266,28 @@ onMounted(async () => {
           <span v-else>尚未配置，付款码支付与静态码出码均不可用。</span>
         </div>
 
-        <div class="form">
+        <div class="form-grid">
+          <!-- 运行模式：决定打印与支付是否动真格。放在这里（支付配置旁）而不是页面顶部 -->
+          <div class="field">
+            <label>运行模式</label>
+            <div class="row">
+              <div class="switch">
+                <button :class="{ on: appMode.mode === 'prod' }" :disabled="busy" @click="switchMode('prod')">
+                  生产模式
+                </button>
+                <button :class="{ on: appMode.mode === 'dev' }" :disabled="busy" @click="switchMode('dev')">
+                  模拟模式
+                </button>
+              </div>
+              <span class="tag" :class="appMode.mode === 'dev' ? 'orange' : 'green'">{{ appMode.modeText }}</span>
+            </div>
+            <span class="faint tiny">
+              {{ appMode.simulate ? '打印：写成桌面 txt' : '打印：送真实打印机' }} ·
+              {{ appMode.mock ? '收款：本地模拟，不扣款' : '收款：真实商户，会扣款' }} ·
+              两种模式共用同一份数据（菜单/订单/操作员相同）
+            </span>
+          </div>
+
           <div class="field">
             <label>收款模式</label>
             <select v-model="form['pay.defaultMode']">
@@ -443,122 +413,29 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
+/* 页面骨架、.panel、.field、.form-grid、.note、.switch、.tag、h3/h4 全部来自全局设计令牌，
+   这里只留本页特有的两栏比例与操作员区布局 */
 .cols {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
   align-items: start;
 }
-.panel {
-  padding: 14px;
+.note {
+  margin-bottom: var(--sp-3);
 }
-h3 {
-  margin: 0 0 10px;
-  font-size: 15px;
-}
-h4 {
-  margin: 0;
-  font-size: 14px;
-}
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.field input,
-.field select {
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius);
-  padding: 7px 10px;
-}
-.banner {
-  padding: 8px 10px;
-  border-radius: var(--radius);
-  background: #fdecea;
-  color: var(--c-danger);
-  font-size: 13px;
-  margin-bottom: 10px;
-}
-/* 运行模式面板：一眼看清现在是不是"动真格" */
-.mode-panel {
-  border-width: 2px;
-}
-.mode-panel.prod {
-  border-color: #a5d6a7;
-}
-.mode-panel.dev {
-  border-color: #f3d9a8;
-  background: #fffdf7;
-}
-.mode-switch {
-  display: flex;
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-.mode-btn {
-  border: none;
-  background: #fff;
-  padding: 8px 16px;
-  font-weight: 600;
-  font-size: 14px;
-}
-.mode-btn.on {
-  background: var(--c-primary);
-  color: #fff;
-}
-.mode-detail {
-  display: flex;
-  gap: 28px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-}
-.mode-tip {
-  margin-top: 10px;
-  padding: 8px 10px;
-  border-radius: var(--radius);
-  background: #f4f8ff;
-  font-size: 12px;
-  line-height: 1.7;
-}
-.mode-tip.warn {
-  background: #fdf3e3;
-  color: var(--c-warn);
-}
-.banner.warn {
-  background: #fdf3e3;
-  color: var(--c-warn);
-}
-.banner.ok {
-  background: #e6f6ee;
-  color: var(--c-success);
-}
+/* 操作员区：左边列表、右边编辑表单 */
 .op-cols {
   display: grid;
   grid-template-columns: 1fr 300px;
-  gap: 16px;
+  gap: var(--sp-4);
   align-items: start;
 }
 .op-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  background: #fafbfc;
-  padding: 12px;
+  gap: var(--sp-3);
+  background: var(--c-subtle);
+  padding: var(--sp-3);
   border-radius: var(--radius);
-}
-.op-form input,
-.op-form select {
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius);
-  padding: 7px 10px;
-}
-.small {
-  font-size: 12px;
 }
 </style>

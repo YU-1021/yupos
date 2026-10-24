@@ -125,19 +125,16 @@ function cancel() {
 }
 .dlg {
   width: min(380px, 92vw);
-  padding: 18px;
+  padding: var(--sp-5);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
-h3 {
-  margin: 0;
-  font-size: 15px;
-}
+/* h3 用全局样式 */
 .dlg-input {
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  padding: 9px 12px;
+  padding: var(--sp-2) var(--sp-3);
   font-size: 16px;
   outline: none;
 }
@@ -147,7 +144,7 @@ h3 {
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .chips button {
   min-width: 40px;
@@ -159,9 +156,7 @@ h3 {
   color: var(--c-danger);
   font-size: 13px;
 }
-.small {
-  font-size: 13px;
-}
+/* .small 用全局样式 */
 .tiny {
   font-size: 11px;
   line-height: 1.5;

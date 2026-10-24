@@ -51,39 +51,39 @@ const TYPE_TAG = { NORMAL: 'blue', ADD: 'orange', VOID: 'red' }
 <style scoped>
 .tickets {
   border-top: 1px dashed var(--c-border);
-  padding-top: 4px;
+  padding-top: var(--sp-1);
 }
 .fold-head {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   background: transparent;
   border: none;
-  padding: 6px 4px;
+  padding: var(--sp-2) var(--sp-1);
 }
 .ticket-list {
   max-height: 140px;
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 .ticket-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  background: #fafbfc;
+  background: var(--c-subtle);
 }
 .ticket-row.bad {
-  border-color: #f0b4ad;
-  background: #fdf4f3;
+  border-color: var(--c-row-void-line);
+  background: var(--c-row-void);
 }
 .tiny {
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .ellipsis {
   max-width: 110px;

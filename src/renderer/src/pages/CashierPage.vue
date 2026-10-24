@@ -375,7 +375,7 @@ onUnmounted(() => {
 <template>
   <div class="cashier">
     <!-- 左：待收款 -->
-    <div class="panel left">
+    <div class="panel column left">
       <OpenOrderList
         :orders="openOrders"
         :active-id="order?.id"
@@ -390,7 +390,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 中：订单详情 或 新单选菜 -->
-    <div class="panel mid">
+    <div class="panel column mid">
       <template v-if="quick">
         <div class="row wrap">
           <strong class="small">新单收款</strong>
@@ -444,7 +444,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 右：收款 -->
-    <div class="panel right">
+    <div class="panel column right">
       <h3>收款</h3>
 
       <template v-if="order || quick">
@@ -539,19 +539,16 @@ onUnmounted(() => {
 .cashier {
   display: grid;
   grid-template-columns: 300px 1fr 340px;
-  gap: 12px;
+  gap: var(--sp-3);
   height: 100%;
 }
-.panel {
-  padding: 12px;
+/* 三列都用全局 .panel 外观，这里只加"列"行为，
+   避免每个页面各写一套面板内边距（这正是过去界面不统一的根源） */
+.column {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
   min-height: 0;
-}
-h3 {
-  margin: 0;
-  font-size: 15px;
 }
 .left {
   min-width: 0;
@@ -564,7 +561,7 @@ h3 {
   min-height: 0;
   display: grid;
   grid-template-columns: 1fr 300px;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .quick-menu,
 .quick-cart {
@@ -579,7 +576,7 @@ h3 {
 }
 .tabs {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .amount-row {
   align-items: baseline;
@@ -594,7 +591,7 @@ h3 {
   min-height: 210px;
   border: 1px dashed var(--c-border);
   border-radius: var(--radius);
-  background: #fafbfc;
+  background: var(--c-subtle);
 }
 .qr-box.dim {
   opacity: 0.4;
@@ -610,10 +607,10 @@ h3 {
 }
 .check {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   align-items: flex-start;
-  background: #fdf3e3;
-  padding: 10px;
+  background: var(--c-warn-dim);
+  padding: var(--sp-3);
   border-radius: var(--radius);
   font-size: 13px;
   color: var(--c-warn);
@@ -621,46 +618,46 @@ h3 {
 .big {
   font-size: 18px;
   letter-spacing: 2px;
-  padding: 10px;
+  padding: var(--sp-3);
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
   width: 100%;
 }
 .progress {
-  padding: 10px;
+  padding: var(--sp-3);
   border-radius: var(--radius);
-  background: #eef1f5;
+  background: var(--c-subtle);
   font-size: 13px;
 }
 .progress.success {
-  background: #e6f6ee;
+  background: var(--c-success-dim);
   color: var(--c-success);
 }
 .progress.fail {
-  background: #fdecea;
+  background: var(--c-danger-dim);
   color: var(--c-danger);
 }
 .progress.waiting {
-  background: #fdf3e3;
+  background: var(--c-warn-dim);
   color: var(--c-warn);
 }
 .alert {
-  padding: 8px 10px;
+  padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius);
-  background: #fdf3e3;
+  background: var(--c-warn-dim);
   color: var(--c-warn);
   font-size: 13px;
 }
 .alert.ok {
-  background: #e6f6ee;
+  background: var(--c-success-dim);
   color: var(--c-success);
 }
 .tbtn {
   min-width: 30px;
   height: 28px;
-  padding: 0 6px;
+  padding: 0 var(--sp-2);
   border: 1px solid var(--c-border);
-  background: #fff;
+  background: var(--c-panel);
   border-radius: var(--radius);
   font-weight: 600;
   font-size: 13px;
@@ -668,17 +665,10 @@ h3 {
 .tbtn.on {
   background: var(--c-primary);
   border-color: var(--c-primary);
-  color: #fff;
-}
-.block {
-  width: 100%;
-  padding: 10px;
-}
-.small {
-  font-size: 13px;
+  color: var(--c-panel);
 }
 .tiny {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   word-break: break-all;
 }
 </style>

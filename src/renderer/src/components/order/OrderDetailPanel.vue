@@ -215,12 +215,12 @@ defineExpose({ saveMeta, syncMeta })
 .detail {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
   min-height: 0;
   height: 100%;
 }
 .head {
-  padding-bottom: 8px;
+  padding-bottom: var(--sp-2);
   border-bottom: 1px solid var(--c-border);
   flex-wrap: wrap;
 }
@@ -229,11 +229,11 @@ defineExpose({ saveMeta, syncMeta })
   color: var(--c-primary);
 }
 .meta {
-  padding-bottom: 8px;
+  padding-bottom: var(--sp-2);
   border-bottom: 1px dashed var(--c-border);
 }
 .meta .row {
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .wrap {
   flex-wrap: wrap;
@@ -241,35 +241,35 @@ defineExpose({ saveMeta, syncMeta })
 .tbtn {
   min-width: 32px;
   height: 30px;
-  padding: 0 6px;
+  padding: 0 var(--sp-2);
   border: 1px solid var(--c-border);
-  background: #fff;
+  background: var(--c-panel);
   border-radius: var(--radius);
   font-weight: 600;
 }
 .tbtn.on {
   background: var(--c-primary);
   border-color: var(--c-primary);
-  color: #fff;
+  color: var(--c-panel);
 }
 .tinput {
   width: 72px;
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  padding: 6px 8px;
+  padding: var(--sp-2) var(--sp-2);
 }
 .remark-input {
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  padding: 6px 8px;
+  padding: var(--sp-2) var(--sp-2);
   min-width: 160px;
 }
 .actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   border-top: 1px solid var(--c-border);
-  padding-top: 10px;
+  padding-top: var(--sp-3);
   flex-wrap: wrap;
 }
 </style>

@@ -128,20 +128,20 @@ defineExpose({ loadMenu, focusScan, reload: loadMenu })
 .menu-browser {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
   min-height: 0;
   flex: 1;
 }
 .scan-bar {
-  padding: 10px;
+  padding: var(--sp-3);
   display: flex;
-  gap: 10px;
+  gap: var(--sp-3);
   align-items: center;
 }
 .scan-bar input {
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  padding: 8px 10px;
+  padding: var(--sp-2) var(--sp-3);
   outline: none;
 }
 .scan-bar input:focus {
@@ -153,7 +153,7 @@ defineExpose({ loadMenu, focusScan, reload: loadMenu })
 .cats {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .dish-grid {
   flex: 1;
@@ -161,18 +161,18 @@ defineExpose({ loadMenu, focusScan, reload: loadMenu })
   overflow: auto;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  gap: 10px;
+  gap: var(--sp-3);
   align-content: start;
 }
 .dish {
-  background: #fff;
+  background: var(--c-panel);
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  padding: 12px;
+  padding: var(--sp-3);
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
   min-height: 84px;
 }
 .dish:hover {
@@ -188,7 +188,7 @@ defineExpose({ loadMenu, focusScan, reload: loadMenu })
 }
 .dish-meta {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   align-items: center;
   font-size: 12px;
 }

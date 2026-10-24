@@ -128,6 +128,7 @@ onMounted(search)
 
 <template>
   <div class="page">
+    <!-- 查询条件：字段与按钮统一按 .field 排列，按钮与输入框底对齐 -->
     <div class="panel filters">
       <div class="field">
         <label>开始日期</label>
@@ -143,7 +144,7 @@ onMounted(search)
           <option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
         </select>
       </div>
-      <div class="field grow">
+      <div class="field">
         <label>关键字</label>
         <input v-model="keyword" placeholder="订单号 / 桌号" @keyup.enter="search" />
       </div>
@@ -153,18 +154,18 @@ onMounted(search)
     </div>
 
     <div class="stats">
-      <div class="panel stat"><b>{{ total }}</b><span class="muted">符合条件的订单</span></div>
-      <div class="panel stat"><b class="green">¥{{ yuan(summary.amount) }}</b><span class="muted">本页已收</span></div>
-      <div class="panel stat"><b class="orange">{{ summary.pending }}</b><span class="muted">本页待支付</span></div>
+      <div class="panel stat"><b>{{ total }}</b><span class="muted small">符合条件的订单</span></div>
+      <div class="panel stat"><b class="green">¥{{ yuan(summary.amount) }}</b><span class="muted small">本页已收</span></div>
+      <div class="panel stat"><b class="orange">{{ summary.pending }}</b><span class="muted small">本页待支付</span></div>
     </div>
 
-    <div class="panel">
+    <div class="panel flush">
       <table class="grid">
         <thead>
           <tr>
             <th style="width: 150px">订单号</th>
             <th style="width: 70px">桌号</th>
-            <th style="width: 90px">金额</th>
+            <th class="num" style="width: 90px">金额</th>
             <th style="width: 90px">状态</th>
             <th style="width: 110px">支付方式</th>
             <th style="width: 90px">操作员</th>
@@ -176,7 +177,7 @@ onMounted(search)
           <tr v-for="r in rows" :key="r.id">
             <td class="mono">{{ r.order_no }}</td>
             <td>{{ r.table_no || '—' }}</td>
-            <td class="mono">¥{{ yuan(r.total_cent) }}</td>
+            <td class="mono num">¥{{ yuan(r.total_cent) }}</td>
             <td><span class="tag" :class="statusClass[r.status]">{{ r.status }}</span></td>
             <td class="small">{{ r.pay_method || '—' }}</td>
             <td class="small">{{ r.operator_name || '—' }}</td>
@@ -184,7 +185,7 @@ onMounted(search)
             <td><button class="btn sm" @click="openDetail(r)">明细</button></td>
           </tr>
           <tr v-if="!rows.length">
-            <td colspan="8" class="muted" style="text-align: center; padding: 30px">该条件下没有订单</td>
+            <td colspan="8" class="muted empty">该条件下没有订单</td>
           </tr>
         </tbody>
       </table>
@@ -282,38 +283,30 @@ onMounted(search)
 </template>
 
 <style scoped>
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  position: relative;
-}
+/* 页面骨架、.panel、.field、table.grid、.tag 来自全局令牌 */
 .filters {
-  padding: 12px;
   display: flex;
-  gap: 12px;
+  gap: var(--sp-3);
   align-items: flex-end;
+  flex-wrap: wrap;
 }
-.filters input,
-.filters select {
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius);
-  padding: 7px 10px;
-  outline: none;
+.filters .field {
+  flex: 1;
+  min-width: 140px;
 }
 .stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .stat {
-  padding: 12px 16px;
+  padding: var(--sp-3) var(--sp-4);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-1);
 }
 .stat b {
-  font-size: 20px;
+  font-size: var(--fs-lg);
 }
 .green {
   color: var(--c-success);
@@ -321,10 +314,11 @@ onMounted(search)
 .orange {
   color: var(--c-warn);
 }
-.panel {
-  padding: 0;
-  overflow: hidden;
+.empty {
+  text-align: center;
+  padding: var(--sp-6) 0;
 }
+/* 明细抽屉 */
 .drawer {
   position: fixed;
   inset: 0;
@@ -337,42 +331,35 @@ onMounted(search)
   width: min(860px, 92vw);
   max-height: 88vh;
   overflow: auto;
-  padding: 18px;
+  padding: var(--sp-5);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-h3,
-h4 {
-  margin: 0;
+  gap: var(--sp-3);
 }
 .kv-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .kv {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  background: #fafbfc;
-  padding: 8px 10px;
+  gap: var(--sp-1);
+  background: var(--c-subtle);
+  padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius);
 }
 .actions {
   display: flex;
-  gap: 10px;
+  gap: var(--sp-3);
   align-items: center;
   border-top: 1px solid var(--c-border);
-  padding-top: 12px;
+  padding-top: var(--sp-3);
 }
 .reason {
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  padding: 7px 10px;
+  padding: var(--sp-2) var(--sp-3);
   width: 220px;
-}
-.small {
-  font-size: 12px;
 }
 </style>

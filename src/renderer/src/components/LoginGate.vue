@@ -104,32 +104,29 @@ async function submit() {
 }
 .card {
   width: 360px;
-  padding: 24px;
+  padding: var(--sp-6);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 h2 {
   margin: 0;
 }
 .block {
   width: 100%;
-  padding: 10px;
+  padding: var(--sp-3);
 }
 .err {
   color: var(--c-danger);
   margin: 0;
   font-size: 13px;
 }
-.small {
-  font-size: 12px;
-  margin: 0;
-}
+/* .small 用全局样式 */
 .warn {
-  background: #fdf3e3;
+  background: var(--c-warn-dim);
   color: var(--c-warn);
   border-radius: var(--radius);
-  padding: 8px 10px;
+  padding: var(--sp-2) var(--sp-3);
   font-size: 12px;
   line-height: 1.6;
   margin: 0;

@@ -34,11 +34,19 @@ const PROBE = `(() => {
       openList: document.querySelectorAll('.order-item').length,    // 挂单/待收款列表
       voidedFold: !!document.querySelector('.voided-fold'),         // 已退记录折叠区
       ticketFold: !!document.querySelector('.tickets'),             // 厨房工单折叠区
-      modeSwitch: document.querySelectorAll('.mode-switch .mode-btn').length, // 设置页：生产/模拟切换
-      modePanelKind: (() => {
-        const el = document.querySelector('.mode-panel')
-        if (!el) return ''
-        return el.classList.contains('dev') ? 'dev' : el.classList.contains('prod') ? 'prod' : ''
+      modeSwitch: (() => {
+        // 运行模式开关（在微信支付面板内）：两个按钮 + 有状态类
+        const btns = [...document.querySelectorAll('.switch button')]
+        const modeBtns = btns.filter(
+          (b) => (b.innerText || '').includes('生产模式') || (b.innerText || '').includes('模拟模式')
+        )
+        return modeBtns.length
+      })(),
+      modeOn: (() => {
+        const on = [...document.querySelectorAll('.switch button.on')].find(
+          (b) => (b.innerText || '').includes('生产模式') || (b.innerText || '').includes('模拟模式')
+        )
+        return on ? (on.innerText || '').trim() : ''
       })(),
       payTabs: document.querySelectorAll('.right .tabs button').length,
       qrBox: !!document.querySelector('.qr-box'),
@@ -94,8 +102,8 @@ const ROUTES = [
     hash: '#/settings',
     name: '系统设置',
     expect: '门店',
-    // 运行模式开关必须渲染出来（生产/模拟两个按钮 + 面板状态类）
-    require: (p) => p.marks.modeSwitch === 2 && ['prod', 'dev'].includes(p.marks.modePanelKind)
+    // 运行模式开关必须渲染出来（两个按钮，且有一个处于选中态）
+    require: (p) => p.marks.modeSwitch === 2 && ['生产模式', '模拟模式'].includes(p.marks.modeOn)
   }
 ]
 

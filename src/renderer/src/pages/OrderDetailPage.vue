@@ -362,7 +362,7 @@ onUnmounted(() => offOrderChanged?.())
 .detail-page {
   display: grid;
   grid-template-columns: 1fr 380px;
-  gap: 12px;
+  gap: var(--sp-3);
   height: 100%;
 }
 .detail-page.solo {
@@ -371,29 +371,27 @@ onUnmounted(() => offOrderChanged?.())
 .main {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
   min-height: 0;
 }
 .side {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
   min-height: 0;
 }
 .side-foot {
   border-top: 1px solid var(--c-border);
-  padding-top: 8px;
+  padding-top: var(--sp-2);
 }
 .warn-bar {
-  background: #fdf3e3;
+  background: var(--c-warn-dim);
   color: var(--c-warn);
   border-radius: var(--radius);
-  padding: 8px 12px;
+  padding: var(--sp-2) var(--sp-3);
   font-size: 13px;
 }
-.small {
-  font-size: 13px;
-}
+/* .small 用全局样式 */
 </style>

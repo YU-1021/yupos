@@ -294,67 +294,67 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 .order-page {
   display: grid;
   grid-template-columns: 1fr 420px;
-  gap: 12px;
+  gap: var(--sp-3);
   height: 100%;
 }
 .left,
 .right {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
   min-height: 0;
 }
 .page-head {
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 .cart-head {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-bottom: 8px;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-2);
   border-bottom: 1px dashed var(--c-border);
 }
 .wrap {
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .custom-row {
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .tbtn {
   min-width: 32px;
   height: 30px;
-  padding: 0 6px;
+  padding: 0 var(--sp-2);
   border: 1px solid var(--c-border);
-  background: #fff;
+  background: var(--c-panel);
   border-radius: var(--radius);
   font-weight: 600;
 }
 .tbtn.on {
   background: var(--c-primary);
   border-color: var(--c-primary);
-  color: #fff;
+  color: var(--c-panel);
 }
 .tinput {
   width: 72px;
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  padding: 6px 8px;
+  padding: var(--sp-2) var(--sp-2);
 }
 .remark-input {
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  padding: 6px 8px;
+  padding: var(--sp-2) var(--sp-2);
 }
 .cart-actions {
   border-top: 1px solid var(--c-border);
-  padding-top: 6px;
+  padding-top: var(--sp-2);
 }
 .block {
   width: 100%;
-  padding: 12px;
+  padding: var(--sp-3);
   font-size: 15px;
 }
 </style>

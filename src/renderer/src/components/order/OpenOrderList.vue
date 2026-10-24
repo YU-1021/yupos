@@ -80,21 +80,21 @@ function yuan(cent) {
 .open-orders {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   min-height: 0;
   flex: 1;
 }
 .table-filter {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 .tbtn {
   min-width: 30px;
   height: 28px;
-  padding: 0 6px;
+  padding: 0 var(--sp-2);
   border: 1px solid var(--c-border);
-  background: #fff;
+  background: var(--c-panel);
   border-radius: var(--radius);
   font-weight: 600;
   font-size: 13px;
@@ -102,7 +102,7 @@ function yuan(cent) {
 .tbtn.on {
   background: var(--c-primary);
   border-color: var(--c-primary);
-  color: #fff;
+  color: var(--c-panel);
 }
 .list {
   flex: 1;
@@ -110,17 +110,17 @@ function yuan(cent) {
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .order-item {
   text-align: left;
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  background: #fff;
-  padding: 8px 10px;
+  background: var(--c-panel);
+  padding: var(--sp-2) var(--sp-3);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--sp-1);
 }
 .order-item:hover {
   border-color: var(--c-primary);
@@ -146,7 +146,7 @@ function yuan(cent) {
   font-size: 11px;
 }
 .empty {
-  padding: 16px;
+  padding: var(--sp-4);
   text-align: center;
 }
 </style>

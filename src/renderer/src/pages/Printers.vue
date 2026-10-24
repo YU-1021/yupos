@@ -17,6 +17,8 @@ const busy = ref(false)
 
 /** 模拟打印 */
 const sim = reactive({ on: false, dir: '', desktop: '', configuredDir: '' })
+/** 调试区默认折叠 */
+const showDebug = ref(false)
 
 const form = reactive({
   id: null,
@@ -196,36 +198,6 @@ onMounted(loadAll)
 
 <template>
   <div class="page">
-    <!-- 模拟打印机：不接真机也能验证内容 -->
-    <div class="panel sim" :class="{ on: sim.on }">
-      <div class="row">
-        <h3>模拟打印机（调试用）</h3>
-        <span v-if="sim.on" class="tag green">已开启</span>
-        <span v-else class="tag">已关闭</span>
-        <span class="muted small">
-          开启后所有小票 / 厨房单不送打印机，而是写成 txt 文件——
-          没有打印机时也能核对内容与 ESC/POS 编码
-        </span>
-        <div class="grow"></div>
-        <button class="btn" :class="{ primary: !sim.on }" :disabled="busy" @click="toggleSimulate(!sim.on)">
-          {{ sim.on ? '关闭模拟打印' : '开启模拟打印' }}
-        </button>
-      </div>
-
-      <div class="row wrap">
-        <span class="muted small">输出目录</span>
-        <input v-model="sim.configuredDir" class="dir-input" :placeholder="`留空则用桌面：${sim.desktop}`" />
-        <button class="btn sm" @click="saveSimulateDir">保存</button>
-        <button class="btn sm" @click="openSimulateDir">打开目录</button>
-        <button class="btn sm primary" :disabled="busy" @click="simulateTestPrint">打一份测试页</button>
-      </div>
-      <div class="muted tiny mono">当前输出：{{ sim.dir || '-' }}</div>
-      <div class="muted tiny">
-        每次打印生成两个文件：<code>.txt</code> 人类可读内容（先看这个）与
-        <code>.bin</code> ESC/POS 原始字节（排查指令与编码用）
-      </div>
-    </div>
-
     <div class="panel">
       <div class="row">
         <h3>本机已配置打印机</h3>
@@ -289,7 +261,7 @@ onMounted(loadAll)
 
       <div class="panel">
         <h3>{{ form.id ? '编辑打印机' : '新增打印机' }}</h3>
-        <div class="form">
+        <div class="form-grid one-col">
           <div class="field">
             <label>打印机名称 *</label>
             <input v-model="form.name" placeholder="与 Windows 打印机名称完全一致" />
@@ -369,32 +341,58 @@ onMounted(loadAll)
         </tbody>
       </table>
     </div>
+
+    <!-- 调试功能放最后：不该抢走"配置打印机"这个主任务的注意力 -->
+    <div class="panel">
+      <button class="fold-head" @click="showDebug = !showDebug">
+        <h3>调试</h3>
+        <span class="tag" :class="sim.on ? 'orange' : ''">模拟打印{{ sim.on ? '已开启' : '已关闭' }}</span>
+        <div class="grow"></div>
+        <span class="muted small">{{ showDebug ? '收起 ▴' : '展开 ▾' }}</span>
+      </button>
+
+      <template v-if="showDebug">
+        <div class="sim" :class="{ on: sim.on }">
+          <div class="row wrap">
+            <span class="muted small">
+              开启后所有小票 / 厨房单不送打印机，而是写成 txt 文件——
+              没有打印机时也能核对内容与 ESC/POS 编码
+            </span>
+            <div class="grow"></div>
+            <button class="btn sm" :class="{ primary: !sim.on }" :disabled="busy" @click="toggleSimulate(!sim.on)">
+              {{ sim.on ? '关闭模拟打印' : '开启模拟打印' }}
+            </button>
+          </div>
+
+          <div class="row wrap">
+            <span class="muted small">输出目录</span>
+            <input v-model="sim.configuredDir" class="dir-input" :placeholder="`留空则用桌面：${sim.desktop}`" />
+            <button class="btn sm" @click="saveSimulateDir">保存</button>
+            <button class="btn sm" @click="openSimulateDir">打开目录</button>
+            <button class="btn sm primary" :disabled="busy" @click="simulateTestPrint">打一份测试页</button>
+          </div>
+          <div class="muted tiny mono">当前输出：{{ sim.dir || '-' }}</div>
+          <div class="muted tiny">
+            每次打印生成两个文件：<code>.txt</code> 人类可读内容（先看这个）与
+            <code>.bin</code> ESC/POS 原始字节（排查指令与编码用）
+          </div>
+        </div>
+      </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.panel {
-  padding: 14px;
-}
-h3 {
-  margin: 0 0 8px;
-  font-size: 15px;
-}
+/* 页面骨架、.panel、.field、.form-grid、.switch、.tag 来自全局令牌；这里只留本页特有布局 */
 .cols {
   display: grid;
   grid-template-columns: 1fr 380px;
-  gap: 12px;
   align-items: start;
 }
 .sys-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
   max-height: 340px;
   overflow: auto;
 }
@@ -402,50 +400,51 @@ h3 {
   text-align: left;
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  background: #fff;
-  padding: 8px 10px;
+  background: var(--c-panel);
+  padding: var(--sp-2) var(--sp-3);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-1);
 }
 .sys:hover {
   border-color: var(--c-primary);
+  background: var(--c-primary-dim);
 }
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.field input,
-.field select {
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius);
-  padding: 7px 10px;
+/* 编辑表单单独一列时不需要自适应列宽 */
+.form-grid.one-col {
+  grid-template-columns: 1fr;
 }
 .chk {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-right: 14px;
+  gap: var(--sp-1);
+  margin-right: var(--sp-4);
 }
-.small {
-  font-size: 12px;
+/* 折叠标题：整行可点 */
+.fold-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
 }
-/* 模拟打印机区域 */
+/* 调试区里的模拟打印卡片 */
 .sim {
-  border-color: #f3d9a8;
-  background: #fffdf7;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--c-warn-line);
+  border-radius: var(--radius);
+  background: var(--c-warn-dim);
 }
 .sim.on {
-  border-color: #a5d6a7;
-  background: #f6fbf7;
-}
-.wrap {
-  flex-wrap: wrap;
-  gap: 6px;
+  border-color: var(--c-success-line);
+  background: var(--c-success-dim);
 }
 .dir-input {
   flex: 1;
@@ -454,13 +453,10 @@ h3 {
   border-radius: var(--radius);
   padding: 6px 10px;
 }
-.tiny {
-  font-size: 11px;
-}
 code {
-  background: #eef1f5;
-  border-radius: 3px;
+  background: var(--c-subtle);
+  border-radius: var(--radius-sm);
   padding: 0 4px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 </style>
