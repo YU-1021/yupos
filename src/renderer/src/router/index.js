@@ -10,16 +10,16 @@ const routes = [
     meta: { title: '自检面板', icon: '◎' }
   },
   {
-    path: '/cashier',
-    name: 'cashier',
-    component: () => import('../pages/Cashier.vue'),
-    meta: { title: '点单收银', icon: '¥' }
+    path: '/order',
+    name: 'order',
+    component: () => import('../pages/OrderPage.vue'),
+    meta: { title: '点单', icon: '✎' }
   },
   {
-    path: '/pay/:orderId',
-    name: 'pay',
-    component: () => import('../pages/PayPage.vue'),
-    meta: { title: '收款', hidden: true }
+    path: '/cashier',
+    name: 'cashier',
+    component: () => import('../pages/CashierPage.vue'),
+    meta: { title: '收银', icon: '¥' }
   },
   {
     path: '/orders',

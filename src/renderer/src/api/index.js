@@ -86,10 +86,13 @@ export const api = {
   order: {
     create: (payload) => call((b) => b.order.create(payload)),
     list: (query) => call((b) => b.order.list(query)),
+    openList: (query) => call((b) => b.order.openList(query)),
     detail: (id) => call((b) => b.order.detail(id)),
+    update: (payload) => call((b) => b.order.update(payload)),
     cancel: (payload) => call((b) => b.order.cancel(payload)),
     setStatus: (payload) => call((b) => b.order.setStatus(payload)),
     addItems: (payload) => call((b) => b.order.addItems(payload)),
+    removeItem: (payload) => call((b) => b.order.removeItem(payload)),
     dailySummary: (date) => call((b) => b.order.dailySummary(date))
   },
 

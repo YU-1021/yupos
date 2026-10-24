@@ -20,18 +20,82 @@ npm start            # 以构建产物启动（预览）
 
 首次运行会创建默认操作员 **收银员 / 口令 1234**（日志中会提示），请登录后修改。
 
-## 验收与自检
-
-本项目自带三层可重复验证，交付前建议全跑一遍：
+### 打包安装包
 
 ```bash
-npm run smoke        # 纯 Node：迁移/菜单/打印排版/签名/建单/收款编排，70 项
-npm run selftest     # 真实 Electron：走 IPC 通道打通全链路，39 项
-npm run guicheck     # 真实窗口：Vue 挂载 / 预加载桥 / 无渲染报错
-npm run probe        # 运行时探针：Electron 内置 Node 与 node:sqlite 可用性
+npm run pack:dir     # 只出 unpacked 目录（快速验证，约 1 分钟）
+npm run pack:win     # 出 NSIS 安装包 release/<version>/大排档收银-<version>-setup.exe
 ```
 
-后两者使用独立数据目录（`.selftest/`、`.guitest/`），不会污染现场数据。
+若所在网络访问 GitHub Releases 超时，可先设置镜像再打包：
+
+```powershell
+$env:ELECTRON_MIRROR = 'https://registry.npmmirror.com/-/binary/electron/'
+```
+
+**打包必须先把应用退出**：若上一次运行的 `win-unpacked\大排档收银.exe` 还在
+后台驻留（常驻托盘），electron-builder 会因文件占用报
+`EPERM: operation not permitted, unlink ...d3dcompiler_47.dll`。
+先结束进程再打包：
+
+```powershell
+Get-Process | Where-Object { $_.Path -like '*yupos*' } | Stop-Process -Force
+```
+
+## 验收与自检
+
+本项目自带可重复验证，**开发态与打包态都跑**，交付前建议全跑一遍：
+
+```bash
+npm run smoke               # 纯 Node：迁移/菜单/挂单改单/打印排版/签名/收款编排（84 项）
+npm run selftest            # 真实 Electron：走 IPC 打通全链路（59 项）
+npm run guicheck            # 真实窗口：预加载桥 + 7 个页面逐页渲染 + 0 报错
+
+npm run selftest:packaged   # 同上，但运行 release 下的真实打包产物（验证 asar 内路径解析）
+npm run guicheck:packaged   # 同上，打包态界面
+npm run probe               # 运行时探针：Electron 内置 Node 与 node:sqlite 可用性
+```
+
+`guicheck` 会自动登录默认操作员，再逐页切换路由并断言每页渲染出实际内容，
+因此新增页面若忘了注册路由或组件报错，这一步会直接拦住。
+
+自检使用独立数据目录（`.selftest*/`、`.guitest*/`），不会污染现场数据。
+
+其中「可定位配置/图标/预加载/渲染页面」四项专门用于拦住打包后资源定位失败的坑：
+`extraResources` 落在 `<install>/resources/`，与 asar 内路径不同，早期版本曾因此
+导致**门店配置与托盘图标在打包后静默失效**。`src/main/resolve.js` 会同时探测
+`process.resourcesPath` 与 asar 内部两套路径。
+
+## 数据存在哪里
+
+所有业务数据（订单、菜品、支付流水、设置）都在一个 SQLite 文件里：
+
+```
+%APPDATA%\yupos\data\yupos.db
+```
+
+展开后即 `C:\Users\<用户名>\AppData\Roaming\yupos\data\yupos.db`。
+**开发态与安装版共用同一个目录**——打包时 asar 内的 `package.json` 只有 `name`
+（`yupos`）、没有 `productName`，因此 Electron 的 `userData` 稳定为 `%APPDATA%\yupos`，
+不会出现"装完之后找不到数据"的情况。
+
+同一目录下的其他内容：
+
+| 路径 | 内容 |
+|---|---|
+| `data\yupos.db`（+ `-wal`、`-shm`） | 业务数据库。WAL 模式下**这三个文件要一起备份** |
+| `app.config.json` | 现场配置模板（首次运行生成，可编辑） |
+| `logs\main-YYYY-MM-DD.log` | 运行日志，按天滚动，保留 30 天 |
+
+遍历与备份：
+
+- 程序**托盘右键 → 打开数据目录 / 打开日志目录**，可直接跳到上述位置；
+- 备份时先退出程序（或至少确认 `-wal` 已合并），再整目录复制 `data\`；
+- 想换一台机器使用：把整个 `data\` 目录拷过去即可，无需改配置。
+
+> 开发/验收脚本另用独立目录，不碰真实数据：
+> `.selftest\`、`.guitest\`（开发态）与 `.selftest-packaged\`、`.guitest-packaged\`（打包态），
+> 均在项目根目录下。
 
 ## 关键工程决策
 
@@ -70,6 +134,56 @@ npm run probe        # 运行时探针：Electron 内置 Node 与 node:sqlite �
 
 静态码（NATIVE）出码后，第 2 次查询会自动转为已支付，便于验证"轮询提示 → 人工确认"。
 
+### 5. 退出流程用控制流哨兵
+
+踩过的坑：**Electron 会把 `process.exit` 改写成延迟退出**
+（`e => { process.exitCode = e; app.exit(...) }`），它不会立即终止调用栈。
+自检/界面检查里调用它之后，代码会继续往下走到"创建窗口"，
+而数据库已在清理阶段关闭 —— 于是刷出一片误导性的"数据库查询失败 / 启动失败"。
+
+因此 `src/main/index.js` 用 `exitNow()` 先清理、再 `process.exit()`、最后抛一个
+`EXIT_SENTINEL` 中断 bootstrap，外层 catch 识别哨兵后静默返回。
+清理函数 `teardown()` 幂等，并会摘掉 `activate` 等会重建窗口的监听器。
+
+## 业务流程：点单与收银是两个模块
+
+刻意把「把单开对」与「把钱收对」拆成两个独立页面，避免一个页面同时承担
+下单与收款导致职责混乱、对账口径不一致。
+
+### 点单模块（`#/order`）
+
+一次开单 → 挂单 → 取单改单的完整工作台：
+
+| 能力 | 说明 |
+|---|---|
+| 选菜 | 分类切换、菜名搜索、扫码枪扫助记码（F2 聚焦） |
+| 开单 | 选桌号 + 人数 + 整单备注，生成**待支付**订单（挂单） |
+| 挂单列表 | 右侧实时显示所有未结账订单，按桌号升序、打包排最后 |
+| 取单改单 | 点挂单即载入：加菜、删菜、改桌号、改备注，金额服务端重算 |
+| 加菜合并 | 同菜品**且同备注**且未出厨房单 → 合并数量；备注不同（少辣/免葱）各占一行 |
+| 增量打印基础 | 新增/合并的明细 `printed_qty` 保持 0，P4 厨房分单只打增量 |
+
+桌号按需求只收**纯数字**（1~4 位），留空表示打包带走。
+原因：桌号要参与排序与按桌筛选，自由文本会让「12 号桌」排到「2 号桌」前面。
+
+### 收银模块（`#/cashier`）
+
+只做收款，支持两种入口：
+
+1. **收已开的单**：左侧列出待收款订单（顶部桌号快选筛选），选中后右侧结算；
+2. **快捷收款**：「临时加菜 → 直接结账」，适合快餐/打包带走。
+   注意：即便走快捷收款，也是**先落库开单再收款**，不会出现"收了钱库里没菜"。
+
+两种收款模式（需求模式 A / B）都集中在此页，行内切换：
+
+- 模式A 付款码（被扫）：扫码枪读顾客付款码 → `micropay`；
+- 模式B 静态码（主扫）：`unifiedorder(NATIVE)` 出码 → 收银员**核对到账**后
+  勾选确认 → 强制记录操作员（`pay_method = WX_STATIC_MANUAL`、`confirmed_by = 操作员`）；
+- 另有**现金收款**（大排档高频），同样记录操作员，走 `setStatus(PAID)`。
+
+订单管理页（`#/orders`）不再提供收款按钮，只保留「去收银台收款 →」跳转，
+保证**钱只有一个入口**。
+
 ## 目录结构
 
 ```
@@ -96,7 +210,8 @@ yupos/
    │  └─ util/             #   logger / money / time / ids / password / errors / netinfo
    ├─ preload/index.js     # contextBridge 白名单桥（CJS 产物）
    └─ renderer/            # Vue3 + Router + Pinia
-      └─ src/pages/        #   Dashboard / Cashier / PayPage / Orders / MenuAdmin / Printers / Settings
+      ├─ utils/            #   printWindow（打印承载窗口）
+      └─ src/pages/        #   Dashboard / OrderPage / CashierPage / Orders / MenuAdmin / Printers / Settings
 ```
 
 ## 数据与安全约定
@@ -107,12 +222,23 @@ yupos/
 - 付款码**只存后四位**；操作员口令用 **scrypt + 随机盐**，不存明文。
 - 微信 APIv2 密钥**只写不读**，回显统一替换为 `hasApiKey` 布尔标记。
 - 微信请求/响应**全量留痕**（`pay_log`），是 45 秒超时争议与对账的唯一证据。
+- 改单类操作（加菜/删菜/改桌号/作废）一律**只允许作用于待支付订单**；
+  已收款订单必须走退款/撤销，避免"账已收、单还在改"。
+- 删除菜品明细时若该菜已出厨房单，会在日志留痕提示需要通知厨房取消。
 
 ## 下一阶段（P4 / P5）
 
 - **P4 小票与厨房分单**：`print.service.printReceipt()` / `printKitchenTickets()`
-  目前明确抛 `NOT_IMPLEMENTED`。将接入顾客小票排版、按打印机分单聚合、
-  `printed_qty` 增量打印（加菜只打新增部分）、打印结果落 `print_log` 并推送前端。
+  目前明确抛 `NOT_IMPLEMENTED`。点单页的「补打厨房单」与收银成功后的自动打小票
+  已经预留了调用点与此阶段的降级提示，接入后无需改动页面。
+  将实现：顾客小票排版、按打印机分单聚合、`printed_qty` 增量打印（加菜只打新增部分）、
+  打印结果落 `print_log` 并推送 `event:printResult`。
+
+  当前为让流程可闭环，`renderer/utils/printWindow.js` 提供了一个临时兜底：
+  若主进程返回纯文本内容，就用系统打印对话框投递到指定打印机。
+  ESC/POS 就绪后应优先走它。
+
 - **P5 付款码轮询**：`pay.service._startMicropayPolling()` 目前仅占位。
   将按需求实现 **3 秒间隔、最长 45 秒**主动轮询，超时后按配置撤销
   （需证书，缺证书时降级为人工核对），进度通过 `event:pay:progress` 推送。
+  收银页已在监听该事件，接入后进度条会自动变为真实轮询状态。

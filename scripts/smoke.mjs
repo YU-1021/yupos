@@ -20,6 +20,7 @@ import { validateAuthCode } from '../src/main/pay/wxpay.client.js'
 import { parseXml, buildXml } from '../src/main/pay/xml.js'
 import { signV2, buildSignSource } from '../src/main/pay/sign.js'
 import { buildOrderNo, parseOrderNo } from '../src/main/util/ids.js'
+import { normalizeTableNo, tableSortKey } from '../src/main/util/order-input.js'
 import { createBuilder } from '../src/main/print/escpos.js'
 import { twoCols, threeCols, displayWidth } from '../src/main/print/escpos.js'
 
@@ -251,6 +252,100 @@ check('订单快照保留分类名', detail.items[0].category_name === '热菜')
 check('订单初始为待支付', detail.order.status === 'PENDING')
 check('已打数量初始为 0（厨房分单增量基础）', detail.items.every((i) => i.printed_qty === 0))
 check('按日期可查回该订单', repos.orders.list({ dateFrom: '2026-10-24', dateTo: '2026-10-24' }).total >= 1)
+
+// ─────────────────────────── 7b. 点单工作台：挂单列表与桌号规范化 ───────────────────────────
+section('点单工作台（挂单/取单/桌号）')
+
+check('桌号接受纯数字', normalizeTableNo('12') === '12')
+check('桌号留空视为打包', normalizeTableNo('') === null && normalizeTableNo(null) === null)
+check('桌号拒绝字母', (() => {
+  try {
+    normalizeTableNo('A3')
+    return false
+  } catch {
+    return true
+  }
+})())
+check('桌号拒绝超长', (() => {
+  try {
+    normalizeTableNo('12345')
+    return false
+  } catch {
+    return true
+  }
+})())
+check('桌号排序：数字升序、打包最后', tableSortKey('2') < tableSortKey('10') && tableSortKey('10') < tableSortKey(null))
+
+// 造两张挂单，验证待支付列表与排序
+const openA = store.insert('order', {
+  order_no: store.nextOrderNo({ prefix: 'Y', date: '20261024' }),
+  table_no: '10',
+  total_cent: 2800,
+  status: 'PENDING',
+  operator_id: operatorId
+})
+const openB = store.insert('order', {
+  order_no: store.nextOrderNo({ prefix: 'Y', date: '20261024' }),
+  table_no: '2',
+  total_cent: 3800,
+  status: 'PENDING',
+  operator_id: operatorId
+})
+const openPack = store.insert('order', {
+  order_no: store.nextOrderNo({ prefix: 'Y', date: '20261024' }),
+  table_no: null,
+  total_cent: 1200,
+  status: 'PENDING',
+  operator_id: operatorId
+})
+store.insert('order_item', {
+  order_id: openB.id,
+  dish_id: dish1.id,
+  dish_name: '小炒肉',
+  price_cent: 3800,
+  qty: 1,
+  amount_cent: 3800,
+  created_at: '2026-10-24 11:00:00'
+})
+
+const openList = repos.orders.listOpen({})
+const openNos = openList.rows.map((r) => r.table_no)
+check('待支付列表只含 PENDING', openList.rows.every((r) => r.status === 'PENDING'))
+check(
+  '挂单按桌号升序、打包排最后',
+  openNos.indexOf('2') < openNos.indexOf('10') && openNos[openNos.length - 1] === null,
+  JSON.stringify(openNos)
+)
+const bRow = openList.rows.find((r) => r.id === openB.id)
+check('挂单列表带菜品摘要', String(bRow.items_summary).includes('小炒肉×1'), bRow.items_summary)
+check('挂单列表带件数合计', bRow.qty_total === 1)
+check('按桌号筛选生效', repos.orders.listOpen({ tableNo: '2' }).rows.every((r) => r.table_no === '2'))
+
+// 模拟加菜：直接改明细并重算，验证总额一致性
+const beforeTotal = store.getById('order', openB.id).total_cent
+db.run('INSERT INTO order_item (order_id, dish_id, dish_name, price_cent, qty, amount_cent, print_kitchen, printed_qty, created_at) VALUES (?,?,?,?,?,?,?,?,?)', [
+  openB.id,
+  dish2.id,
+  '冰镇啤酒',
+  600,
+  2,
+  1200,
+  0,
+  0,
+  '2026-10-24 11:05:00'
+])
+const sum = Number(db.scalar('SELECT IFNULL(SUM(amount_cent),0) AS s FROM order_item WHERE order_id = ?', [openB.id]))
+db.run('UPDATE "order" SET total_cent = ? WHERE id = ?', [sum, openB.id])
+check('加菜后金额与明细一致', store.getById('order', openB.id).total_cent === beforeTotal + 1200, `sum=${sum}`)
+check('新增明细 printed_qty=0（厨房只打增量）', db.get('SELECT printed_qty FROM order_item WHERE order_id = ? AND dish_id = ?', [openB.id, dish2.id]).printed_qty === 0)
+
+// 已收款订单不应出现在待支付列表
+db.run(`UPDATE "order" SET status = 'PAID', paid_cent = total_cent WHERE id = ?`, [openA.id])
+check('已收款订单移出挂单列表', !repos.orders.listOpen({}).rows.some((r) => r.id === openA.id))
+check('作废订单也不在挂单列表', (() => {
+  db.run(`UPDATE "order" SET status = 'CANCELLED' WHERE id = ?`, [openPack.id])
+  return !repos.orders.listOpen({}).rows.some((r) => r.id === openPack.id)
+})())
 
 // ─────────────────────────── 8. 收款编排（mock） ───────────────────────────
 section('收款编排（mock 模式）')

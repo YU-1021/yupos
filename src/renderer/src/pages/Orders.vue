@@ -1,11 +1,15 @@
 <script setup>
 /**
- * 订单管理：按日期查询、查看明细、确认收款、重打小票、作废。
+ * 订单管理：按日期查询、查看明细、重打小票、作废。
+ * 收款统一在「收银」模块完成，本页只提供跳转入口，避免两处都能收钱导致对账口径不一致。
  */
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import api from '../api/index.js'
 import { useSessionStore, useToastStore } from '../stores/app.js'
+import { printTextDocument } from '../utils/printWindow.js'
 
+const router = useRouter()
 const session = useSessionStore()
 const toast = useToastStore()
 
@@ -67,25 +71,10 @@ async function openDetail(row) {
   }
 }
 
-async function confirmPaid() {
+/** 收款入口：跳转到收银模块并带上该订单，保证"钱只在一个地方收" */
+function goCashier() {
   if (!detail.value) return
-  const pay = (detail.value.payments || []).find((p) => ['INIT', 'WAITING'].includes(p.status))
-  if (!pay) {
-    toast.warn('该订单没有进行中的支付流水，无法确认')
-    return
-  }
-  try {
-    await api.pay.confirmManual({
-      transactionId: pay.id,
-      orderId: detail.value.order.id,
-      operatorId: session.operator?.id
-    })
-    toast.success('已确认收款')
-    await openDetail(detail.value.order)
-    await search()
-  } catch (err) {
-    toast.fromError(err, '确认失败：')
-  }
+  router.push({ name: 'cashier', query: { orderId: String(detail.value.order.id) } })
 }
 
 async function cancelOrder() {
@@ -111,10 +100,15 @@ async function cancelOrder() {
 async function reprint() {
   if (!detail.value) return
   try {
-    await api.print.reprintReceipt({ orderId: detail.value.order.id })
-    toast.success('已发送打印任务')
+    const res = await api.print.reprintReceipt({ orderId: detail.value.order.id })
+    await printTextDocument(res)
+    toast.success('小票已提交打印')
   } catch (err) {
-    toast.fromError(err, '打印失败：')
+    if (err.code === 'NOT_IMPLEMENTED') {
+      toast.warn('顾客小票排版将在下一阶段接入')
+    } else {
+      toast.fromError(err, '打印失败：')
+    }
   }
 }
 
@@ -269,9 +263,9 @@ onMounted(search)
           <button
             v-if="detail.order.status === 'PENDING'"
             class="btn primary"
-            @click="confirmPaid"
+            @click="goCashier"
           >
-            确认收款
+            去收银台收款 →
           </button>
           <button class="btn" @click="reprint">重打小票</button>
           <div class="grow"></div>

@@ -3,6 +3,7 @@
  */
 
 import { formatDate, formatDateTime, normalizeDateRange } from '../util/time.js'
+import { tableSortKey } from '../util/order-input.js'
 import { notFound, badRequest } from '../util/errors.js'
 
 export function createRepositories({ store, db, logger }) {
@@ -258,6 +259,38 @@ export function createRepositories({ store, db, logger }) {
       const payments = db.all('SELECT * FROM pay_transaction WHERE order_id = ? ORDER BY id ASC', [id])
       const prints = db.all('SELECT * FROM print_log WHERE order_id = ? ORDER BY id DESC LIMIT 50', [id])
       return { order, items, payments, prints }
+    },
+
+    /**
+     * 待支付订单列表（点单取单 / 收银台共用）。
+     * 每行带上菜品摘要，收银员不必逐单点开就能核对。
+     */
+    listOpen({ tableNo, limit = 200 } = {}) {
+      const parts = ["o.status = 'PENDING'"]
+      const params = []
+      if (tableNo) {
+        parts.push('o.table_no = ?')
+        params.push(String(tableNo))
+      }
+      const rows = db.all(
+        `SELECT o.*, op.name AS operator_name,
+                (SELECT COUNT(*) FROM order_item i WHERE i.order_id = o.id) AS item_count,
+                (SELECT IFNULL(SUM(i.qty), 0) FROM order_item i WHERE i.order_id = o.id) AS qty_total,
+                (SELECT GROUP_CONCAT(i.dish_name || '×' || i.qty, '、') FROM order_item i WHERE i.order_id = o.id) AS items_summary
+         FROM "order" o
+         LEFT JOIN operator op ON op.id = o.operator_id
+         WHERE ${parts.join(' AND ')}
+         ORDER BY o.id ASC
+         LIMIT ?`,
+        [...params, limit]
+      )
+      // 桌号是数字文本，用纯函数排序：数字升序、打包（空桌号）排最后，
+      // 不依赖 SQL 的 CAST 行为，排序规则可单测。
+      rows.sort((a, b) => tableSortKey(a.table_no) - tableSortKey(b.table_no) || a.id - b.id)
+      const total = Number(
+        db.scalar(`SELECT COUNT(*) AS c FROM "order" o WHERE ${parts.join(' AND ')}`, params) || 0
+      )
+      return { rows, total }
     },
 
     /** 未支付订单（用于静态码出码/付款码收款校验） */

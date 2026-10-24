@@ -94,10 +94,13 @@ const api = {
   order: {
     create: (payload) => invoke(IPC.ORDER_CREATE, payload),
     list: (query) => invoke(IPC.ORDER_LIST, query),
+    openList: (query) => invoke(IPC.ORDER_OPEN_LIST, query),
     detail: (id) => invoke(IPC.ORDER_DETAIL, { id }),
+    update: (payload) => invoke(IPC.ORDER_UPDATE, payload),
     cancel: (payload) => invoke(IPC.ORDER_CANCEL, payload),
     setStatus: (payload) => invoke(IPC.ORDER_SET_STATUS, payload),
     addItems: (payload) => invoke(IPC.ORDER_ADD_ITEMS, payload),
+    removeItem: (payload) => invoke(IPC.ORDER_REMOVE_ITEM, payload),
     dailySummary: (date) => invoke(IPC.ORDER_DAILY_SUMMARY, { date })
   },
 

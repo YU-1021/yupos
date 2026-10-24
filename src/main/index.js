@@ -34,6 +34,25 @@ let ctx = null
 let tray = null
 let quitting = false
 
+/**
+ * 控制流哨兵。
+ *
+ * 关键坑：Electron 会把 process.exit 改写成延迟退出
+ *   process.exit = e => { process.exitCode = e; app.exit(process.exitCode || 0) }
+ * 也就是说它**不会立即终止**当前调用栈，后面的代码照常执行。
+ * 自检/界面检查必须先抛哨兵中断 bootstrap，否则会继续走到"创建窗口"，
+ * 而此时数据库已在 teardown 中关闭，于是刷出误导性的
+ * “数据库查询失败 / 启动失败”假报错。
+ */
+const EXIT_SENTINEL = Symbol('yupos.exit')
+
+function exitNow(code) {
+  quitting = true
+  teardown()
+  process.exit(code)
+  throw EXIT_SENTINEL
+}
+
 // 收银机只能有一个实例：避免两个进程同时写 SQLite 造成单号/流水冲突。
 // 自检/界面检查模式跳过单实例锁，便于与日常开发实例并存。
 if (MODE === 'normal') {
@@ -60,6 +79,30 @@ app.on('second-instance', () => {
   }
 })
 
+/**
+ * 退出清理：幂等，并摘掉会再次建窗口的监听器。
+ *
+ * 踩过的坑：在自检/界面检查里调用 process.exit() 会触发 Electron 的退出序列，
+ * 期间 'activate' 会被再次触发去创建窗口，而此时数据库已关闭，
+ * 于是刷出一堆"数据库查询失败"的假报错。因此退出前必须先摘掉这些监听。
+ */
+let tornDown = false
+function teardown() {
+  if (tornDown) return
+  tornDown = true
+  try {
+    app.removeAllListeners('activate')
+    app.removeAllListeners('window-all-closed')
+    app.removeAllListeners('second-instance')
+    tray?.destroy()
+    tray = null
+    ctx?.ipc?.dispose()
+    ctx?.dispose()
+  } catch (err) {
+    console.error('[fatal] 退出清理失败:', err?.message)
+  }
+}
+
 async function bootstrap() {
   ctx = await createAppContext({ dev: isDev, configDir: paths.configDir() })
   ctx.logger.info(`启动模式=${MODE} | 路径解析: ${JSON.stringify(describePaths())}`)
@@ -67,14 +110,14 @@ async function bootstrap() {
   const ipc = createIpcRegistry(ctx)
   ctx.ipc = ipc
   registerAllIpc(ipc, ctx)
+  if (tornDown) return // 极端情况下退出流程已开始
 
   // 只读自检：不开窗口
   if (MODE === 'selftest') {
     const { runSelfTest } = await import('./selftest.js')
     const report = await runSelfTest(ctx, { outDir: ctx.paths.userDataDir })
-    quitting = true
-    setTimeout(() => app.exit(report.failed ? 1 : 0), 300)
-    return
+    ctx.logger.info(`自检结束，退出码=${report.failed ? 1 : 0}`)
+    exitNow(report.failed ? 1 : 0)
   }
 
   const win = createMainWindow(ctx)
@@ -84,9 +127,8 @@ async function bootstrap() {
   if (MODE === 'guicheck') {
     const { checkRenderer } = await import('./gui-check.js')
     const result = await checkRenderer(ctx, win)
-    quitting = true
-    setTimeout(() => app.exit(result.ok ? 0 : 1), 200)
-    return
+    ctx.logger.info(`界面自检结束，ok=${result.ok}`)
+    exitNow(result.ok ? 0 : 1)
   }
 
   tray = createTray(ctx, win, {
@@ -103,6 +145,7 @@ app
   .whenReady()
   .then(bootstrap)
   .catch((err) => {
+    if (err === EXIT_SENTINEL) return // 自检/界面检查的正常退出路径，不是错误
     const message = err?.stack || err?.message || String(err)
     console.error('[fatal] 启动失败:', message)
     ctx?.logger?.error('启动失败:', message)
@@ -110,6 +153,8 @@ app
   })
 
 app.on('activate', () => {
+  // 退出流程中不再重建窗口：数据库此时可能已释放
+  if (tornDown) return
   if (BrowserWindow.getAllWindows().length === 0 && ctx) {
     const win = createMainWindow(ctx)
     ctx.setMainWindow(win)
@@ -130,12 +175,5 @@ app.on('before-quit', () => {
 })
 
 app.on('will-quit', () => {
-  try {
-    tray?.destroy()
-    tray = null
-    ctx?.ipc?.dispose()
-    ctx?.dispose()
-  } catch (err) {
-    console.error('[fatal] 退出清理失败:', err?.message)
-  }
+  teardown()
 })

@@ -40,10 +40,13 @@ export const IPC = {
   // 订单
   ORDER_CREATE: 'order:create',
   ORDER_LIST: 'order:list',
+  ORDER_OPEN_LIST: 'order:openList',
   ORDER_DETAIL: 'order:detail',
+  ORDER_UPDATE: 'order:update',
   ORDER_CANCEL: 'order:cancel',
   ORDER_SET_STATUS: 'order:setStatus',
   ORDER_ADD_ITEMS: 'order:addItems',
+  ORDER_REMOVE_ITEM: 'order:removeItem',
   ORDER_DAILY_SUMMARY: 'order:dailySummary',
 
   // 打印

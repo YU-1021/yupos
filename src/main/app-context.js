@@ -25,6 +25,10 @@ export async function createAppContext({ dev = false, configDir, env = process.e
   // 现场可改的用户级配置模板（已存在则不覆盖）
   writeConfigTemplate(path.join(userDataDir, 'app.config.json'), config)
 
+  if (!configDir) {
+    logger.warn('未找到随包 config 目录，本次使用内置默认配置（打包时请确认 extraResources 已包含 config）')
+  }
+
   const dbFile = databaseFile(userDataDir)
   const { db, store, repos, migrations, seeded } = await initDatabase({ file: dbFile, logger })
 
@@ -56,9 +60,9 @@ export async function createAppContext({ dev = false, configDir, env = process.e
     platform: platformInfo()
   }
 
-  ctx.print = createPrintService(ctx)
-  ctx.pay = createPayService(ctx)
-
+  // emit 必须在创建各服务之前定义：
+  // print/pay 服务内部会通过 ctx.emit 推送事件（打印结果、支付进度），
+  // 若此时 ctx.emit 尚不存在，闭包里取到的就是 undefined，事件会被静默吞掉。
   /** 向渲染进程推送事件（窗口未就绪时静默丢弃） */
   ctx.emit = (channel, payload) => {
     try {
@@ -68,6 +72,9 @@ export async function createAppContext({ dev = false, configDir, env = process.e
       logger.warn(`事件推送失败 ${channel}:`, err?.message)
     }
   }
+
+  ctx.print = createPrintService(ctx)
+  ctx.pay = createPayService(ctx)
 
   ctx.notice = (level, message, extra = {}) =>
     ctx.emit(EVENTS.APP_NOTICE, { level, message, ...extra })
