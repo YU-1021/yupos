@@ -26,6 +26,18 @@ const PROBE = `(() => {
     navItems: document.querySelectorAll('.nav-item').length,
     isLoginGate: !!document.querySelector('.gate'),
     /**
+     * 界面上的错误提示（toast）。
+     *
+     * 加这条的原因：渲染层的异常常被 api 层 catch 住、转成 toast 显示，
+     * 既不是 console.error 也不是未捕获异常 —— 之前的检测完全看不到，
+     * 页面看起来"正常"，实际上一进来自检就失败（真实踩过：
+     * api.app.outputDir() 写错导致「自检失败：Cannot read properties of undefined」）。
+     */
+    toasts: [...document.querySelectorAll('.toast')].map((t) => (t.innerText || '').replace(/\\s+/g, ' ').trim()),
+    errorToasts: [...document.querySelectorAll('.toast.error')].map((t) =>
+      (t.innerText || '').replace(/\\s+/g, ' ').trim()
+    ),
+    /**
      * 布局体检：兄弟面板之间是否互相重叠。
      *
      * 加这条的原因：上一轮把 .cols 做成"填满视口 + 子列各自滚动"后，
@@ -318,6 +330,8 @@ export async function checkRenderer(ctx, win) {
 
   // 准备函数表：路由声明 setup 名字即可，便于新增页面复用
   const SETUPS = { prepareCashierOrder, prepareOrderDetail }
+  /** 记录每条错误提示**首次出现在哪一页**，避免跨页重复记账 */
+  const firstErrorToastAt = new Map()
 
   for (const route of ROUTES) {
     let hash = route.hash
@@ -376,11 +390,26 @@ export async function checkRenderer(ctx, win) {
 
     const baseOk = !!probe && probe.mounted && probe.textLength > 20 && !probe.isLoginGate
     const extraOk = route.require ? route.require(probe) : true
+    /**
+     * 页面上不得残留错误提示（渲染层异常被 catch 后转成的 toast）。
+     * 只认**本页产生的**：toast 有生命周期会跨页残留，
+     * 若只看"当前 DOM 里有 error toast"，一条报错会被记到后面每一页上。
+     */
+    const pageErrors = []
+    for (const t of probe?.errorToasts || []) {
+      if (!firstErrorToastAt.has(t)) firstErrorToastAt.set(t, hash)
+      if (firstErrorToastAt.get(t) === hash) pageErrors.push(t)
+    }
+    const noErrorToast = pageErrors.length === 0
+    if (!noErrorToast) {
+      errors.push(`${route.name}页出现错误提示：${pageErrors.join(' | ')}`)
+    }
     // 布局体检：兄弟面板不得重叠；不得有"内容被 overflow 裁掉"的容器
     const layout = probe?.layout || {}
     const noOverlap = (layout.maxOverlap || 0) <= 1
     const notClipped = (layout.clippedCount || 0) === 0
     const layoutOk = noOverlap && notClipped && reachableOk
+    // toast 报错也计入页面结果
     if (!noOverlap) {
       errors.push(`${route.name}页布局重叠：最大重叠 ${layout.maxOverlap}px（后面的设置会被挡住）`)
     }
@@ -395,7 +424,7 @@ export async function checkRenderer(ctx, win) {
       hash,
       setup: undefined,
       require: undefined,
-      ok: baseOk && extraOk && layoutOk,
+      ok: baseOk && extraOk && layoutOk && noErrorToast,
       mounted: probe?.mounted ?? false,
       textLength: probe?.textLength ?? 0,
       title: probe?.title ?? '',
@@ -404,6 +433,8 @@ export async function checkRenderer(ctx, win) {
       features: probe?.features ?? [],
       legacyButtons: probe?.legacyButtons ?? [],
       actionButtonCount: probe?.actionButtonCount ?? 0,
+      toasts: probe?.toasts ?? [],
+      errorToasts: probe?.errorToasts ?? [],
       layout: {
         panelCount: layout.panelCount ?? 0,
         maxOverlap: layout.maxOverlap ?? 0,
@@ -426,7 +457,9 @@ export async function checkRenderer(ctx, win) {
               ? `内容被裁掉 ${(layout.clipped || [])[0]?.lost || 0}px`
               : !reachableOk
                 ? '滚到底仍有内容看不到'
-                : ''
+                : !noErrorToast
+                  ? `界面报错提示: ${(probe?.errorToasts || []).join('/')}`
+                  : ''
     })
   }
 

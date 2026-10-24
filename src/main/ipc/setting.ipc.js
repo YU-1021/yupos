@@ -25,7 +25,6 @@ const WRITABLE = {
   'receipt.paperCols': { type: 'enum', values: [32, 48] },
   'receipt.printTwoCopies': { type: 'boolean' },
   'kitchen.paperCols': { type: 'enum', values: [32, 48] },
-  'kitchen.autoPrintOnOrder': { type: 'boolean' },
   'kitchen.printRemark': { type: 'boolean' },
   'printer.simulate': { type: 'boolean' },
   'printer.simulateDir': { type: 'string', max: 260 },

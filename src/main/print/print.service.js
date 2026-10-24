@@ -280,7 +280,9 @@ export function createPrintService(ctx) {
           printerName,
           section: { type, items },
           cols,
-          printTime
+          printTime,
+          // 菜品备注是否上厨房单（有些店觉得备注干扰厨师看数量）
+          printRemark: config.kitchen?.printRemark !== false
         }
         buffers.push(buildKitchenBuffer(data, { cutMode: printer?.cut_mode ?? 0 }))
         texts.push(renderKitchenText(data))
@@ -415,7 +417,9 @@ export function createPrintService(ctx) {
         printerName,
         section,
         cols,
-        printTime
+        printTime,
+        // 补打沿用当前设置（工单已存 items_json，备注内容还在，只是决定要不要印）
+        printRemark: config.kitchen?.printRemark !== false
       }
       buffers.push(buildKitchenBuffer(data, { cutMode: printer?.cut_mode ?? 0 }))
       texts.push(renderKitchenText(data))

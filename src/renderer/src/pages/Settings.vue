@@ -20,7 +20,6 @@ const form = reactive({
   'receipt.footer': '',
   'receipt.paperCols': 32,
   'kitchen.paperCols': 32,
-  'kitchen.autoPrintOnOrder': true,
   'kitchen.printRemark': true,
   'pay.defaultMode': 'static',
   'pay.enableQrPolling': true,
@@ -54,7 +53,6 @@ async function load() {
   form['receipt.footer'] = cfg.receipt.footer
   form['receipt.paperCols'] = cfg.receipt.paperCols
   form['kitchen.paperCols'] = cfg.kitchen.paperCols
-  form['kitchen.autoPrintOnOrder'] = cfg.kitchen.autoPrintOnOrder
   form['kitchen.printRemark'] = cfg.kitchen.printRemark
   form['pay.defaultMode'] = cfg.pay.defaultMode
   form['pay.enableQrPolling'] = cfg.pay.enableQrPolling
@@ -128,7 +126,7 @@ async function loadMode() {
 
 async function loadOutputDir() {
   try {
-    outputDir.value = await api.app.outputDir()
+    outputDir.value = await api.outputDir()
   } catch {
     /* 读不到就不显示，不影响使用 */
   }
@@ -279,12 +277,19 @@ onMounted(async () => {
             </select>
           </div>
           <div class="field">
-            <label>下单后自动打厨房单</label>
-            <select v-model="form['kitchen.autoPrintOnOrder']">
-              <option :value="true">自动打印</option>
-              <option :value="false">手动打印</option>
+            <label>厨房单是否打印菜品备注</label>
+            <select v-model="form['kitchen.printRemark']">
+              <option :value="true">打印备注（少辣 / 免葱等）</option>
+              <option :value="false">不打印备注</option>
             </select>
           </div>
+        </div>
+
+        <div class="note">
+          <span>
+            厨房单**只能手动出**：开单、加菜、退菜都只落库，由操作员按「出单到厨房」决定何时出纸，
+            系统不会在保存订单时自动打印。
+          </span>
         </div>
       </div>
 

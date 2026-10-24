@@ -386,6 +386,45 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     )
     check('健康自检能标出模拟模式风险', (healthFull.problems || []).some((p) => p.includes('模拟')))
 
+    // 用户反馈过：退菜后还没点「出单到厨房」就自动出纸了。
+    // 断死它：退菜只落库，工单数量不得因此增加。
+    const ticketsBeforeVoid = (await call(IPC.PRINT_TICKET_LIST, { orderId })).rows.length
+    const voidTarget = (await call(IPC.ORDER_DETAIL, { id: orderId })).groups.normal.find(
+      (r) => r.effective_qty > 0
+    )
+    if (voidTarget) {
+      await call(IPC.ORDER_VOID_ITEM, {
+        orderId,
+        itemId: voidTarget.id,
+        qty: 1,
+        reason: '自检：退菜不得自动出单',
+        operatorId
+      })
+      const afterVoid = await call(IPC.ORDER_DETAIL, { id: orderId })
+      const voidRow = afterVoid.groups.voided.find((r) => r.ref_item_id === voidTarget.id)
+      check('退菜只落库、不自动出单', !!voidRow && !voidRow.printed_ticket_id, JSON.stringify({
+        change_type: voidRow?.change_type,
+        printed_ticket_id: voidRow?.printed_ticket_id
+      }))
+      check(
+        '退菜后工单数量不变（没有偷偷多打一张）',
+        (await call(IPC.PRINT_TICKET_LIST, { orderId })).rows.length === ticketsBeforeVoid,
+        `${ticketsBeforeVoid} → ${(await call(IPC.PRINT_TICKET_LIST, { orderId })).rows.length}`
+      )
+      // 退菜单仍然可以手动出：点「出单到厨房」后应该只多出这张退菜单
+      const manualVoid = await call(IPC.PRINT_KITCHEN_CHANGE, {
+        orderId,
+        changeType: 'VOID',
+        operatorId,
+        printMode: 'MANUAL'
+      })
+      check('退菜单可手动出单', (manualVoid.tickets || []).length >= 1, `tickets=${manualVoid.tickets?.length}`)
+      check(
+        '手动出单后工单数量增加',
+        (await call(IPC.PRINT_TICKET_LIST, { orderId })).rows.length > ticketsBeforeVoid
+      )
+    }
+
     // 8c) 回归用户反馈：菜单里勾了「不参与厨房打印」的菜，出单到厨房不能打出来
     const noPrintDish = await call(IPC.DISH_SAVE, {
       category_id: categoryId,

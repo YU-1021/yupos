@@ -42,6 +42,7 @@ import { createBuilder } from '../src/main/print/escpos.js'
 import { twoCols, threeCols, displayWidth } from '../src/main/print/escpos.js'
 import { renderReceiptText, buildReceiptBuffer } from '../src/main/print/templates/receipt.js'
 import { renderKitchenText, buildKitchenBuffer } from '../src/main/print/templates/kitchen.js'
+import { encodeText } from '../src/main/print/encoding.js'
 
 const logger = createLogger({ dir: null, name: 'smoke', level: 'warn' })
 
@@ -601,6 +602,29 @@ const kitchenVoid = renderKitchenText({
 check('退菜单有独立抬头', kitchenVoid.includes('退 菜 单') || kitchenVoid.includes('退菜单'))
 check('退菜单数量带 - 前缀', kitchenVoid.includes('-1'))
 check('退菜单提示厨房停做', kitchenVoid.includes('停做'))
+
+// 菜品备注是否上厨房单：由 kitchen.printRemark 决定（原先这个开关没接上）
+const remarkOff = renderKitchenText({
+  shopName: config.app.shopName,
+  order: { ...finalDetail.order, remark: '一起上' },
+  section: { type: 'NORMAL', items: [{ dish_name: '小炒肉', qty: 1, remark: '少辣' }] },
+  cols: 32,
+  printRemark: false
+})
+check('关掉备注后厨房单不含菜品备注', !remarkOff.includes('少辣'), remarkOff)
+check('关掉备注后厨房单也不含整单备注', !remarkOff.includes('一起上'))
+check('关掉备注仍保留菜名与数量', remarkOff.includes('小炒肉') && remarkOff.includes('×1'))
+const remarkOffBuf = buildKitchenBuffer({
+  shopName: config.app.shopName,
+  order: finalDetail.order,
+  section: { type: 'NORMAL', items: [{ dish_name: '小炒肉', qty: 1, remark: '少辣' }] },
+  cols: 32,
+  printRemark: false
+})
+check(
+  '关掉备注后字节流里也没有备注（GB18030 编码后不含"少辣"）',
+  !remarkOffBuf.includes(encodeText('少辣'))
+)
 
 // 打印服务分单：配置一台厨房打印机，验证按打印机出一张单
 const kp = store.insert('printer', { name: '冒烟厨房机', usage: 'kitchen', paper_cols: 32, is_default: 1 })

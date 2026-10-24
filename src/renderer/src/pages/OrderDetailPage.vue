@@ -152,14 +152,14 @@ async function onVoidReason(reason) {
       reason: reason?.trim() || null,
       operatorId: session.operator?.id
     })
-    toast.success(`已退菜 ${qty} 份，现合计 ¥${yuan(detail.value.summary.total_cent)}`)
-    // 退菜要单独通知厨房停做
-    await kitchen.sendKitchen({
-      orderId: orderId.value,
-      types: ['VOID'],
-      label: '退菜单',
-      operatorId: session.operator?.id
-    })
+    // 这里**刻意不自动出单**：退菜只落库，是否送厨房由操作员点「出单到厨房」决定。
+    // 自动出纸会让"没点却打了"成为常态（真实反馈过），
+    // 而且当顾客只是改口、事后又撤销退菜时，那张退菜单就白打了。
+    // 因此成功提示里明确告诉他下一步该点哪里。
+    toast.success(
+      `已退菜 ${qty} 份，现合计 ¥${yuan(detail.value.summary.total_cent)}；` +
+        '需要通知厨房停做请点上方「出单到厨房」'
+    )
   } catch (err) {
     toast.fromError(err, '退菜失败：')
   } finally {

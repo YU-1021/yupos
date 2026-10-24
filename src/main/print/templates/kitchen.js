@@ -29,11 +29,19 @@ const TICKET_TAG = {
  * @param {{
  *   shopName:string, order:object, printerName?:string,
  *   section:{ type:'NORMAL'|'ADD'|'VOID', items:Array<{dish_name:string, qty:number, remark?:string}> },
- *   cols?:number, printTime?:string
+ *   cols?:number, printTime?:string, printRemark?:boolean
  * }} data
  * @returns {string}
  */
-export function renderKitchenText({ shopName, order, printerName, section, cols = 32, printTime }) {
+export function renderKitchenText({
+  shopName,
+  order,
+  printerName,
+  section,
+  cols = 32,
+  printTime,
+  printRemark = true
+}) {
   const lines = []
   const push = (s = '') => lines.push(s)
   const title = TICKET_TITLE[section.type] || '厨房单'
@@ -57,11 +65,12 @@ export function renderKitchenText({ shopName, order, printerName, section, cols 
     // 退菜用减号前缀，一眼能看出是取消
     const qtyText = section.type === 'VOID' ? `-${qty}` : section.type === 'ADD' ? `+${qty}` : String(qty)
     push(`${it.dish_name}  ×${qtyText}`)
-    if (it.remark) push(`  ▶ ${it.remark}`)
+    // 菜品备注是否上厨房单由设置决定（有些店觉得备注会干扰厨师看数量）
+    if (printRemark && it.remark) push(`  ▶ ${it.remark}`)
   }
 
   push('='.repeat(cols))
-  if (order.remark) push(`整单备注：${order.remark}`)
+  if (printRemark && order.remark) push(`整单备注：${order.remark}`)
   if (section.type === 'VOID') push(centerOf('※ 请厨房停做以上菜品 ※', cols))
   if (section.type === 'ADD') push(centerOf('※ 客人加菜，请尽快出品 ※', cols))
   push('')
@@ -73,6 +82,7 @@ export function renderKitchenText({ shopName, order, printerName, section, cols 
 /** ESC/POS 字节：厨房单用大字突出数量，且不含价格 */
 export function buildKitchenBuffer(data, { cutMode = 0 } = {}) {
   const cols = Number(data?.cols) || 32
+  const printRemark = data?.printRemark !== false
   const b = createBuilder({ paperCols: cols })
   b.blank(1)
   b.text(TICKET_TITLE[data.section.type] || '厨房单', { align: ALIGN.center, size: 0x11, boldOn: true })
@@ -93,12 +103,12 @@ export function buildKitchenBuffer(data, { cutMode = 0 } = {}) {
     const qtyText = data.section.type === 'VOID' ? `-${qty}` : data.section.type === 'ADD' ? `+${qty}` : String(qty)
     // 菜名独占一行放大：厨房在嘈杂环境下也能看清，长菜名不会被列宽截断
     b.text(`${it.dish_name}`, { size: 0x01, boldOn: true })
-    b.text(`  ×${qtyText}${it.remark ? `   备注：${it.remark}` : ''}`)
+    b.text(`  ×${qtyText}${printRemark && it.remark ? `   备注：${it.remark}` : ''}`)
     b.blank(1)
   }
 
   b.divider('=')
-  if (data.order.remark) b.text(`整单备注：${data.order.remark}`)
+  if (printRemark && data.order.remark) b.text(`整单备注：${data.order.remark}`)
   if (data.section.type === 'VOID') b.text('※ 请厨房停做以上菜品 ※', { align: ALIGN.center, boldOn: true })
   if (data.section.type === 'ADD') b.text('※ 客人加菜，请尽快出品 ※', { align: ALIGN.center, boldOn: true })
   b.blank(1)

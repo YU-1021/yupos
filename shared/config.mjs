@@ -63,8 +63,6 @@ export const DEFAULT_CONFIG = {
   kitchen: {
     /** 厨房单纸张列数 */
     paperCols: 32,
-    /** 是否在下单后自动打印厨房单 */
-    autoPrintOnOrder: true,
     /** 厨房单是否打印菜品备注 */
     printRemark: true
   },

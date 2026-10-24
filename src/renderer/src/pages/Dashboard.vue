@@ -38,7 +38,7 @@ async function refresh() {
   try {
     health.value = await api.health()
     summary.value = await api.order.dailySummary()
-    outputDir.value = await api.app.outputDir().catch(() => outputDir.value)
+    outputDir.value = await api.outputDir().catch(() => outputDir.value)
     lastCheck.value = new Date().toLocaleTimeString('zh-CN')
   } catch (err) {
     toast.fromError(err, '自检失败：')
