@@ -123,6 +123,8 @@ const api = {
     reprintReceipt: (payload) => invoke(IPC.PRINT_REPRINT_RECEIPT, payload),
     kitchen: (payload) => invoke(IPC.PRINT_KITCHEN, payload),
     kitchenChange: (payload) => invoke(IPC.PRINT_KITCHEN_CHANGE, payload),
+    ticketList: (payload) => invoke(IPC.PRINT_TICKET_LIST, payload),
+    ticketReprint: (payload) => invoke(IPC.PRINT_TICKET_REPRINT, payload),
     logs: (query) => invoke(IPC.PRINT_LOGS, query)
   },
 

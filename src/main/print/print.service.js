@@ -3,11 +3,21 @@
  *
  * 两类输出：
  *   1. 顾客小票（整合版）—— 结算后打印，只体现有效数量与最终金额
- *   2. 厨房小票（分单）  —— 原始单 / 加菜单 / 退菜单，按打印机分组各出一张，且不含价格
+ *   2. 厨房小票（分单）  —— 首单 / 加菜单 / 退菜单，按打印机各出一张，且不含价格
+ *
+ * ── 厨房单的核心模型：以「工单」为单位留痕 ──────────────────────────────
+ * 每生成一张厨房单就在 print_ticket 落一行记录（含菜品快照与文本快照），
+ * 补打以工单为对象，因此：
+ *   · 补打**绝不改动**任何业务数据（不再回写 printed_qty / 归属），
+ *     不会像早期实现那样"补打一次就把已打的行再标一遍"；
+ *   · 分得清"哪张单包含哪些菜"，也分得清"哪台打印机成没成功"；
+ *   · 打失败的工单会留在列表里标记"未打出"，收银员看得见、点一下就能补打。
+ *
+ * 归属回写按**每台打印机**分别判定：只有该台机器真正投递成功，
+ * 才把它负责的那些行标记为已出单 —— 避免了"三台机器成功一台却全部标成已打"。
  *
  * 投递方式：ESC/POS 字节 → Windows RAW（winspool）。
- * 若 RAW 投递失败（打印机离线、未配置等），返回 content 让渲染层走系统打印兜底，
- * 并且**不**更新打印留痕，保证重试时不会漏打。
+ * RAW 失败时返回 content 让渲染层走系统打印兜底。
  */
 
 import { printRaw, openCashDrawer, listSystemPrinters } from './raw.windows.js'
@@ -17,12 +27,15 @@ import { badRequest, notFound } from '../util/errors.js'
 import { formatDateTime } from '../util/time.js'
 import { encodingAvailable, DEFAULT_ENCODING } from './encoding.js'
 import { createBuilder, ALIGN, money } from './escpos.js'
-import { CHANGE_TYPE } from '../util/order-items.js'
+import { CHANGE_TYPE, planKitchenTickets, TICKET_TYPE_TEXT } from '../util/order-items.js'
+
+/** 多张单合并到一台打印机时，纸间留一句提示，方便撕纸分拣 */
+const PRINTER_SEP = '\n\n---------- 换纸 ----------\n\n'
 
 export function createPrintService(ctx) {
   const { logger, config, repos, store, db, emit } = ctx
 
-  /** 取订单 + 明细（含 effective_qty / effective_amount_cent） */
+  /** 取订单 + 明细（含 effective_qty / effective_amount_cent / 工单归属） */
   function loadOrder(orderId) {
     if (!orderId) throw badRequest('缺少订单号')
     const detail = repos.orders.detail(orderId)
@@ -43,6 +56,15 @@ export function createPrintService(ctx) {
       logger.warn('打印日志落库失败:', err?.message)
     }
     emit?.('event:printResult', entry)
+  }
+
+  /** 工单号：K + yyyyMMdd + 6 位序号（按当日计数，便于口头核对） */
+  function nextTicketNo() {
+    const date = formatDateTime().slice(0, 10).replace(/-/g, '')
+    const count = Number(
+      db.scalar("SELECT COUNT(*) AS c FROM print_ticket WHERE ticket_no LIKE ?", [`K${date}%`]) || 0
+    )
+    return `K${date}${String(count + 1).padStart(4, '0')}`
   }
 
   /** 生成测试页：用于"选好打印机 → 打印测试 → 确认纸宽/中文正常" */
@@ -77,18 +99,13 @@ export function createPrintService(ctx) {
    * 统一投递：先试 RAW；失败则返回 content 供渲染层用系统打印兜底。
    * @returns {Promise<{ printed:boolean, fallback:boolean, content?:string, message:string }>}
    */
-  async function deliver({ printerName, buffer, content, job }) {
+  async function deliver({ printerName, buffer, content }) {
     if (!printerName) {
-      return {
-        printed: false,
-        fallback: true,
-        content,
-        message: '未配置打印机，已改用系统打印对话框'
-      }
+      return { printed: false, fallback: true, content, message: '未配置打印机，已改用系统打印对话框' }
     }
     try {
       const res = await printRaw(printerName, buffer)
-      logger.info(`打印成功 [${job.type}] → ${printerName} (${res.bytes} 字节, ${res.costMs}ms)`)
+      logger.info(`打印成功 → ${printerName} (${res.bytes} 字节, ${res.costMs}ms)`)
       return { printed: true, fallback: false, printerName, message: '已打印' }
     } catch (err) {
       logger.warn(`RAW 打印失败，回退系统打印：${err?.message}`)
@@ -127,20 +144,7 @@ export function createPrintService(ctx) {
     const content = renderReceiptText(data)
     const buffer = buildReceiptBuffer(data, { cutMode: printer?.cut_mode ?? 0 })
 
-    const result = await deliver({
-      printerName,
-      buffer,
-      content,
-      job: {
-        orderId: detail.order.id,
-        job_type: 'receipt',
-        printer_id: printer?.id ?? null,
-        printer_name: printerName,
-        paper_cols: cols,
-        item_count: detail.summary.qty_total,
-        operator_id: payload.operatorId ?? null
-      }
-    })
+    const result = await deliver({ printerName, buffer, content })
 
     recordPrint({
       order_id: detail.order.id,
@@ -154,62 +158,39 @@ export function createPrintService(ctx) {
       operator_id: payload.operatorId ?? null
     })
 
-    return {
-      ...result,
-      kind: 'receipt',
-      cols,
-      totalCent: detail.summary.total_cent
-    }
+    return { ...result, kind: 'receipt', cols, totalCent: detail.summary.total_cent }
   }
 
   // ───────────────────────── 厨房小票 ─────────────────────────
 
   /**
-   * 厨房小票（分单）。
-   * @param {{ orderId:number, mode?:'pending'|'all', types?:string[], operatorId?:number }} payload
-   *   mode='pending'（默认）只打还没出过单的：原始行未打部分 + 未打印的加菜/退菜
-   *   mode='all'     强制重打全部（用于补打）
+   * 生成并投递厨房单（只出"还没出过工单"的内容）。
+   * @param {{ orderId:number, types?:string[], operatorId?:number, printMode?:'AUTO'|'MANUAL' }} payload
+   *   types 可只出某类：['ADD'] 只出加菜单、['VOID'] 只出退菜单
    */
   async function printKitchenTickets(payload = {}) {
     const detail = loadOrder(payload.orderId)
-    const mode = payload.mode || 'pending'
     const types = payload.types || [CHANGE_TYPE.NORMAL, CHANGE_TYPE.ADD, CHANGE_TYPE.VOID]
-    const printTime = formatDateTime()
+    const printMode = payload.printMode || 'MANUAL'
 
-    // 组单：未打的原始行 / 未打印的加菜 / 未打印的退菜
-    const sections = []
-    if (types.includes(CHANGE_TYPE.NORMAL) && detail.order.status !== 'CANCELLED') {
-      const pending = detail.items.filter(
-        (r) => r.change_type === CHANGE_TYPE.NORMAL && Number(r.printed_qty || 0) < Number(r.qty || 0)
-      )
-      if (pending.length) sections.push({ type: CHANGE_TYPE.NORMAL, rows: pending })
-    }
-    if (types.includes(CHANGE_TYPE.ADD)) {
-      const pending = detail.items.filter((r) => r.change_type === CHANGE_TYPE.ADD && !r.change_printed)
-      if (pending.length) sections.push({ type: CHANGE_TYPE.ADD, rows: pending })
-    }
-    if (types.includes(CHANGE_TYPE.VOID)) {
-      const pending = detail.items.filter((r) => r.change_type === CHANGE_TYPE.VOID && !r.change_printed)
-      if (pending.length) sections.push({ type: CHANGE_TYPE.VOID, rows: pending })
-    }
+    // 纯函数规划：首单只取未打部分；加菜/退菜取尚未出过工单的（并同批合并）
+    const plan = planKitchenTickets(detail.items)
+    const wanted = types.filter((t) => (plan[t] || []).length)
 
-    if (!sections.length) {
+    if (!wanted.length) {
       return {
         kind: 'kitchen',
         printed: false,
         skipped: true,
         tickets: [],
-        message: '没有需要送厨房的内容'
+        message: '没有需要送厨房的内容；如需重出已出过的单，请在下方工单列表里补打'
       }
     }
 
-    // 按打印机分组：同一台机器出的内容合并到该打印机的一次投递里
-    const PRINTER_SEP = '\n\n---------- 换纸 ----------\n\n'
-    const byPrinter = new Map()
-    for (const section of sections) {
-      for (const row of section.rows) {
-        // 临时菜品不进厨房单
-        if (row.is_custom) continue
+    // 按打印机分组：一行菜品若映射多台机器（一菜多打），每台各出一张
+    const groups = new Map() // printerId -> { printer, type -> rows[] }
+    for (const type of wanted) {
+      for (const row of plan[type]) {
         const targets = repos.dishes.resolveKitchenPrinters({
           kitchen_printer_id: row.kitchen_printer_id,
           category_id: row.category_id
@@ -217,23 +198,10 @@ export function createPrintService(ctx) {
         const list = targets.length ? targets : [null]
         for (const printer of list) {
           const key = printer?.id ?? 0
-          if (!byPrinter.has(key)) {
-            byPrinter.set(key, { printer, tickets: [] })
-          }
-          const bucket = byPrinter.get(key).tickets
-          const existing = bucket.find((t) => t.type === section.type)
-          const qty =
-            section.type === CHANGE_TYPE.NORMAL
-              ? Number(row.qty || 0)
-              : Number(row.change_qty || row.qty || 0)
-          if (existing) {
-            existing.items.push({ dish_name: row.dish_name, qty, remark: row.remark })
-          } else {
-            bucket.push({
-              type: section.type,
-              items: [{ dish_name: row.dish_name, qty, remark: row.remark }]
-            })
-          }
+          if (!groups.has(key)) groups.set(key, { printer, sections: new Map() })
+          const sections = groups.get(key).sections
+          if (!sections.has(type)) sections.set(type, [])
+          sections.get(type).push(row)
         }
       }
     }
@@ -241,47 +209,84 @@ export function createPrintService(ctx) {
     const tickets = []
     let anyPrinted = false
 
-    for (const { printer, tickets: ticketSections } of byPrinter.values()) {
-      if (!ticketSections.length) continue
+    for (const { printer, sections } of groups.values()) {
       const cols = printer?.paper_cols || config.kitchen.paperCols || 32
       const printerName = printer?.name || ''
+      const printTime = formatDateTime()
 
-      // 合并字节与文本
+      // 该台机器的所有工单一次性投递（减少走纸等待）
       const buffers = []
       const texts = []
-      for (const section of ticketSections) {
+      const itemsSnapshot = []
+      let itemCount = 0
+      const rowIds = []
+
+      for (const [type, rows] of sections.entries()) {
+        const items = rows.map((r) => ({
+          dish_name: r.dish_name,
+          qty: type === CHANGE_TYPE.NORMAL ? Number(r.qty || 0) : Number(r.change_qty || r.qty || 0),
+          remark: r.remark,
+          price_cent: r.price_cent
+        }))
         const data = {
           shopName: config.app.shopName,
           order: detail.order,
           printerName,
-          section,
+          section: { type, items },
           cols,
           printTime
         }
         buffers.push(buildKitchenBuffer(data, { cutMode: printer?.cut_mode ?? 0 }))
         texts.push(renderKitchenText(data))
+        itemsSnapshot.push({ type, items })
+        itemCount += items.reduce((n, i) => n + (Number(i.qty) || 0), 0)
+        for (const r of rows) rowIds.push(r.id)
       }
-      const content = texts.join(PRINTER_SEP)
-      const buffer = Buffer.concat(
-        buffers.flatMap((b, i) => (i === 0 ? [b] : [Buffer.from('\n'), b]))
-      )
 
-      const result = await deliver({
-        printerName,
-        buffer,
-        content,
-        job: {
-          orderId: detail.order.id,
-          job_type: 'kitchen',
+      const content = texts.join(PRINTER_SEP)
+      const buffer = Buffer.concat(buffers.flatMap((b, i) => (i === 0 ? [b] : [Buffer.from('\n'), b])))
+      const typesText = sections.size === 1 ? TICKET_TYPE_TEXT[[...sections.keys()][0]] : '厨房单(多类)'
+
+      const result = await deliver({ printerName, buffer, content })
+
+      // 工单落库：无论成功失败都留痕，"未打出"的单要能被看见并补打
+      const ticketId = db.tx(() => {
+        const { id } = store.insert('print_ticket', {
+          order_id: detail.order.id,
+          ticket_no: nextTicketNo(),
+          ticket_type: sections.size === 1 ? [...sections.keys()][0] : CHANGE_TYPE.NORMAL,
           printer_id: printer?.id ?? null,
-          printer_name: printerName
+          printer_name: printerName,
+          paper_cols: cols,
+          item_count: itemCount,
+          items_json: JSON.stringify(itemsSnapshot),
+          content,
+          print_mode: printMode,
+          status: result.printed ? 'SUCCESS' : 'FAIL',
+          err_msg: result.printed ? null : result.message,
+          operator_id: payload.operatorId ?? null,
+          created_at: printTime
+        })
+        // 归属回写分两层（首单行与变更行同规则）：
+        //   · printed_qty / printed_ticket_id —— 记录"已派发过工单"。
+        //     即使投递失败也写，否则每次点按钮都会把同一批内容重新出单。
+        //   · change_printed —— 只有**真正投递成功**才置位，
+        //     它是"这道菜确实送到厨房了"的唯一判据，绝不能因失败而置位。
+        for (const rowId of rowIds) {
+          const row = db.get('SELECT change_type, qty FROM order_item WHERE id = ?', [rowId])
+          if (!row) continue
+          if (row.change_type === CHANGE_TYPE.NORMAL) {
+            // 首单行的 printed_qty 记录"这份已出过单"，不做累加
+            db.run('UPDATE order_item SET printed_qty = ? WHERE id = ?', [Number(row.qty || 0), rowId])
+          } else if (result.printed) {
+            db.run('UPDATE order_item SET change_printed = 1, printed_ticket_id = ? WHERE id = ?', [id, rowId])
+          } else {
+            db.run('UPDATE order_item SET printed_ticket_id = ? WHERE id = ?', [id, rowId])
+          }
         }
+        return id
       })
 
-      const itemCount = ticketSections.reduce(
-        (s, t) => s + t.items.reduce((n, i) => n + (Number(i.qty) || 0), 0),
-        0
-      )
       recordPrint({
         order_id: detail.order.id,
         job_type: 'kitchen',
@@ -295,8 +300,11 @@ export function createPrintService(ctx) {
       })
 
       tickets.push({
+        id: ticketId,
+        ticketNo: db.get('SELECT ticket_no FROM print_ticket WHERE id = ?', [ticketId])?.ticket_no,
+        label: typesText,
         printerName,
-        sections: ticketSections.map((t) => ({ type: t.type, items: t.items })),
+        sections: itemsSnapshot,
         itemCount,
         printed: result.printed,
         fallback: result.fallback,
@@ -306,26 +314,11 @@ export function createPrintService(ctx) {
       if (result.printed) anyPrinted = true
     }
 
-    // 只有真正打出去了才更新留痕，否则重试会漏打
-    if (anyPrinted) {
-      db.tx(() => {
-        for (const section of sections) {
-          for (const row of section.rows) {
-            if (section.type === CHANGE_TYPE.NORMAL) {
-              if (row.is_custom) continue
-              db.run('UPDATE order_item SET printed_qty = ? WHERE id = ?', [Number(row.qty || 0), row.id])
-            } else {
-              db.run('UPDATE order_item SET change_printed = 1 WHERE id = ?', [row.id])
-            }
-          }
-        }
-      })
-    }
-
+    const failed = tickets.filter((t) => !t.printed).length
     logger.info(
-      `厨房分单完成：订单 ${detail.order.order_no}，${tickets.length} 台打印机，` +
-        `${sections.map((s) => `${s.type}×${s.rows.length}`).join(' ')}` +
-        (anyPrinted ? '' : '（未实际投递，已回退系统打印）')
+      `厨房出单：${detail.order.order_no} ${tickets.length} 张（${tickets
+        .map((t) => t.label)
+        .join('/')}）${anyPrinted ? '' : '，未实际投递'}` + (failed ? `，${failed} 张待补打` : '')
     )
 
     return {
@@ -333,9 +326,91 @@ export function createPrintService(ctx) {
       printed: anyPrinted,
       skipped: false,
       tickets,
+      failed,
       orderId: detail.order.id,
       orderNo: detail.order.order_no,
-      message: anyPrinted ? '已送厨房' : '未能直连打印机，已改用系统打印对话框'
+      message: failed
+        ? `有 ${failed} 张未打出，已改用系统打印；若仍未出纸请用补打`
+        : '已送厨房'
+    }
+  }
+
+  /**
+   * 补打指定工单：完全不动业务数据，只重新投递一次并记日志。
+   * @param {{ ticketId:number, operatorId?:number }} payload
+   */
+  async function reprintTicket(payload = {}) {
+    const ticket = repos.tickets.getById(payload.ticketId)
+    if (!ticket) throw notFound('工单不存在')
+    const printer = ticket.printer_id ? store.getById('printer', ticket.printer_id) : null
+    const printerName = printer?.name || ticket.printer_name || ''
+    const cols = printer?.paper_cols || ticket.paper_cols || config.kitchen.paperCols || 32
+
+    // 用快照重排，保证补打内容与当初出单完全一致（哪怕菜品后来改了价）
+    const snapshot = JSON.parse(ticket.items_json || '[]')
+    const order = store.getById('order', ticket.order_id)
+    const printTime = formatDateTime()
+    const buffers = []
+    const texts = []
+    for (const section of snapshot) {
+      const data = {
+        shopName: config.app.shopName,
+        order,
+        printerName,
+        section,
+        cols,
+        printTime
+      }
+      buffers.push(buildKitchenBuffer(data, { cutMode: printer?.cut_mode ?? 0 }))
+      texts.push(renderKitchenText(data))
+    }
+    const content = texts.length ? texts.join(PRINTER_SEP) : ticket.content
+    const buffer = Buffer.concat(buffers.flatMap((b, i) => (i === 0 ? [b] : [Buffer.from('\n'), b])))
+
+    const result = await deliver({ printerName, buffer, content })
+
+    recordPrint({
+      order_id: ticket.order_id,
+      job_type: 'kitchen',
+      printer_id: ticket.printer_id ?? null,
+      printer_name: printerName,
+      paper_cols: cols,
+      item_count: ticket.item_count,
+      status: result.printed ? 'SUCCESS' : 'FAIL',
+      err_msg: result.printed ? null : `补打工单 ${ticket.ticket_no}：${result.message}`,
+      operator_id: payload.operatorId ?? null
+    })
+
+    logger.info(
+      `补打工单 ${ticket.ticket_no}（${TICKET_TYPE_TEXT[ticket.ticket_type] || ticket.ticket_type}）` +
+        `${result.printed ? '成功' : '未投递，回退系统打印'}`
+    )
+
+    return {
+      kind: 'kitchen-reprint',
+      ticketId: ticket.id,
+      ticketNo: ticket.ticket_no,
+      label: TICKET_TYPE_TEXT[ticket.ticket_type] || ticket.ticket_type,
+      printerName,
+      printed: result.printed,
+      fallback: result.fallback,
+      content,
+      message: result.printed ? `已补打 ${ticket.ticket_no}` : result.message
+    }
+  }
+
+  /** 厨房工单列表（补打面板 + "有单没打出去"提醒） */
+  function listTickets({ orderId, limit = 100 } = {}) {
+    if (!orderId) throw badRequest('缺少订单号')
+    const rows = repos.tickets.listByOrder(orderId, limit)
+    return {
+      rows: rows.map((t) => ({
+        ...t,
+        label: TICKET_TYPE_TEXT[t.ticket_type] || t.ticket_type,
+        items: JSON.parse(t.items_json || '[]'),
+        needReprint: t.status !== 'SUCCESS'
+      })),
+      failed: repos.tickets.countFailed(orderId)
     }
   }
 
@@ -357,6 +432,8 @@ export function createPrintService(ctx) {
     },
     printReceipt,
     printKitchenTickets,
+    reprintTicket,
+    listTickets,
     buildTestPage
   }
 }

@@ -185,7 +185,7 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
       `normal=${added.groups.normal.length} added=${added.groups.added.length}`
     )
     check('加菜计入应收', added.summary.total_cent === 2800 * 3, `total=${added.summary.total_cent}`)
-    check('加菜行标注未送厨房', added.groups.added[0].change_printed === 0)
+    check('加菜行标注未出单', !added.groups.added[0].printed_ticket_id)
 
     // 临时自定义菜品：置顶 + 不进厨房单
     const customAdded = await call(IPC.ORDER_ADD_ITEMS, {
@@ -242,12 +242,46 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     check('挂单金额按有效数量', openRowChg.total_cent === unvoided.summary.total_cent, `${openRowChg.total_cent}`)
     check('挂单带加菜标记', openRowChg.add_count >= 1, `add=${openRowChg.add_count}`)
 
-    // 8) 厨房分单与顾客小票（未配置打印机 → 回退文本，同时验证留痕保护）
+    // 8) 厨房出单与补打（未配置打印机 → 回退文本，同时验证工单留痕与幂等）
     const kitchen = await call(IPC.PRINT_KITCHEN, { orderId })
-    check('厨房分单产出工单', Array.isArray(kitchen.tickets) && kitchen.tickets.length >= 1, `tickets=${kitchen.tickets?.length}`)
+    check('厨房出单产出工单', Array.isArray(kitchen.tickets) && kitchen.tickets.length >= 1, `tickets=${kitchen.tickets?.length}`)
     check('厨房单不含价格', !/￥/.test((kitchen.tickets || []).map((t) => t.content).join('\n')))
     check('厨房单不含临时菜品', !JSON.stringify(kitchen.tickets || []).includes('老板特调'))
-    check('临时菜品已从厨房单排除', (kitchen.tickets || []).every((t) => typeof t.content === 'string'))
+    check('工单带编号便于补打', (kitchen.tickets || []).every((t) => /^K\d{8}\d{4}$/.test(t.ticketNo || '')))
+
+    // 关键：再点一次"出厨房单"不应重复出单（早期实现会重复打）
+    const kitchenAgain = await call(IPC.PRINT_KITCHEN, { orderId })
+    check(
+      '重复出单被跳过（补打需按工单）',
+      kitchenAgain.skipped === true && kitchenAgain.tickets.length === 0,
+      kitchenAgain.message
+    )
+
+    const ticketList = await call(IPC.PRINT_TICKET_LIST, { orderId })
+    check('工单列表可读取', ticketList.rows.length >= 1, `rows=${ticketList.rows.length}`)
+    check('未打出的工单被标出', ticketList.failed >= 1, `failed=${ticketList.failed}`)
+    check(
+      '工单带菜名快照（补打内容与当初一致）',
+      ticketList.rows.every((t) => Array.isArray(t.items) && t.items.length > 0)
+    )
+
+    // 补打：不改动任何业务数据（这是本次修掉的核心问题）
+    const beforeReprint = await call(IPC.ORDER_DETAIL, { id: orderId })
+    const targetTicket = ticketList.rows[0]
+    const reprint = await call(IPC.PRINT_TICKET_REPRINT, { ticketId: targetTicket.id, operatorId })
+    check('补打返回原工单内容', reprint.ticketNo === targetTicket.ticket_no && !!reprint.content)
+    check('补打走系统打印兜底', reprint.fallback === true)
+    const afterReprint = await call(IPC.ORDER_DETAIL, { id: orderId })
+    check(
+      '补打不改动已出单归属',
+      JSON.stringify(afterReprint.groups.added.map((r) => r.printed_ticket_id)) ===
+        JSON.stringify(beforeReprint.groups.added.map((r) => r.printed_ticket_id))
+    )
+    check(
+      '补打不改动原始行已打数量',
+      JSON.stringify(afterReprint.groups.normal.map((r) => r.printed_qty)) ===
+        JSON.stringify(beforeReprint.groups.normal.map((r) => r.printed_qty))
+    )
 
     const receipt = await call(IPC.PRINT_RECEIPT, { orderId })
     check('小票回退时带可打印文本', receipt.fallback === true && typeof receipt.content === 'string')
@@ -258,10 +292,6 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     )
     const printLogs = await call(IPC.PRINT_LOGS, { orderId })
     check('打印日志已落库', printLogs.length >= 2, `logs=${printLogs.length}`)
-    check(
-      'RAW 未成功时不标记已送厨房（保证可重试）',
-      (await call(IPC.ORDER_DETAIL, { id: orderId })).groups.added.every((r) => !r.change_printed)
-    )
 
     // 7) 静态码出码 + 人工确认
     const qr = await call(IPC.PAY_CREATE, { orderId, method: 'WX_STATIC_MANUAL' })

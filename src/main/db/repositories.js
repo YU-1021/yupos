@@ -372,6 +372,35 @@ export function createRepositories({ store, db, logger }) {
     }
   }
 
+  /** 厨房工单（补打与"有单没打出去"提醒都基于它） */
+  const tickets = {
+    listByOrder(orderId, limit = 100) {
+      return db.all(
+        `SELECT * FROM print_ticket WHERE order_id = ? ORDER BY id DESC LIMIT ?`,
+        [orderId, limit]
+      )
+    },
+    getById(id) {
+      return db.get('SELECT * FROM print_ticket WHERE id = ?', [id])
+    },
+    recent(limit = 100) {
+      return db.all(
+        `SELECT pt.*, o.order_no FROM print_ticket pt
+         LEFT JOIN "order" o ON o.id = pt.order_id
+         ORDER BY pt.id DESC LIMIT ?`,
+        [limit]
+      )
+    },
+    /** 未成功打出的工单数（界面红点提醒） */
+    countFailed(orderId) {
+      return Number(
+        db.scalar("SELECT COUNT(*) AS c FROM print_ticket WHERE order_id = ? AND status <> 'SUCCESS'", [
+          orderId
+        ]) || 0
+      )
+    }
+  }
+
   const payLogs = {
     record(entry) {
       return store.insert('pay_log', { ...entry, created_at: formatDateTime() })
@@ -387,5 +416,5 @@ export function createRepositories({ store, db, logger }) {
     }
   }
 
-  return { categories, dishes, printers, operators, orders, printJobs, payLogs }
+  return { categories, dishes, printers, operators, orders, printJobs, payLogs, tickets }
 }

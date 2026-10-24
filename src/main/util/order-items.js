@@ -101,16 +101,86 @@ export function groupItems(decoratedItems = []) {
   }
 }
 
-/** 变更（加菜/退菜）中尚未打印厨房小票的行 */
-export function pendingChangeItems(decoratedItems = []) {
-  return decoratedItems.filter(
-    (r) => (r.change_type === CHANGE_TYPE.ADD || r.change_type === CHANGE_TYPE.VOID) && !r.change_printed
-  )
+/**
+ * 工单类型 → 需要出单的明细。
+ *
+ * 关键规则：
+ *   NORMAL（首单）—— 只取**尚未出过单**的部分（printed_qty < qty）。
+ *     原始行的 printed_qty 保持不变、永不累加，因此失败重试与部分打印都安全，
+ *     不会出现"首单只打出来一半、标记却按整行记满"的漏打。
+ *   ADD / VOID（加菜/退菜单）—— 取还没有出过工单的变更，并做两件收敛：
+ *     1) 同批合并：同一次操作里的多个菜合成一张单，而不是一张张往外蹦纸；
+ *     2) 出过工单的不再自动重出（哪怕那张单没打出去）——
+ *        否则每点一次"出厨房单"就蹦一张纸，这正是补打逻辑混乱的根源。
+ *        没打出去的单会留在工单列表里提示"未打出"，由收银员点补打重出。
+ *
+ * @param {Array<object>} items 订单明细（decorateItems 的产物）
+ */
+export function planKitchenTickets(items = []) {
+  const plan = {
+    [CHANGE_TYPE.NORMAL]: [],
+    [CHANGE_TYPE.ADD]: [],
+    [CHANGE_TYPE.VOID]: []
+  }
+
+  /**
+   * 该变更行是否已经出过工单。
+   * 注意区分两层含义：
+   *   printed_ticket_id 有值 = 已生成过工单（可能没打出去）
+   *   change_printed = 1     = 确实打出去了
+   * 自动出单只看前者，避免连续失败时无限重出；重出请按工单补打。
+   */
+  const alreadyTried = (row) => !!row.printed_ticket_id
+
+  for (const row of items) {
+    if (row.is_custom) continue // 临时菜品不进厨房单
+
+    if (row.change_type === CHANGE_TYPE.NORMAL) {
+      if (Number(row.printed_qty || 0) < Number(row.qty || 0)) plan[CHANGE_TYPE.NORMAL].push(row)
+      continue
+    }
+
+    if (row.change_type === CHANGE_TYPE.ADD || row.change_type === CHANGE_TYPE.VOID) {
+      if (alreadyTried(row)) continue
+      plan[row.change_type].push(row)
+    }
+  }
+
+  // 同批合并：同一次操作（changed_at 相同）里的变更合成一张单
+  for (const type of [CHANGE_TYPE.ADD, CHANGE_TYPE.VOID]) {
+    const rows = plan[type]
+    if (rows.length <= 1) continue
+    const batches = [...new Set(rows.map((r) => r.changed_at || ''))].sort()
+    if (batches.length > 1) {
+      // 多批混在一起时只保留最新一批，旧批交给操作员补打，避免历史变更重复送厨房
+      const latest = batches[batches.length - 1]
+      plan[type] = rows.filter((r) => (r.changed_at || '') === latest)
+    }
+  }
+
+  return plan
 }
 
-/** 原始行中尚未出厨房单的部分 */
-export function pendingNormalItems(decoratedItems = []) {
-  return decoratedItems.filter(
-    (r) => r.change_type === CHANGE_TYPE.NORMAL && Number(r.printed_qty || 0) < Number(r.qty || 0)
-  )
+/** 工单将覆盖的明细行 id（用于打印成功后回写归属） */
+export function ticketRowIds(plan) {
+  const ids = []
+  for (const type of [CHANGE_TYPE.NORMAL, CHANGE_TYPE.ADD, CHANGE_TYPE.VOID]) {
+    for (const row of plan[type] || []) ids.push(row.id)
+  }
+  return ids
 }
+
+/** 工单标题（界面与日志共用） */
+export const TICKET_TYPE_TEXT = {
+  [CHANGE_TYPE.NORMAL]: '首单',
+  [CHANGE_TYPE.ADD]: '加菜单',
+  [CHANGE_TYPE.VOID]: '退菜单'
+}
+
+/** 尚未真正打出过的工单（用于界面提醒"有单没打出去"） */
+export function failedTickets(tickets = []) {
+  return tickets.filter((t) => t.status !== 'SUCCESS')
+}
+
+export { CHANGE_TYPE as ITEM_TYPE }
+

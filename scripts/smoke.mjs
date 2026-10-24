@@ -21,6 +21,7 @@ import { parseXml, buildXml } from '../src/main/pay/xml.js'
 import { signV2, buildSignSource } from '../src/main/pay/sign.js'
 import { buildOrderNo, parseOrderNo } from '../src/main/util/ids.js'
 import { normalizeTableNo, tableSortKey } from '../src/main/util/order-input.js'
+import { planKitchenTickets, TICKET_TYPE_TEXT } from '../src/main/util/order-items.js'
 import { createBuilder } from '../src/main/print/escpos.js'
 import { twoCols, threeCols, displayWidth } from '../src/main/print/escpos.js'
 import { renderReceiptText, buildReceiptBuffer } from '../src/main/print/templates/receipt.js'
@@ -539,16 +540,88 @@ if (kres.tickets?.length) {
   check('工单带可打印文本（RAW 失败时兜底用）', kres.tickets.every((t) => typeof t.content === 'string' && t.content.length > 20))
   check('工单文本不含价格', !/￥/.test(kres.tickets.map((t) => t.content).join('\n')))
 }
-// RAW 投递失败时**不应**标记已送厨房，否则重试会漏打；此处断言这一保护
+// RAW 投递失败时的语义（本次修正的核心）：
+//   · 不标记"已打出"（change_printed / 首单 printed_qty 的确认语义），
+//     否则厨房永远收不到却以为送出去了
+//   · 但**认领**已派发（printed_ticket_id / printed_qty），
+//     避免每次点按钮都无限重出
+//   · 未打出的单留在工单列表里，收银员看得见、可补打
 const afterPrint = repos.orders.detail(chgOrder.id)
 check(
-  'RAW 未投递成功时不标记已送厨房（保证可重试）',
+  'RAW 失败不标记"已打出"',
   afterPrint.groups.added.every((r) => !r.change_printed) &&
     afterPrint.groups.voided.every((r) => !r.change_printed),
-  '未真正打印却标记已送，会导致厨房永远收不到'
+  '未真正打印却标记已出，厨房会以为收到了'
+)
+check(
+  'RAW 失败仍认领已派发（避免无限重出）',
+  afterPrint.groups.added.every((r) => !!r.printed_ticket_id) &&
+    afterPrint.groups.voided.every((r) => !!r.printed_ticket_id) &&
+    // 临时菜品不进厨房单，因此不该有派发标记
+    afterPrint.groups.normal
+      .filter((r) => !r.is_custom)
+      .every((r) => Number(r.printed_qty) === Number(r.qty)) &&
+    afterPrint.groups.normal.filter((r) => r.is_custom).every((r) => !r.printed_qty)
 )
 check('工单带 fallback 标记供渲染层兜底', kres.tickets.every((t) => t.fallback === true))
 check('打印日志已落库', repos.printJobs.listByOrder(chgOrder.id).length >= 1)
+check(
+  '未打出的工单仍会留痕并标出',
+  repos.tickets.listByOrder(chgOrder.id).length >= 1 && repos.tickets.countFailed(chgOrder.id) >= 1
+)
+
+// 关键回归：再点一次"出厨房单"不应重复出单（这正是之前补打逻辑乱的表现）
+const kres2 = await print.printKitchenTickets({ orderId: chgOrder.id })
+check('重复出单被跳过（补打须按工单）', kres2.skipped === true && kres2.tickets.length === 0, kres2.message)
+
+// 补打：内容取自快照，且不改动业务数据
+const ticketRows = repos.tickets.listByOrder(chgOrder.id)
+const targetTicket = ticketRows[0]
+const beforeReprint = repos.orders.detail(chgOrder.id)
+const ticketList = print.listTickets({ orderId: chgOrder.id })
+check('工单列表含菜名快照', ticketList.rows.every((t) => Array.isArray(t.items) && t.items.length > 0))
+check('工单列表标出需补打', ticketList.rows.some((t) => t.needReprint))
+const reprintRes = await print.reprintTicket({ ticketId: targetTicket.id })
+check('补打按工单号返回', reprintRes.ticketNo === targetTicket.ticket_no && typeof reprintRes.content === 'string' && reprintRes.content.length > 20)
+const afterReprint = repos.orders.detail(chgOrder.id)
+check(
+  '补打不改动原始行已打数量',
+  JSON.stringify(afterReprint.groups.normal.map((r) => r.printed_qty)) ===
+    JSON.stringify(beforeReprint.groups.normal.map((r) => r.printed_qty))
+)
+check(
+  '补打不改动变更行归属',
+  JSON.stringify(afterReprint.groups.added.map((r) => r.printed_ticket_id)) ===
+    JSON.stringify(beforeReprint.groups.added.map((r) => r.printed_ticket_id))
+)
+check(
+  '补打也不误标"已打出"',
+  JSON.stringify(afterReprint.groups.added.map((r) => r.change_printed)) ===
+    JSON.stringify(beforeReprint.groups.added.map((r) => r.change_printed))
+)
+
+// 规划函数（纯函数，用内存构造样本断言，不受"已尝试"状态干扰）
+const sampleAdd = { id: 9001, change_type: 'ADD', dish_name: '测试加菜', qty: 1, change_qty: 1, print_kitchen: 1, is_custom: 0, printed_ticket_id: null, changed_at: '2026-10-24 12:00:00' }
+const sampleAddTried = { ...sampleAdd, id: 9002, printed_ticket_id: 77 }
+const sampleVoid = { id: 9003, change_type: 'VOID', dish_name: '测试退菜', qty: 1, change_qty: 1, print_kitchen: 1, is_custom: 0, printed_ticket_id: null, changed_at: '2026-10-24 12:00:00' }
+const sampleNormal = { id: 9004, change_type: 'NORMAL', dish_name: '测试首单', qty: 2, printed_qty: 0, print_kitchen: 1, is_custom: 0 }
+const sampleCustom = { id: 9005, change_type: 'NORMAL', dish_name: '临时菜', qty: 1, printed_qty: 0, print_kitchen: 0, is_custom: 1 }
+const samplePlan = planKitchenTickets([sampleAdd, sampleAddTried, sampleVoid, sampleNormal, sampleCustom])
+check('规划：从未出单的加菜会出单', samplePlan.ADD.length === 1 && samplePlan.ADD[0].id === 9001)
+check('规划：已出过工单的变更不再出单', !samplePlan.ADD.some((r) => r.id === 9002))
+check('规划：退菜会出单', samplePlan.VOID.length === 1)
+check('规划：首单只取未打部分', samplePlan.NORMAL.length === 1 && samplePlan.NORMAL[0].id === 9004)
+check('规划：临时菜品不进厨房单', !samplePlan.NORMAL.some((r) => r.id === 9005))
+const planAllTried = planKitchenTickets([
+  { ...sampleAdd, printed_ticket_id: 1 },
+  { ...sampleVoid, printed_ticket_id: 2 },
+  { ...sampleNormal, printed_qty: 2 }
+])
+check(
+  '规划：全部出过单时无内容可出',
+  planAllTried.ADD.length === 0 && planAllTried.VOID.length === 0 && planAllTried.NORMAL.length === 0,
+  JSON.stringify({ add: planAllTried.ADD.length, void: planAllTried.VOID.length })
+)
 db.run('DELETE FROM printer WHERE id = ?', [kp.id])
 
 // 顾客小票经打印服务（无前台打印机 → 回退 content）

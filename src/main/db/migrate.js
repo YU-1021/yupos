@@ -3,11 +3,16 @@
  * 采用 PRAGMA user_version 记录版本号，逐版本顺序执行，失败即中断。
  */
 
-import { MIGRATION_001_INIT, MIGRATION_002_ITEM_CHANGE } from './migrations.js'
+import {
+  MIGRATION_001_INIT,
+  MIGRATION_002_ITEM_CHANGE,
+  MIGRATION_003_PRINT_TICKET
+} from './migrations.js'
 
 export const MIGRATIONS = [
   { version: 1, name: 'init', sql: MIGRATION_001_INIT },
-  { version: 2, name: 'item-change-tracking', sql: MIGRATION_002_ITEM_CHANGE }
+  { version: 2, name: 'item-change-tracking', sql: MIGRATION_002_ITEM_CHANGE },
+  { version: 3, name: 'print-ticket', sql: MIGRATION_003_PRINT_TICKET }
 ]
 
 export function currentVersion(db) {

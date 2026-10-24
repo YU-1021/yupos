@@ -55,6 +55,8 @@ export const IPC = {
   PRINT_RECEIPT: 'print:receipt',
   PRINT_KITCHEN: 'print:kitchen',
   PRINT_KITCHEN_CHANGE: 'print:kitchenChange',
+  PRINT_TICKET_LIST: 'print:ticketList',
+  PRINT_TICKET_REPRINT: 'print:ticketReprint',
   PRINT_REPRINT_RECEIPT: 'print:reprintReceipt',
   PRINT_LOGS: 'print:logs',
 

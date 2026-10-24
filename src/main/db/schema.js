@@ -123,8 +123,31 @@ export const TABLES = {
       is_custom: { type: T.BOOL, default: 0 },
       ref_item_id: { type: T.INT },
       change_printed: { type: T.BOOL, default: 0 },
+      printed_ticket_id: { type: T.INT },
       changed_by: { type: T.INT },
       changed_at: { type: T.TEXT, readonly: true },
+      created_at: { type: T.TEXT, readonly: true }
+    }
+  },
+
+  print_ticket: {
+    label: '厨房工单',
+    unique: [['ticket_no']],
+    fields: {
+      id: { type: T.INT, pk: true },
+      order_id: { type: T.INT, required: true, ref: 'order' },
+      ticket_no: { type: T.TEXT, required: true, max: 40, readonly: true },
+      ticket_type: { type: T.ENUM(['NORMAL', 'ADD', 'VOID']), required: true },
+      printer_id: { type: T.INT },
+      printer_name: { type: T.TEXT, max: 200 },
+      paper_cols: { type: T.INT },
+      item_count: { type: T.INT, default: 0 },
+      items_json: { type: T.TEXT },
+      content: { type: T.TEXT },
+      print_mode: { type: T.ENUM(['AUTO', 'MANUAL', 'REPRINT']), default: 'AUTO' },
+      status: { type: T.ENUM(['PENDING', 'SUCCESS', 'FAIL']), default: 'PENDING' },
+      err_msg: { type: T.TEXT },
+      operator_id: { type: T.INT },
       created_at: { type: T.TEXT, readonly: true }
     }
   },

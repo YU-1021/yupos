@@ -68,11 +68,11 @@ const draftTotal = computed(() => pendingAdds.value.reduce((s, i) => s + i.price
 const activeTotal = computed(() => Number(activeOrder.value?.summary?.total_cent ?? activeOrder.value?.order?.total_cent ?? 0))
 const editingTotal = computed(() => activeTotal.value + draftTotal.value)
 
-/** 还没送厨房的变更数量（加菜 + 退菜） */
+/** 还没出过厨房单的变更数量（加菜 + 退菜），用于顶部提醒 */
 const pendingChangeCount = computed(
   () =>
-    addedItems.value.filter((r) => !r.change_printed).length +
-    voidedItems.value.filter((r) => !r.change_printed).length
+    addedItems.value.filter((r) => !r.printed_ticket_id).length +
+    voidedItems.value.filter((r) => !r.printed_ticket_id).length
 )
 
 function yuan(cent) {
@@ -155,13 +155,15 @@ function removePending(row) {
   pendingAdds.value = pendingAdds.value.filter((i) => i !== row)
 }
 
-function resetDraft() {
+async function resetDraft() {
   mode.value = 'draft'
   activeOrder.value = null
   pendingAdds.value = []
   tableNo.value = ''
   peopleCount.value = 0
   remark.value = ''
+  tickets.value = []
+  ticketFailed.value = 0
 }
 
 /** 扫码枪：回车提交 */
@@ -322,11 +324,31 @@ async function saveItemRemark(row) {
 
 // ─────────────────────────── 厨房单 ───────────────────────────
 
+/** 本单已生成的厨房工单（含未打出的），补打以工单为单位 */
+const tickets = ref([])
+const ticketFailed = ref(0)
+
+async function loadTickets() {
+  if (mode.value !== 'edit' || !activeOrder.value) {
+    tickets.value = []
+    ticketFailed.value = 0
+    return
+  }
+  try {
+    const res = await api.print.ticketList({ orderId: activeOrder.value.order.id })
+    tickets.value = res.rows
+    ticketFailed.value = res.failed
+  } catch {
+    tickets.value = []
+    ticketFailed.value = 0
+  }
+}
+
 /**
- * 出厨房小票。
+ * 出厨房单（只出**还没出过**的内容）。
  *   types=['ADD'] / ['VOID'] → 只出加菜单 / 退菜单
- *   不传 types             → 出全部"未打印"的（含首单未打部分）
- * 主进程按打印机分单；若 RAW 投递失败会带回 content，此处用系统打印兜底。
+ *   不传 types               → 出首单未打部分 + 未出单的加菜退菜
+ * 主进程按打印机分单并落工单；RAW 失败会带回 content，此处用系统打印兜底。
  */
 async function sendKitchen({ types, label }) {
   if (mode.value !== 'edit' || !activeOrder.value) return
@@ -340,10 +362,14 @@ async function sendKitchen({ types, label }) {
       .filter((t) => t.content)
       .map((t) => ({ content: t.content, title: t.printerName ? `${label}-${t.printerName}` : label }))
     if (contents.length) await printTextDocuments(contents)
+
     if (res.skipped) toast.info(res.message)
-    else if (res.printed) toast.success(`${label}已送厨房（${res.tickets.length} 台打印机）`)
+    else if (res.printed) toast.success(`${label}已送厨房（${res.tickets.length} 张）`)
     else toast.warn(res.message)
+    if (res.failed) toast.warn(`有 ${res.failed} 张未打出，可在下方工单列表里补打`)
+
     await openOrder(orderId)
+    await loadTickets()
   } catch (err) {
     toast.fromError(err, `${label}打印失败：`)
   } finally {
@@ -351,14 +377,23 @@ async function sendKitchen({ types, label }) {
   }
 }
 
-/** 补打全部厨房单（含未打印的加菜/退菜） */
-async function reprintKitchen() {
-  if (mode.value !== 'edit') return
-  printing.value = '厨房单'
+/** 补打指定工单：不改动任何业务数据，内容与当初出单一致 */
+async function reprintTicket(ticket) {
+  printing.value = `补打${ticket.ticket_no}`
   try {
-    const res = await api.print.kitchen({ orderId: activeOrder.value.order.id, mode: 'all' })
-    toast.success(`已补打 ${res.tickets.length} 张厨房单`)
-    await openOrder(activeOrder.value.order.id)
+    const res = await api.print.ticketReprint({
+      ticketId: ticket.id,
+      operatorId: session.operator?.id
+    })
+    if (res.content && res.fallback) {
+      await printTextDocuments([{ content: res.content, title: `${res.label}-${res.ticketNo}` }])
+      toast.warn(res.message || '已改用系统打印')
+    } else if (res.printed) {
+      toast.success(`已补打 ${res.ticketNo}`)
+    } else {
+      toast.warn(res.message || '补打未完成')
+    }
+    await loadTickets()
   } catch (err) {
     toast.fromError(err, '补打失败：')
   } finally {
@@ -376,6 +411,7 @@ async function openOrder(id) {
     tableNo.value = detail.order.table_no || ''
     peopleCount.value = detail.order.people_count || 0
     remark.value = detail.order.remark || ''
+    await loadTickets()
   } catch (err) {
     toast.fromError(err, '读取订单失败：')
   }
@@ -548,8 +584,9 @@ watch(
         <strong v-if="mode === 'edit'" class="mono">{{ activeOrder.order.order_no }}</strong>
         <span v-else class="muted">尚未开单</span>
         <span v-if="mode === 'edit' && pendingChangeCount" class="tag orange">
-          有 {{ pendingChangeCount }} 条变更未送厨房
+          有 {{ pendingChangeCount }} 条变更未出单
         </span>
+        <span v-if="mode === 'edit' && ticketFailed" class="tag red">{{ ticketFailed }} 张厨房单未打出</span>
         <div class="grow"></div>
         <button v-if="mode === 'edit'" class="btn sm" @click="resetDraft">退出改单 (Esc)</button>
       </div>
@@ -623,8 +660,8 @@ watch(
                   <span v-if="it.is_custom" class="tag orange">临时</span>
                   {{ it.dish_name }}
                   <span v-if="it.remark" class="muted">（{{ it.remark }}）</span>
-                  <span v-if="it.change_printed" class="tag green">已送厨房</span>
-                  <span v-else class="tag red">未送厨房</span>
+                  <span v-if="it.printed_ticket_id" class="tag green">已出单</span>
+                  <span v-else class="tag red">未出单</span>
                 </td>
                 <td>+{{ it.change_qty }}</td>
                 <td class="mono">{{ yuan(it.effective_amount_cent) }}</td>
@@ -639,8 +676,8 @@ watch(
                   <span class="tag red">退菜</span>
                   <span class="strike">{{ it.dish_name }}</span>
                   <span v-if="it.remark" class="muted">（{{ it.remark }}）</span>
-                  <span v-if="it.change_printed" class="tag green">已送厨房</span>
-                  <span v-else class="tag red">未送厨房</span>
+                  <span v-if="it.printed_ticket_id" class="tag green">已出单</span>
+                  <span v-else class="tag red">未出单</span>
                 </td>
                 <td class="red">-{{ it.change_qty }}</td>
                 <td class="mono muted">-{{ yuan(it.amount_cent) }}</td>
@@ -690,18 +727,43 @@ watch(
           <strong class="total">¥{{ yuan(editingTotal) }}</strong>
         </div>
 
+        <!-- 厨房工单：补打以工单为单位，未打出的单在这里看得见 -->
+        <div v-if="mode === 'edit' && tickets.length" class="tickets">
+          <div class="row">
+            <span class="muted small">厨房工单（{{ tickets.length }}）</span>
+            <span v-if="ticketFailed" class="tag red">{{ ticketFailed }} 张未打出</span>
+            <span v-else class="tag green">全部已打出</span>
+          </div>
+          <div class="ticket-list">
+            <div v-for="t in tickets" :key="t.id" class="ticket-row" :class="{ bad: t.needReprint }">
+              <span class="tag" :class="t.ticket_type === 'ADD' ? 'orange' : t.ticket_type === 'VOID' ? 'red' : 'blue'">
+                {{ t.label }}
+              </span>
+              <span class="mono small">{{ t.ticket_no }}</span>
+              <span class="muted tiny">{{ t.printer_name || '未配打印机' }}</span>
+              <span class="muted tiny">{{ t.item_count }} 件</span>
+              <span v-if="t.needReprint" class="tag red">未打出</span>
+              <div class="grow"></div>
+              <span class="muted tiny">{{ (t.created_at || '').slice(11, 16) }}</span>
+              <button class="btn sm" :disabled="!!printing" @click="reprintTicket(t)">补打</button>
+            </div>
+          </div>
+        </div>
+
         <div class="row wrap">
           <template v-if="mode === 'edit'">
             <button class="btn" :disabled="busy || !pendingAdds.length" @click="saveAdditions">
               保存加菜（{{ pendingAdds.length }}）
             </button>
-            <button class="btn" :disabled="printing === '加菜单' || !pendingChangeCount" @click="sendKitchen({ types: ['ADD'], label: '加菜单' })">
+            <button class="btn" :disabled="printing === '加菜单'" @click="sendKitchen({ types: ['ADD'], label: '加菜单' })">
               打加菜单
             </button>
-            <button class="btn" :disabled="printing === '退菜单' || !pendingChangeCount" @click="sendKitchen({ types: ['VOID'], label: '退菜单' })">
+            <button class="btn" :disabled="printing === '退菜单'" @click="sendKitchen({ types: ['VOID'], label: '退菜单' })">
               打退菜单
             </button>
-            <button class="btn" :disabled="!!printing" @click="reprintKitchen">补打厨房单</button>
+            <button class="btn" :disabled="!!printing" @click="sendKitchen({ label: '厨房单' })">
+              送未出过的单
+            </button>
             <button class="btn danger" @click="cancelOrder">作废整单</button>
             <div class="grow"></div>
             <button class="btn primary" @click="goCashier">去收银 →</button>
@@ -940,6 +1002,34 @@ watch(
   width: 100%;
   padding: 12px;
   font-size: 16px;
+}
+/* 厨房工单列表 */
+.tickets {
+  border-top: 1px dashed var(--c-border);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ticket-list {
+  max-height: 132px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ticket-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  background: #fafbfc;
+}
+.ticket-row.bad {
+  border-color: #f0b4ad;
+  background: #fdf4f3;
 }
 .right {
   display: flex;

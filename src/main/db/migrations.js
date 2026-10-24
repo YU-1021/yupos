@@ -218,3 +218,42 @@ ALTER TABLE order_item ADD COLUMN changed_at TEXT;
 
 CREATE INDEX IF NOT EXISTS ix_item_change_type ON order_item(order_id, change_type);
 `
+
+/**
+ * 迁移 003：厨房工单留痕。
+ *
+ * 为什么需要独立的工单表：
+ *   原先只有"某行是否打印过"的布尔标记，导致补打无法做对——
+ *   既分不清"哪张单包含哪些菜"，也分不清"某台打印机成没成功"。
+ *   现在每生成一张厨房单就落一行工单记录（按打印机/类型拆分），
+ *   补打以工单为单位，语义明确且完全不改动业务数据。
+ *
+ * print_mode 区分来源：
+ *   AUTO   —— 开单/加菜/退菜时自动出单
+ *   MANUAL —— 收银员点"打加菜单/打退菜单"手动出单
+ *   REPRINT—— 对已有工单的补打（只记日志，不改归属）
+ */
+export const MIGRATION_003_PRINT_TICKET = `
+CREATE TABLE IF NOT EXISTS print_ticket (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id     INTEGER NOT NULL,
+  ticket_no    TEXT    NOT NULL UNIQUE,
+  ticket_type  TEXT    NOT NULL,            -- NORMAL 首单 / ADD 加菜单 / VOID 退菜单
+  printer_id   INTEGER,
+  printer_name TEXT,
+  paper_cols   INTEGER,
+  item_count   INTEGER NOT NULL DEFAULT 0,
+  items_json   TEXT    NOT NULL DEFAULT '[]', -- 菜品快照，补打时直接用它重排
+  content      TEXT,                        -- 文本快照，打印机没有时供系统打印兜底
+  print_mode   TEXT    NOT NULL DEFAULT 'AUTO',
+  status       TEXT    NOT NULL DEFAULT 'PENDING', -- SUCCESS / FAIL
+  err_msg      TEXT,
+  operator_id  INTEGER,
+  created_at   TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_ticket_order ON print_ticket(order_id, id);
+CREATE INDEX IF NOT EXISTS ix_ticket_status ON print_ticket(status);
+
+-- 变更行归属到具体工单：用于判断"这批变更是否已经出过单"
+ALTER TABLE order_item ADD COLUMN printed_ticket_id INTEGER;
+`

@@ -34,9 +34,10 @@ const PROBE = `(() => {
       authCodeInput: !!document.querySelector('input.ime-off.big'),// 收银：付款码输入
       qrBox: !!document.querySelector('.qr-box'),                  // 收银：静态码区
       openList: document.querySelectorAll('.open-item, .order-item').length, // 挂单/待收款列表
+      ticketRows: document.querySelectorAll('.ticket-row').length,  // 点单：厨房工单列表（补打入入口）
       quickBtn: txt.includes('快捷收款')
     },
-    features: ['临时菜品', '退菜', '打加菜单', '打退菜单', '补打厨房单'].filter((f) => txt.includes(f))
+    features: ['临时菜品', '退菜', '打加菜单', '打退菜单', '送未出过的单'].filter((f) => txt.includes(f))
   }
 })()`
 
@@ -52,6 +53,7 @@ const ROUTES = [
     require: (p) =>
       p.marks.customDishBox &&
       p.marks.tablePresets >= 12 &&
+      p.marks.ticketRows >= 1 &&
       p.features.includes('临时菜品') &&
       p.features.includes('退菜') &&
       p.features.includes('打加菜单') &&
@@ -77,11 +79,34 @@ const ROUTES = [
  * 注意：点单页在收银页之前检查，此时库里可能还没有单，所以要自己建。
  */
 async function prepareOrderPage(ctx) {
-  const existing = ctx.db.get("SELECT id FROM \"order\" WHERE status = 'PENDING' ORDER BY id DESC LIMIT 1")
-  if (existing) return { hash: `#/order?orderId=${existing.id}`, orderId: existing.id }
-  const created = await createPendingOrder(ctx)
-  if (!created) return null
-  return { hash: `#/order?orderId=${created.orderId}`, orderId: created.orderId }
+  let existing = ctx.db.get("SELECT id FROM \"order\" WHERE status = 'PENDING' ORDER BY id DESC LIMIT 1")
+  if (!existing) {
+    const created = await createPendingOrder(ctx)
+    if (!created) return null
+    existing = { id: created.orderId }
+  }
+  // 造出一次"加菜 + 退菜"，这样页面上才会出现加菜/退菜区块与工单列表
+  const dishRow = ctx.db.get('SELECT id FROM dish WHERE is_enabled = 1 LIMIT 1')
+  const firstItem = ctx.db.get('SELECT id, qty FROM order_item WHERE order_id = ? ORDER BY id LIMIT 1', [
+    existing.id
+  ])
+  if (dishRow) {
+    await ctx.ipc.invoke('order:addItems', {
+      orderId: existing.id,
+      items: [{ dishId: dishRow.id, qty: 1 }]
+    })
+  }
+  if (firstItem && firstItem.qty > 0) {
+    await ctx.ipc.invoke('order:voidItem', {
+      orderId: existing.id,
+      itemId: firstItem.id,
+      qty: 1,
+      reason: '界面自检用'
+    })
+  }
+  // 出一批厨房单，页面上才会出现工单列表与补打按钮
+  await ctx.ipc.invoke('print:kitchen', { orderId: existing.id })
+  return { hash: `#/order?orderId=${existing.id}`, orderId: existing.id }
 }
 
 /**

@@ -115,6 +115,8 @@ export const api = {
     reprintReceipt: (payload) => call((b) => b.print.reprintReceipt(payload)),
     kitchen: (payload) => call((b) => b.print.kitchen(payload)),
     kitchenChange: (payload) => call((b) => b.print.kitchenChange(payload)),
+    ticketList: (payload) => call((b) => b.print.ticketList(payload)),
+    ticketReprint: (payload) => call((b) => b.print.ticketReprint(payload)),
     logs: (query) => call((b) => b.print.logs(query))
   },
 
