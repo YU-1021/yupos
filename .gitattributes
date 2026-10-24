@@ -1,0 +1,17 @@
+# 统一行尾：仓库内一律 LF，工作区检出为 CRLF（Windows 现场编辑友好）
+* text=auto
+*.js    text eol=crlf
+*.mjs   text eol=crlf
+*.cjs   text eol=crlf
+*.vue   text eol=crlf
+*.json  text eol=crlf
+*.html  text eol=crlf
+*.css   text eol=crlf
+*.yml   text eol=crlf
+*.md    text eol=crlf
+*.py    text eol=crlf
+
+# 二进制资源不参与行尾转换
+*.ico   binary
+*.png   binary
+*.prn   binary

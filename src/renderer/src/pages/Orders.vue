@@ -1,0 +1,382 @@
+<script setup>
+/**
+ * 订单管理：按日期查询、查看明细、确认收款、重打小票、作废。
+ */
+import { computed, onMounted, ref } from 'vue'
+import api from '../api/index.js'
+import { useSessionStore, useToastStore } from '../stores/app.js'
+
+const session = useSessionStore()
+const toast = useToastStore()
+
+const dateFrom = ref(new Date().toISOString().slice(0, 10))
+const dateTo = ref(dateFrom.value)
+const status = ref('ALL')
+const keyword = ref('')
+const rows = ref([])
+const total = ref(0)
+const busy = ref(false)
+const detail = ref(null)
+const cancelReason = ref('')
+
+const statusOptions = [
+  { value: 'ALL', label: '全部' },
+  { value: 'PENDING', label: '待支付' },
+  { value: 'PAID', label: '已支付' },
+  { value: 'MAKING', label: '制作中' },
+  { value: 'DONE', label: '已完成' },
+  { value: 'CANCELLED', label: '已取消' }
+]
+
+const statusClass = {
+  PENDING: 'orange',
+  PAID: 'blue',
+  MAKING: 'blue',
+  DONE: 'green',
+  CANCELLED: 'red'
+}
+
+function yuan(cent) {
+  return (Number(cent || 0) / 100).toFixed(2)
+}
+
+async function search() {
+  busy.value = true
+  try {
+    const res = await api.order.list({
+      dateFrom: dateFrom.value,
+      dateTo: dateTo.value,
+      status: status.value,
+      keyword: keyword.value
+    })
+    rows.value = res.rows
+    total.value = res.total
+  } catch (err) {
+    toast.fromError(err, '查询失败：')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function openDetail(row) {
+  try {
+    detail.value = await api.order.detail(row.id)
+    cancelReason.value = ''
+  } catch (err) {
+    toast.fromError(err)
+  }
+}
+
+async function confirmPaid() {
+  if (!detail.value) return
+  const pay = (detail.value.payments || []).find((p) => ['INIT', 'WAITING'].includes(p.status))
+  if (!pay) {
+    toast.warn('该订单没有进行中的支付流水，无法确认')
+    return
+  }
+  try {
+    await api.pay.confirmManual({
+      transactionId: pay.id,
+      orderId: detail.value.order.id,
+      operatorId: session.operator?.id
+    })
+    toast.success('已确认收款')
+    await openDetail(detail.value.order)
+    await search()
+  } catch (err) {
+    toast.fromError(err, '确认失败：')
+  }
+}
+
+async function cancelOrder() {
+  if (!detail.value) return
+  if (!cancelReason.value.trim()) {
+    toast.warn('请填写作废原因')
+    return
+  }
+  try {
+    await api.order.cancel({
+      id: detail.value.order.id,
+      operatorId: session.operator?.id,
+      reason: cancelReason.value
+    })
+    toast.success('订单已作废')
+    await openDetail(detail.value.order)
+    await search()
+  } catch (err) {
+    toast.fromError(err, '作废失败：')
+  }
+}
+
+async function reprint() {
+  if (!detail.value) return
+  try {
+    await api.print.reprintReceipt({ orderId: detail.value.order.id })
+    toast.success('已发送打印任务')
+  } catch (err) {
+    toast.fromError(err, '打印失败：')
+  }
+}
+
+const summary = computed(() => {
+  const paid = rows.value.filter((r) => ['PAID', 'MAKING', 'DONE'].includes(r.status))
+  return {
+    count: rows.value.length,
+    amount: paid.reduce((s, r) => s + r.paid_cent, 0),
+    pending: rows.value.filter((r) => r.status === 'PENDING').length
+  }
+})
+
+onMounted(search)
+</script>
+
+<template>
+  <div class="page">
+    <div class="panel filters">
+      <div class="field">
+        <label>开始日期</label>
+        <input v-model="dateFrom" type="date" />
+      </div>
+      <div class="field">
+        <label>结束日期</label>
+        <input v-model="dateTo" type="date" />
+      </div>
+      <div class="field">
+        <label>状态</label>
+        <select v-model="status">
+          <option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
+        </select>
+      </div>
+      <div class="field grow">
+        <label>关键字</label>
+        <input v-model="keyword" placeholder="订单号 / 桌号" @keyup.enter="search" />
+      </div>
+      <button class="btn primary" :disabled="busy" @click="search">
+        {{ busy ? '查询中…' : '查询' }}
+      </button>
+    </div>
+
+    <div class="stats">
+      <div class="panel stat"><b>{{ total }}</b><span class="muted">符合条件的订单</span></div>
+      <div class="panel stat"><b class="green">¥{{ yuan(summary.amount) }}</b><span class="muted">本页已收</span></div>
+      <div class="panel stat"><b class="orange">{{ summary.pending }}</b><span class="muted">本页待支付</span></div>
+    </div>
+
+    <div class="panel">
+      <table class="grid">
+        <thead>
+          <tr>
+            <th style="width: 150px">订单号</th>
+            <th style="width: 70px">桌号</th>
+            <th style="width: 90px">金额</th>
+            <th style="width: 90px">状态</th>
+            <th style="width: 110px">支付方式</th>
+            <th style="width: 90px">操作员</th>
+            <th>下单时间</th>
+            <th style="width: 90px"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in rows" :key="r.id">
+            <td class="mono">{{ r.order_no }}</td>
+            <td>{{ r.table_no || '—' }}</td>
+            <td class="mono">¥{{ yuan(r.total_cent) }}</td>
+            <td><span class="tag" :class="statusClass[r.status]">{{ r.status }}</span></td>
+            <td class="small">{{ r.pay_method || '—' }}</td>
+            <td class="small">{{ r.operator_name || '—' }}</td>
+            <td class="small muted">{{ r.created_at }}</td>
+            <td><button class="btn sm" @click="openDetail(r)">明细</button></td>
+          </tr>
+          <tr v-if="!rows.length">
+            <td colspan="8" class="muted" style="text-align: center; padding: 30px">该条件下没有订单</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div v-if="detail" class="drawer">
+      <div class="panel drawer-body">
+        <div class="row">
+          <h3>订单 {{ detail.order.order_no }}</h3>
+          <span class="tag" :class="statusClass[detail.order.status]">{{ detail.order.status }}</span>
+          <div class="grow"></div>
+          <button class="btn sm" @click="detail = null">关闭</button>
+        </div>
+
+        <div class="kv-grid">
+          <div class="kv"><span class="muted">桌号</span><b>{{ detail.order.table_no || '—' }}</b></div>
+          <div class="kv"><span class="muted">应收</span><b>¥{{ yuan(detail.order.total_cent) }}</b></div>
+          <div class="kv"><span class="muted">实收</span><b>¥{{ yuan(detail.order.paid_cent) }}</b></div>
+          <div class="kv"><span class="muted">支付方式</span><b>{{ detail.order.pay_method || '—' }}</b></div>
+          <div class="kv"><span class="muted">操作员</span><b>{{ detail.order.operator_name || '—' }}</b></div>
+          <div class="kv"><span class="muted">确认人</span><b>{{ detail.order.confirmed_by_name || '—' }}</b></div>
+          <div class="kv"><span class="muted">下单</span><b class="small">{{ detail.order.created_at }}</b></div>
+          <div class="kv"><span class="muted">收款</span><b class="small">{{ detail.order.paid_at || '—' }}</b></div>
+        </div>
+
+        <h4>菜品</h4>
+        <table class="grid">
+          <thead>
+            <tr>
+              <th>菜品</th>
+              <th style="width: 60px">数量</th>
+              <th style="width: 80px">单价</th>
+              <th style="width: 80px">小计</th>
+              <th style="width: 70px">已打</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="it in detail.items" :key="it.id">
+              <td>
+                {{ it.dish_name }}
+                <span v-if="it.remark" class="muted">（{{ it.remark }}）</span>
+                <span v-if="!it.print_kitchen" class="tag">不打印</span>
+              </td>
+              <td>{{ it.qty }}</td>
+              <td class="mono">{{ yuan(it.price_cent) }}</td>
+              <td class="mono">{{ yuan(it.amount_cent) }}</td>
+              <td class="muted small">{{ it.printed_qty }}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h4>支付流水</h4>
+        <table class="grid">
+          <thead>
+            <tr>
+              <th>方式</th>
+              <th>状态</th>
+              <th>金额</th>
+              <th>微信单号</th>
+              <th>时间</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="p in detail.payments" :key="p.id">
+              <td>{{ p.method }}</td>
+              <td>{{ p.status }}</td>
+              <td class="mono">{{ yuan(p.amount_cent) }}</td>
+              <td class="mono small">{{ p.transaction_id || p.out_trade_no }}</td>
+              <td class="muted small">{{ p.created_at }}</td>
+            </tr>
+            <tr v-if="!detail.payments.length">
+              <td colspan="5" class="muted" style="text-align: center">尚无支付流水</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="actions">
+          <button
+            v-if="detail.order.status === 'PENDING'"
+            class="btn primary"
+            @click="confirmPaid"
+          >
+            确认收款
+          </button>
+          <button class="btn" @click="reprint">重打小票</button>
+          <div class="grow"></div>
+          <template v-if="detail.order.status === 'PENDING'">
+            <input v-model="cancelReason" class="reason" placeholder="作废原因（必填）" />
+            <button class="btn danger" @click="cancelOrder">作废订单</button>
+          </template>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+}
+.filters {
+  padding: 12px;
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+}
+.filters input,
+.filters select {
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  padding: 7px 10px;
+  outline: none;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.stat {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stat b {
+  font-size: 20px;
+}
+.green {
+  color: var(--c-success);
+}
+.orange {
+  color: var(--c-warn);
+}
+.panel {
+  padding: 0;
+  overflow: hidden;
+}
+.drawer {
+  position: fixed;
+  inset: 0;
+  background: rgba(16, 24, 40, 0.35);
+  display: grid;
+  place-items: center;
+  z-index: 50;
+}
+.drawer-body {
+  width: min(860px, 92vw);
+  max-height: 88vh;
+  overflow: auto;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+h3,
+h4 {
+  margin: 0;
+}
+.kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+.kv {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: #fafbfc;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+}
+.actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border-top: 1px solid var(--c-border);
+  padding-top: 12px;
+}
+.reason {
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  padding: 7px 10px;
+  width: 220px;
+}
+.small {
+  font-size: 12px;
+}
+</style>

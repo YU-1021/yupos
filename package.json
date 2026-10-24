@@ -1,0 +1,36 @@
+{
+  "name": "yupos",
+  "version": "0.1.0",
+  "description": "大排档饭店收银系统（完全本地运行）",
+  "author": "yupos",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "dev:watch": "electron-vite dev --watch",
+    "start": "electron-vite preview",
+    "build": "electron-vite build",
+    "probe": "node scripts/probe.mjs",
+    "smoke": "node scripts/run-smoke.mjs",
+    "selftest": "node scripts/selftest.mjs",
+    "guicheck": "node scripts/guicheck.mjs",    "pack:dir": "npm run build && electron-builder --dir",
+    "pack:win": "npm run build && electron-builder --win",
+    "postinstall": "electron-builder install-app-deps"
+  },
+  "dependencies": {
+    "iconv-lite": "^0.6.3",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.10",
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.12",
+    "electron-vite": "^6.0.0",
+    "pinia": "^4.1.0",
+    "vite": "^7.2.6",
+    "vue": "^3.5.44",
+    "vue-router": "^4.5.1"
+  }
+}

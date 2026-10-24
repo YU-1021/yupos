@@ -1,0 +1,188 @@
+/**
+ * 建表脚本（迁移 001）。
+ * 约定：
+ *  - 金额一律 INTEGER，单位「分」，对齐微信 total_fee；
+ *  - 时间一律 TEXT，本地时间 'YYYY-MM-DD HH:mm:ss'，便于按日期区间做字符串比较；
+ *  - 明细保存菜品名称/分类名称快照，避免菜品改名后历史小票失真。
+ */
+
+export const MIGRATION_001_INIT = `
+-- ─────────────────────────── 基础资料 ───────────────────────────
+CREATE TABLE IF NOT EXISTS category (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT    NOT NULL UNIQUE,
+  sort_no      INTEGER NOT NULL DEFAULT 0,
+  is_enabled   INTEGER NOT NULL DEFAULT 1,
+  created_at   TEXT    NOT NULL,
+  updated_at   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS printer (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT    NOT NULL,              -- Windows 打印机名
+  usage        TEXT    NOT NULL DEFAULT 'kitchen', -- receipt | kitchen
+  paper_cols   INTEGER NOT NULL DEFAULT 32,   -- 58mm=32 / 80mm=48
+  cut_mode     INTEGER NOT NULL DEFAULT 0,    -- 0 全切 1 半切
+  is_default   INTEGER NOT NULL DEFAULT 0,
+  is_enabled   INTEGER NOT NULL DEFAULT 1,
+  remark       TEXT,
+  created_at   TEXT    NOT NULL,
+  updated_at   TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_printer_name_usage ON printer(name, usage);
+
+CREATE TABLE IF NOT EXISTS dish (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  category_id        INTEGER NOT NULL REFERENCES category(id),
+  name               TEXT    NOT NULL,
+  code               TEXT,                    -- 助记码 / 条码，供扫码枪查菜
+  price_cent         INTEGER NOT NULL,        -- 售价（分）
+  unit               TEXT    NOT NULL DEFAULT '份',
+  print_kitchen      INTEGER NOT NULL DEFAULT 1,  -- 是否参与厨房打印
+  kitchen_printer_id INTEGER REFERENCES printer(id), -- 指定厨房打印机（空=按分类兜底）
+  is_enabled         INTEGER NOT NULL DEFAULT 1,
+  sort_no            INTEGER NOT NULL DEFAULT 0,
+  remark             TEXT,
+  created_at         TEXT    NOT NULL,
+  updated_at         TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_dish_category ON dish(category_id);
+CREATE INDEX IF NOT EXISTS ix_dish_code ON dish(code);
+CREATE INDEX IF NOT EXISTS ix_dish_name ON dish(name);
+-- 同一分类下不允许同名菜品（POS 上同名菜无法区分，必须拦截）
+CREATE UNIQUE INDEX IF NOT EXISTS ux_dish_name_category ON dish(name, category_id);
+
+-- 分类 → 厨房打印机 兜底映射（一个分类可映射多台，实现一菜多打）
+CREATE TABLE IF NOT EXISTS category_printer (
+  category_id INTEGER NOT NULL REFERENCES category(id) ON DELETE CASCADE,
+  printer_id  INTEGER NOT NULL REFERENCES printer(id)  ON DELETE CASCADE,
+  PRIMARY KEY (category_id, printer_id)
+);
+
+CREATE TABLE IF NOT EXISTS operator (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  name          TEXT    NOT NULL UNIQUE,
+  pwd_hash      TEXT,
+  role          TEXT    NOT NULL DEFAULT 'cashier',  -- cashier | manager
+  is_enabled    INTEGER NOT NULL DEFAULT 1,
+  last_login_at TEXT,
+  created_at    TEXT    NOT NULL,
+  updated_at    TEXT
+);
+
+-- ─────────────────────────── 订单 ───────────────────────────
+CREATE TABLE IF NOT EXISTS "order" (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_no      TEXT    NOT NULL UNIQUE,     -- 本地单号，同时作为微信 out_trade_no
+  table_no      TEXT,                        -- 桌号 / 牌号
+  people_count  INTEGER NOT NULL DEFAULT 0,
+  total_cent    INTEGER NOT NULL DEFAULT 0,  -- 应收
+  paid_cent     INTEGER NOT NULL DEFAULT 0,  -- 实收
+  status        TEXT    NOT NULL DEFAULT 'PENDING', -- PENDING/PAID/MAKING/DONE/CANCELLED
+  pay_method    TEXT,                        -- CASH | WX_MICROPAY | WX_STATIC_MANUAL
+  operator_id   INTEGER REFERENCES operator(id),
+  confirmed_by  INTEGER REFERENCES operator(id),  -- 静态码人工确认的操作员
+  remark        TEXT,
+  created_at    TEXT    NOT NULL,
+  paid_at       TEXT,
+  done_at       TEXT,
+  cancelled_at  TEXT,
+  cancel_reason TEXT,
+  updated_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_order_created ON "order"(created_at);
+CREATE INDEX IF NOT EXISTS ix_order_status ON "order"(status);
+CREATE INDEX IF NOT EXISTS ix_order_table ON "order"(table_no);
+
+CREATE TABLE IF NOT EXISTS order_item (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id           INTEGER NOT NULL REFERENCES "order"(id) ON DELETE CASCADE,
+  dish_id            INTEGER REFERENCES dish(id),
+  dish_name          TEXT    NOT NULL,       -- 快照
+  category_id        INTEGER,
+  category_name      TEXT,                   -- 快照
+  price_cent         INTEGER NOT NULL,
+  qty                INTEGER NOT NULL DEFAULT 1,
+  amount_cent        INTEGER NOT NULL,
+  remark             TEXT,                   -- 菜品备注（少辣 / 免葱）
+  print_kitchen      INTEGER NOT NULL DEFAULT 1,
+  kitchen_printer_id INTEGER,
+  printed_qty        INTEGER NOT NULL DEFAULT 0, -- 已打数量，支持加菜只打增量
+  created_at         TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_item_order ON order_item(order_id);
+
+-- ─────────────────────────── 支付 ───────────────────────────
+CREATE TABLE IF NOT EXISTS pay_transaction (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id       INTEGER NOT NULL REFERENCES "order"(id),
+  pay_no         TEXT    NOT NULL UNIQUE,    -- 本地支付流水号
+  method         TEXT    NOT NULL,           -- CASH | WX_MICROPAY | WX_STATIC_MANUAL
+  amount_cent    INTEGER NOT NULL,
+  status         TEXT    NOT NULL DEFAULT 'INIT',
+                 -- INIT / WAITING / SUCCESS / FAIL / TIMEOUT / REVERSED
+  out_trade_no   TEXT,                       -- 微信商户订单号
+  transaction_id TEXT,                       -- 微信支付订单号
+  trade_type     TEXT,                       -- MICROPAY | NATIVE
+  code_url       TEXT,                       -- NATIVE 返回的二维码链接
+  trade_state    TEXT,                       -- SUCCESS/USERPAYING/NOTPAY/PAYERROR/CLOSED/REVOKED
+  err_code       TEXT,
+  err_code_des   TEXT,
+  auth_code_tail TEXT,                       -- 付款码仅保留后 4 位
+  operator_id    INTEGER REFERENCES operator(id),
+  confirmed_by   INTEGER REFERENCES operator(id),
+  created_at     TEXT    NOT NULL,
+  finished_at    TEXT,
+  updated_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_tx_order ON pay_transaction(order_id);
+CREATE INDEX IF NOT EXISTS ix_tx_out_trade_no ON pay_transaction(out_trade_no);
+CREATE INDEX IF NOT EXISTS ix_tx_status ON pay_transaction(status);
+
+-- 微信接口请求/响应留痕：45s 超时争议、对账时的唯一证据
+CREATE TABLE IF NOT EXISTS pay_log (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  transaction_id INTEGER,
+  out_trade_no  TEXT,
+  api           TEXT    NOT NULL,            -- micropay | orderquery | reverse | unifiedorder
+  request_xml   TEXT,
+  response_xml  TEXT,
+  http_status   INTEGER,
+  cost_ms       INTEGER,
+  ok            INTEGER,
+  err_code      TEXT,
+  created_at    TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_paylog_tx ON pay_log(transaction_id);
+CREATE INDEX IF NOT EXISTS ix_paylog_out ON pay_log(out_trade_no);
+
+-- ─────────────────────────── 打印 ───────────────────────────
+CREATE TABLE IF NOT EXISTS print_log (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id     INTEGER NOT NULL,
+  job_type     TEXT    NOT NULL,             -- receipt | kitchen
+  printer_id   INTEGER,
+  printer_name TEXT,
+  paper_cols   INTEGER,
+  item_count   INTEGER,
+  status       TEXT    NOT NULL,             -- SUCCESS | FAIL
+  err_msg      TEXT,
+  operator_id  INTEGER,
+  created_at   TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_printlog_order ON print_log(order_id);
+CREATE INDEX IF NOT EXISTS ix_printlog_created ON print_log(created_at);
+
+-- ─────────────────────────── 系统 ───────────────────────────
+CREATE TABLE IF NOT EXISTS setting (
+  key        TEXT PRIMARY KEY,
+  value      TEXT,
+  updated_at TEXT
+);
+
+-- 单号流水：按日期统计已用序号
+CREATE TABLE IF NOT EXISTS order_seq (
+  biz_date TEXT PRIMARY KEY,
+  seq      INTEGER NOT NULL DEFAULT 0
+);
+`

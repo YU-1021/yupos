@@ -1,0 +1,142 @@
+/**
+ * 统一 IPC 契约：渲染进程与主进程共用。
+ *
+ * 所有 invoke 通道返回 { ok: true, data } 或 { ok: false, error: { code, message, detail } }。
+ * 业务异常请抛 AppError，其余异常由主进程统一兜底为 INTERNAL。
+ */
+
+export const IPC = {
+  // 应用
+  APP_INFO: 'app:info',
+  APP_HEALTH: 'app:health',
+
+  // 设置
+  SETTING_ALL: 'setting:all',
+  SETTING_GET: 'setting:get',
+  SETTING_SET: 'setting:set',
+
+  // 菜品分类
+  CATEGORY_LIST: 'menu:categories',
+  CATEGORY_SAVE: 'menu:category:save',
+  CATEGORY_REMOVE: 'menu:category:remove',
+
+  // 菜品
+  DISH_LIST: 'menu:dishes',
+  DISH_GET: 'menu:dish:get',
+  DISH_SAVE: 'menu:dish:save',
+  DISH_REMOVE: 'menu:dish:remove',
+  DISH_LOOKUP_CODE: 'menu:dish:lookupCode',
+
+  // 打印机
+  PRINTER_LIST: 'printer:list',
+  PRINTER_SYSTEM_LIST: 'printer:systemList',
+  PRINTER_SAVE: 'printer:save',
+  PRINTER_REMOVE: 'printer:remove',
+  PRINTER_TEST: 'printer:test',
+  PRINTER_OPEN_CASH_DRAWER: 'printer:openCashDrawer',
+  CATEGORY_PRINTER_LIST: 'printer:categoryMap',
+  CATEGORY_PRINTER_SAVE: 'printer:categoryMap:save',
+
+  // 订单
+  ORDER_CREATE: 'order:create',
+  ORDER_LIST: 'order:list',
+  ORDER_DETAIL: 'order:detail',
+  ORDER_CANCEL: 'order:cancel',
+  ORDER_SET_STATUS: 'order:setStatus',
+  ORDER_ADD_ITEMS: 'order:addItems',
+  ORDER_DAILY_SUMMARY: 'order:dailySummary',
+
+  // 打印
+  PRINT_RECEIPT: 'print:receipt',
+  PRINT_KITCHEN: 'print:kitchen',
+  PRINT_REPRINT_RECEIPT: 'print:reprintReceipt',
+  PRINT_LOGS: 'print:logs',
+
+  // 微信支付
+  PAY_CREATE: 'pay:create',
+  PAY_MICROPAY: 'pay:micropay',
+  PAY_QUERY: 'pay:query',
+  PAY_REVERSE: 'pay:reverse',
+  PAY_CONFIRM_MANUAL: 'pay:confirmManual',
+  PAY_STATUS: 'pay:status',
+  PAY_LOG_LIST: 'pay:logs',
+
+  // 操作员
+  OPERATOR_LIST: 'operator:list',
+  OPERATOR_SAVE: 'operator:save',
+  OPERATOR_REMOVE: 'operator:remove',
+  OPERATOR_LOGIN: 'operator:login',
+
+  // 会话内状态
+  SESSION_GET: 'session:get',
+  SESSION_SET_OPERATOR: 'session:setOperator'
+}
+
+/** 主进程 → 渲染进程 的推送事件 */
+export const EVENTS = {
+  PAY_PROGRESS: 'event:pay:progress',
+  PRINT_RESULT: 'event:print:result',
+  ORDER_CHANGED: 'event:order:changed',
+  APP_NOTICE: 'event:app:notice'
+}
+
+export const ERROR_CODES = {
+  BAD_REQUEST: 'BAD_REQUEST',
+  NOT_FOUND: 'NOT_FOUND',
+  CONFLICT: 'CONFLICT',
+  DB_ERROR: 'DB_ERROR',
+  PRINT_ERROR: 'PRINT_ERROR',
+  PAY_CONFIG_ERROR: 'PAY_CONFIG_ERROR',
+  PAY_NETWORK_ERROR: 'PAY_NETWORK_ERROR',
+  PAY_REJECTED: 'PAY_REJECTED',
+  PAY_TIMEOUT: 'PAY_TIMEOUT',
+  PAY_STATE_ERROR: 'PAY_STATE_ERROR',
+  OPERATOR_REQUIRED: 'OPERATOR_REQUIRED',
+  NOT_IMPLEMENTED: 'NOT_IMPLEMENTED',
+  INTERNAL: 'INTERNAL'
+}
+
+/** 订单状态机（落库值 / 中文名一一对应） */
+export const ORDER_STATUS = {
+  PENDING: 'PENDING',
+  PAID: 'PAID',
+  MAKING: 'MAKING',
+  DONE: 'DONE',
+  CANCELLED: 'CANCELLED'
+}
+
+export const ORDER_STATUS_TEXT = {
+  PENDING: '待支付',
+  PAID: '已支付',
+  MAKING: '制作中',
+  DONE: '已完成',
+  CANCELLED: '已取消'
+}
+
+/** 支付方式（落库值 / 中文名） */
+export const PAY_METHOD = {
+  CASH: 'CASH',
+  WX_MICROPAY: 'WX_MICROPAY',
+  WX_STATIC_MANUAL: 'WX_STATIC_MANUAL'
+}
+
+export const PAY_METHOD_TEXT = {
+  CASH: '现金',
+  WX_MICROPAY: '微信付款码',
+  WX_STATIC_MANUAL: '静态码-人工确认'
+}
+
+/** 支付流水状态 */
+export const PAY_STATUS = {
+  INIT: 'INIT',
+  WAITING: 'WAITING',
+  SUCCESS: 'SUCCESS',
+  FAIL: 'FAIL',
+  TIMEOUT: 'TIMEOUT',
+  REVERSED: 'REVERSED'
+}
+
+export const PRINT_JOB = {
+  RECEIPT: 'receipt',
+  KITCHEN: 'kitchen'
+}

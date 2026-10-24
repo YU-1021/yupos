@@ -1,0 +1,36 @@
+{
+  "app": {
+    "shopName": "大排档",
+    "shopPhone": "",
+    "machineNo": "01",
+    "orderNoPrefix": "Y"
+  },
+  "receipt": {
+    "title": "消费小票",
+    "footer": "谢谢光临，欢迎再次光临！",
+    "paperCols": 32,
+    "printTwoCopies": false
+  },
+  "kitchen": {
+    "paperCols": 32,
+    "autoPrintOnOrder": true,
+    "printRemark": true
+  },
+  "pay": {
+    "defaultMode": "static",
+    "enableQrPolling": true,
+    "allowReverseFallback": true,
+    "wxpay": {
+      "enabled": false,
+      "appid": "",
+      "mchId": "",
+      "deviceInfo": "",
+      "apiKey": "",
+      "signType": "HMAC-SHA256",
+      "certFile": "apiclient_cert.pem",
+      "keyFile": "apiclient_key.pem",
+      "spbillCreateIp": "",
+      "mock": true
+    }
+  }
+}

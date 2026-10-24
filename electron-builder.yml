@@ -1,0 +1,32 @@
+appId: com.yupos.cashier
+productName: 大排档收银
+directories:
+  output: release/${version}
+  buildResources: resources
+files:
+  - out/**
+  - config/**
+  - package.json
+extraResources:
+  - from: cert
+    to: cert
+    filter:
+      - '**/*'
+  - from: resources
+    to: resources
+    filter:
+      - '**/*'
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-setup.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 大排档收银

@@ -1,0 +1,184 @@
+:root {
+  --c-bg: #f2f4f7;
+  --c-panel: #ffffff;
+  --c-border: #e2e6ec;
+  --c-text: #1f2733;
+  --c-text-dim: #6b7684;
+  --c-primary: #1677ff;
+  --c-primary-dim: #e8f1ff;
+  --c-success: #0f9d58;
+  --c-warn: #d97706;
+  --c-danger: #d92d20;
+  --c-side-bg: #1f2733;
+  --c-side-text: #cbd3de;
+  --radius: 8px;
+  --shadow: 0 1px 3px rgba(16, 24, 40, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: 'Microsoft YaHei', 'PingFang SC', 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+  color: var(--c-text);
+  background: var(--c-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-family: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: 14px;
+}
+
+/* 扫码枪输入框需要禁用输入法，避免中文输入法吞掉条码 */
+.ime-off {
+  ime-mode: disabled;
+}
+
+.btn {
+  border: 1px solid var(--c-border);
+  background: #fff;
+  border-radius: var(--radius);
+  padding: 7px 14px;
+  color: var(--c-text);
+  transition: all 0.15s;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--c-primary);
+  color: var(--c-primary);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn.primary {
+  background: var(--c-primary);
+  border-color: var(--c-primary);
+  color: #fff;
+}
+.btn.primary:hover:not(:disabled) {
+  background: #0e5fd8;
+  color: #fff;
+}
+.btn.danger {
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+}
+.btn.danger:hover:not(:disabled) {
+  background: var(--c-danger);
+  color: #fff;
+}
+.btn.sm {
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.field > label {
+  font-size: 13px;
+  color: var(--c-text-dim);
+}
+.field > input,
+.field > select,
+.field > textarea {
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  padding: 7px 10px;
+  background: #fff;
+  outline: none;
+}
+.field > input:focus,
+.field > select:focus,
+.field > textarea:focus {
+  border-color: var(--c-primary);
+}
+
+.panel {
+  background: var(--c-panel);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.muted {
+  color: var(--c-text-dim);
+}
+.mono {
+  font-family: Consolas, 'Courier New', monospace;
+}
+
+table.grid {
+  width: 100%;
+  border-collapse: collapse;
+}
+table.grid th,
+table.grid td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--c-border);
+  vertical-align: middle;
+}
+table.grid th {
+  background: #fafbfc;
+  font-weight: 600;
+  color: var(--c-text-dim);
+  font-size: 13px;
+}
+table.grid tr:hover td {
+  background: #fafcff;
+}
+
+.tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: #eef1f5;
+  color: var(--c-text-dim);
+}
+.tag.green {
+  background: #e6f6ee;
+  color: var(--c-success);
+}
+.tag.blue {
+  background: var(--c-primary-dim);
+  color: var(--c-primary);
+}
+.tag.orange {
+  background: #fdf3e3;
+  color: var(--c-warn);
+}
+.tag.red {
+  background: #fdecea;
+  color: var(--c-danger);
+}
+
+.row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.grow {
+  flex: 1;
+}

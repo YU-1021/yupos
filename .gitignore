@@ -1,0 +1,17 @@
+node_modules/
+out/
+dist/
+release/
+logs/
+data/
+.selftest/
+.guitest/
+*.log
+probe-report.json
+
+# 证书与商户密钥严禁入库
+cert/*
+!cert/.gitkeep
+!cert/README.md
+config/app.config.local.json
+config/wxpay.local.json

@@ -1,0 +1,99 @@
+/**
+ * 应用上下文（IoC 容器）。
+ *
+ * 主进程各模块通过 ctx 取用依赖（db / store / repos / services / config / logger），
+ * 避免全局单例散落，也便于后续替换实现（例如把 node:sqlite 换成 better-sqlite3）。
+ */
+
+import path from 'node:path'
+import { app } from 'electron'
+import { EVENTS } from '@shared/ipc-contract.mjs'
+import { createLogger } from './util/logger.js'
+import { loadConfig, writeConfigTemplate, mergeConfig } from '@shared/config.mjs'
+import { initDatabase, databaseFile } from './db/index.js'
+import { createPrintService } from './print/print.service.js'
+import { localIPv4, hostname, platformInfo } from './util/netinfo.js'
+import { createPayService } from './pay/pay.service.js'
+
+export async function createAppContext({ dev = false, configDir, env = process.env } = {}) {
+  const userDataDir = app.getPath('userData')
+  const logsDir = path.join(userDataDir, 'logs')
+  const logger = createLogger({ dir: logsDir, name: 'main', level: dev ? 'debug' : 'info' })
+  logger.rotate()
+
+  const config = loadConfig({ configDir, userConfigDir: userDataDir, logger })
+  // 现场可改的用户级配置模板（已存在则不覆盖）
+  writeConfigTemplate(path.join(userDataDir, 'app.config.json'), config)
+
+  const dbFile = databaseFile(userDataDir)
+  const { db, store, repos, migrations, seeded } = await initDatabase({ file: dbFile, logger })
+
+  // 现场改动（setting 表）必须先合并进配置，
+  // 否则打印/支付服务会拿到默认门店名等旧值。
+  try {
+    const { loadOverrides } = await import('./ipc/setting.ipc.js')
+    Object.assign(config, mergeConfig(config, loadOverrides(store)))
+  } catch (err) {
+    logger.warn('加载配置覆盖失败，使用默认配置:', err?.message)
+  }
+
+  const ctx = {
+    dev,
+    env,
+    logger,
+    config,
+    paths: { userDataDir, logsDir, configDir, dbFile },
+    db,
+    store,
+    repos,
+    migrations,
+    seeded,
+    ipc: null,
+    mainWindow: null,
+    /** 当前登录操作员（内存态，重启需重新登录） */
+    session: { operator: null },
+    net: { localIPv4: localIPv4(), hostname: hostname() },
+    platform: platformInfo()
+  }
+
+  ctx.print = createPrintService(ctx)
+  ctx.pay = createPayService(ctx)
+
+  /** 向渲染进程推送事件（窗口未就绪时静默丢弃） */
+  ctx.emit = (channel, payload) => {
+    try {
+      const win = ctx.mainWindow
+      if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+    } catch (err) {
+      logger.warn(`事件推送失败 ${channel}:`, err?.message)
+    }
+  }
+
+  ctx.notice = (level, message, extra = {}) =>
+    ctx.emit(EVENTS.APP_NOTICE, { level, message, ...extra })
+
+  ctx.setMainWindow = (win) => {
+    ctx.mainWindow = win
+  }
+
+  ctx.dispose = () => {
+    try {
+      db.close()
+    } catch {
+      /* ignore */
+    }
+    logger.info('数据库已关闭，应用上下文释放完成')
+    logger.close()
+  }
+
+  logger.info(
+    `上下文初始化完成 | 门店=${config.app.shopName} | 机器号=${config.app.machineNo} | ` +
+      `数据库=${dbFile} | 迁移=${migrations.from}→${migrations.to} | ` +
+      `支付模拟=${config.pay.wxpay.mock ? '开' : '关'}`
+  )
+  if (seeded?.operator) {
+    ctx.notice('warn', `首次运行已创建默认操作员「${seeded.operator.name}」，初始口令 1234，请及时修改`)
+  }
+
+  return ctx
+}
