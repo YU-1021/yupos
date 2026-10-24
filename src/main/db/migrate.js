@@ -8,7 +8,8 @@ import {
   MIGRATION_002_ITEM_CHANGE,
   MIGRATION_003_PRINT_TICKET,
   MIGRATION_004_FIX_NON_PRINT_FLAG,
-  MIGRATION_005_SLIP_PRINTED
+  MIGRATION_005_SLIP_PRINTED,
+  MIGRATION_006_ORDER_INDEX
 } from './migrations.js'
 
 export const MIGRATIONS = [
@@ -16,7 +17,8 @@ export const MIGRATIONS = [
   { version: 2, name: 'item-change-tracking', sql: MIGRATION_002_ITEM_CHANGE },
   { version: 3, name: 'print-ticket', sql: MIGRATION_003_PRINT_TICKET },
   { version: 4, name: 'fix-non-print-flag', sql: MIGRATION_004_FIX_NON_PRINT_FLAG },
-  { version: 5, name: 'slip-printed', sql: MIGRATION_005_SLIP_PRINTED }
+  { version: 5, name: 'slip-printed', sql: MIGRATION_005_SLIP_PRINTED },
+  { version: 6, name: 'order-query-index', sql: MIGRATION_006_ORDER_INDEX }
 ]
 
 export function currentVersion(db) {

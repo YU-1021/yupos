@@ -240,10 +240,18 @@ export function createRepositories({ store, db, logger }) {
          LIMIT ? OFFSET ?`,
         [...params, limit, offset]
       )
-      const total = Number(
-        db.scalar(`SELECT COUNT(*) AS c FROM "order" o ${where}`, params) || 0
+      // 统计口径是**整个筛选范围**，不是当前页 ——
+      // 否则翻到第 2 页，金额就变成"第 2 页的金额"，对账时会被误导。
+      const summary = db.get(
+        `SELECT COUNT(*) AS order_count,
+                IFNULL(SUM(CASE WHEN o.status IN ('PAID','MAKING','DONE') THEN o.paid_cent ELSE 0 END), 0) AS paid_cent,
+                IFNULL(SUM(o.total_cent), 0) AS total_cent,
+                IFNULL(SUM(CASE WHEN o.status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_count,
+                IFNULL(SUM(CASE WHEN o.status = 'CANCELLED' THEN 1 ELSE 0 END), 0) AS cancelled_count
+         FROM "order" o ${where}`,
+        params
       )
-      return { rows, total, limit, offset }
+      return { rows, total: Number(summary?.order_count || 0), summary, limit, offset }
     },
 
     detail(id) {

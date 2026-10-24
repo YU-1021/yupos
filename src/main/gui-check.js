@@ -144,6 +144,21 @@ const PROBE = `(() => {
       })(),
       payTabs: document.querySelectorAll('.right .tabs button').length,
       qrBox: !!document.querySelector('.qr-box'),
+      /** 订单管理：列表必须有独立滚动区 + 分页条（订单量大时靠这两样） */
+      orderListScroll: !!document.querySelector('.list-scroll'),
+      orderPagerButtons: document.querySelectorAll('.pager button').length,
+      orderSummaryCells: document.querySelectorAll('.stats .stat').length,
+      /**
+       * 列表是否"装不下且能滚"。
+       * 只判断元素存在不够：曾经的 bug 就是列表没有滚动区，
+       * 单子多了直接超出视口被裁掉，看起来"页面不能滚动"。
+       */
+      orderListScrollable: (() => {
+        const el = document.querySelector('.list-scroll')
+        if (!el) return false
+        const canScroll = ['auto', 'scroll'].includes(getComputedStyle(el).overflowY)
+        return canScroll && el.scrollHeight > el.clientHeight + 4
+      })(),
       quickBtn: txt.includes('新单收款')
     },
     // 按钮收敛的验证点：主操作应只有少量几个
@@ -197,7 +212,15 @@ const ROUTES = [
     setup: 'prepareCashierOrder',
     require: (p) => p.marks.payTabs >= 2 && p.marks.qrBox && p.marks.cartPanel
   },
-  { hash: '#/orders', name: '订单管理', expect: '订单' },
+  { hash: '#/orders', name: '订单管理', expect: '订单',
+    setup: 'prepareOrdersPage',
+    // 列表要能滚动、要有分页（为大量订单准备）、汇总格子至少 5 个
+    require: (p) =>
+      p.marks.orderListScroll &&
+      p.marks.orderListScrollable &&
+      p.marks.orderPagerButtons >= 4 &&
+      p.marks.orderSummaryCells >= 5
+  },
   { hash: '#/menu', name: '菜单管理', expect: '菜品' },
   { hash: '#/printers', name: '打印机设置', expect: '打印机' },
   {
@@ -256,6 +279,51 @@ async function prepareCashierOrder(ctx) {
   const created = await createPendingOrder(ctx)
   if (!created) return null
   return { hash: `#/cashier?orderId=${created.orderId}`, orderId: created.orderId }
+}
+
+/**
+ * 订单管理页准备：造足够多的订单，验证"订单多了列表能滚动、能翻页"。
+ *
+ * 加这一步的原因：曾经订单列表没有独立滚动区，
+ * 单子一多就超出视口被裁掉（看起来就是"页面不能滚动"）。
+ * 只断言分页元素存在不够，必须让列表真的溢出并滚到底。
+ */
+async function prepareOrdersPage(ctx) {
+  const today = new Date().toISOString().slice(0, 10)
+  const existing = Number(
+    ctx.db.scalar("SELECT COUNT(*) FROM \"order\" WHERE substr(created_at,1,10) = ?", [today]) || 0
+  )
+  const need = Math.max(0, 40 - existing)
+  if (need > 0) {
+    const op = ctx.db.get('SELECT id FROM operator ORDER BY id LIMIT 1')
+    const dish = ctx.db.get('SELECT id FROM dish ORDER BY id LIMIT 1')
+    ctx.db.tx(() => {
+      for (let i = 0; i < need; i++) {
+        const { id } = ctx.store.insert('order', {
+          order_no: `GUICHK${String(i).padStart(5, '0')}`,
+          table_no: String((i % 10) + 1),
+          total_cent: 2000 + i,
+          paid_cent: 2000 + i,
+          status: 'PAID',
+          operator_id: op?.id,
+          created_at: `${today} 12:00:00`
+        })
+        if (dish) {
+          ctx.store.insert('order_item', {
+            order_id: id,
+            dish_id: dish.id,
+            dish_name: '界面自检菜',
+            price_cent: 2000,
+            qty: 1,
+            amount_cent: 2000,
+            change_type: 'NORMAL',
+            printed_qty: 1
+          })
+        }
+      }
+    })
+  }
+  return { hash: `#/orders`, orderId: null }
 }
 
 /**
@@ -337,7 +405,7 @@ export async function checkRenderer(ctx, win) {
   if (loggedIn) await new Promise((r) => setTimeout(r, 800))
 
   // 准备函数表：路由声明 setup 名字即可，便于新增页面复用
-  const SETUPS = { prepareCashierOrder, prepareOrderDetail }
+  const SETUPS = { prepareCashierOrder, prepareOrderDetail, prepareOrdersPage }
   /** 记录每条错误提示**首次出现在哪一页**，避免跨页重复记账 */
   const firstErrorToastAt = new Map()
 

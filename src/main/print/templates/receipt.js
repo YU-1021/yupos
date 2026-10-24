@@ -16,10 +16,10 @@ const METHOD_TEXT = {
 }
 
 /**
- * @param {{ order:object, items:Array, payments?:Array, config:object, operatorName?:string, reprint?:boolean }} data
+ * @param {{ order:object, items:Array, payments?:Array, config:object, reprint?:boolean }} data
  * @returns {string} 纯文本小票（供 ESC/POS 之外的兜底打印与测试断言）
  */
-export function renderReceiptText({ order, items, payments = [], config, operatorName, reprint = false }) {
+export function renderReceiptText({ order, items, payments = [], config, reprint = false }) {
   const cols = Number(config?.receipt?.paperCols) || 32
   const shop = config?.app?.shopName || '本店'
   const lines = []
@@ -35,7 +35,8 @@ export function renderReceiptText({ order, items, payments = [], config, operato
   push(twoCols('桌号', order.table_no ? `${order.table_no} 号桌` : '打包带走', cols))
   if (order.people_count) push(twoCols('人数', `${order.people_count} 人`, cols))
   push(twoCols('时间', order.paid_at || order.created_at || formatDateTime(), cols))
-  if (operatorName) push(twoCols('收银', operatorName, cols))
+  // 不打印操作员：收银员是谁已经记在数据库里（order.operator_id / confirmed_by），
+  // 小票是给顾客的，印个"收银 收银员"纯属占纸。
   if (reprint) push(centerOf('*** 补打小票 ***', cols))
 
   push('-'.repeat(cols))
@@ -70,8 +71,6 @@ export function renderReceiptText({ order, items, payments = [], config, operato
   if (order.remark) push(`整单备注：${order.remark}`)
   push('')
   push(centerOf(config?.receipt?.footer || '谢谢光临，欢迎再次光临！', cols))
-  push('')
-  push(centerOf('── 请在此处撕取 ──', cols))
   return lines.join('\n')
 }
 

@@ -287,3 +287,15 @@ UPDATE order_item
 export const MIGRATION_005_SLIP_PRINTED = `
 ALTER TABLE order_item ADD COLUMN slip_printed INTEGER NOT NULL DEFAULT 0;
 `
+
+/**
+ * 迁移 006：为"按日期区间 + 状态"的订单查询补复合索引。
+ *
+ * 订单管理页的主查询是 `WHERE created_at >= ? AND created_at <= ? AND status = ?`
+ * （还有 ORDER BY id DESC）。单列索引只能命中其中一个条件，
+ * 订单量上千后就要做临时排序。复合索引让"按日期筛选 + 按状态过滤"直接走索引。
+ */
+export const MIGRATION_006_ORDER_INDEX = `
+CREATE INDEX IF NOT EXISTS ix_order_created_status ON "order"(created_at, status);
+CREATE INDEX IF NOT EXISTS ix_order_status_created ON "order"(status, created_at);
+`

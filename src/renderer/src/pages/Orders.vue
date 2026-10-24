@@ -23,6 +23,22 @@ const busy = ref(false)
 const detail = ref(null)
 const cancelReason = ref('')
 
+/** 分页：订单量大时不能一次全查回来（几千单会把界面和内存一起拖垮） */
+const page = ref(1)
+const pageSize = ref(20)
+const PAGE_SIZES = [20, 50, 100]
+
+/** 整个筛选范围的汇总（不是当前页），对账看这个 */
+const summary = ref({ order_count: 0, paid_cent: 0, total_cent: 0, pending_count: 0, cancelled_count: 0 })
+
+const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
+const rangeText = computed(() => {
+  if (!total.value) return '共 0 单'
+  const from = (page.value - 1) * pageSize.value + 1
+  const to = Math.min(page.value * pageSize.value, total.value)
+  return `第 ${from}-${to} 单 / 共 ${total.value} 单`
+})
+
 const statusOptions = [
   { value: 'ALL', label: '全部' },
   { value: 'PENDING', label: '待支付' },
@@ -44,22 +60,40 @@ function yuan(cent) {
   return (Number(cent || 0) / 100).toFixed(2)
 }
 
-async function search() {
+/** 查询：条件变化时回到第 1 页 */
+async function search({ resetPage = true } = {}) {
+  if (resetPage) page.value = 1
   busy.value = true
   try {
     const res = await api.order.list({
       dateFrom: dateFrom.value,
       dateTo: dateTo.value,
       status: status.value,
-      keyword: keyword.value
+      keyword: keyword.value,
+      limit: pageSize.value,
+      offset: (page.value - 1) * pageSize.value
     })
     rows.value = res.rows
     total.value = res.total
+    if (res.summary) summary.value = res.summary
   } catch (err) {
     toast.fromError(err, '查询失败：')
   } finally {
     busy.value = false
   }
+}
+
+/** 翻页 */
+function gotoPage(next) {
+  const target = Math.min(Math.max(1, next), pageCount.value)
+  if (target === page.value) return
+  page.value = target
+  search({ resetPage: false })
+}
+
+/** 改每页条数：回到第 1 页重新查 */
+function changePageSize() {
+  search({ resetPage: true })
 }
 
 async function openDetail(row) {
@@ -136,15 +170,6 @@ async function reprint() {
   }
 }
 
-const summary = computed(() => {
-  const paid = rows.value.filter((r) => ['PAID', 'MAKING', 'DONE'].includes(r.status))
-  return {
-    count: rows.value.length,
-    amount: paid.reduce((s, r) => s + r.paid_cent, 0),
-    pending: rows.value.filter((r) => r.status === 'PENDING').length
-  }
-})
-
 onMounted(search)
 </script>
 
@@ -168,21 +193,29 @@ onMounted(search)
       </div>
       <div class="field">
         <label>关键字</label>
-        <input v-model="keyword" placeholder="订单号 / 桌号" @keyup.enter="search" />
+        <input v-model="keyword" placeholder="订单号 / 桌号" @keyup.enter="search()" />
       </div>
-      <button class="btn primary" :disabled="busy" @click="search">
+      <button class="btn primary" :disabled="busy" @click="search()">
         {{ busy ? '查询中…' : '查询' }}
       </button>
     </div>
 
+    <!-- 汇总口径是**整个筛选范围**，不是当前页 -->
     <div class="stats">
-      <div class="panel stat"><b>{{ total }}</b><span class="muted small">符合条件的订单</span></div>
-      <div class="panel stat"><b class="green">¥{{ yuan(summary.amount) }}</b><span class="muted small">本页已收</span></div>
-      <div class="panel stat"><b class="orange">{{ summary.pending }}</b><span class="muted small">本页待支付</span></div>
+      <div class="panel stat"><b>{{ summary.order_count }}</b><span class="muted small">订单数</span></div>
+      <div class="panel stat">
+        <b class="green">¥{{ yuan(summary.paid_cent) }}</b><span class="muted small">已收合计</span>
+      </div>
+      <div class="panel stat">
+        <b>¥{{ yuan(summary.total_cent) }}</b><span class="muted small">订单金额合计</span>
+      </div>
+      <div class="panel stat"><b class="orange">{{ summary.pending_count }}</b><span class="muted small">待支付</span></div>
+      <div class="panel stat"><b class="red">{{ summary.cancelled_count }}</b><span class="muted small">已作废</span></div>
     </div>
 
-    <div class="panel flush">
-      <table class="grid">
+    <div class="panel flush list-panel">
+      <div class="list-scroll">
+        <table class="grid">
         <thead>
           <tr>
             <th style="width: 150px">订单号</th>
@@ -210,7 +243,23 @@ onMounted(search)
             <td colspan="8" class="muted empty">该条件下没有订单</td>
           </tr>
         </tbody>
-      </table>
+        </table>
+      </div>
+
+      <!-- 分页：订单量大时只取当前页，翻页不重新渲染全部 -->
+      <div class="pager">
+        <span class="muted small">{{ rangeText }}</span>
+        <div class="grow"></div>
+        <span class="muted small">每页</span>
+        <select v-model.number="pageSize" class="pager-size" @change="changePageSize">
+          <option v-for="n in PAGE_SIZES" :key="n" :value="n">{{ n }}</option>
+        </select>
+        <button class="btn sm" :disabled="busy || page <= 1" @click="gotoPage(1)">« 首页</button>
+        <button class="btn sm" :disabled="busy || page <= 1" @click="gotoPage(page - 1)">‹ 上一页</button>
+        <span class="small mono">{{ page }} / {{ pageCount }}</span>
+        <button class="btn sm" :disabled="busy || page >= pageCount" @click="gotoPage(page + 1)">下一页 ›</button>
+        <button class="btn sm" :disabled="busy || page >= pageCount" @click="gotoPage(pageCount)">末页 »</button>
+      </div>
     </div>
 
     <div v-if="detail" class="drawer">
@@ -320,7 +369,7 @@ onMounted(search)
 }
 .stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   gap: var(--sp-3);
 }
 .stat {
@@ -337,6 +386,38 @@ onMounted(search)
 }
 .orange {
   color: var(--c-warn);
+}
+.red {
+  color: var(--c-danger);
+}
+/* 列表区：占满剩余高度，表格在内部滚动 ——
+   订单变多时页面不会整体被顶长、也不会被裁掉看不全。 */
+.list-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.list-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+/* 分页条：固定在列表底部 */
+.pager {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--c-border);
+  background: var(--c-subtle);
+  flex-wrap: wrap;
+}
+.pager-size {
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  padding: 3px 6px;
+  background: var(--c-panel);
 }
 .empty {
   text-align: center;

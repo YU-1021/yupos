@@ -134,9 +134,6 @@ export function renderOrderSlipText({
 
   push('='.repeat(cols))
   push(twoCols('共', `${totalQty} 份`, cols))
-  push('')
-  push(centered('上菜后请核对，如需加菜请告知服务员', cols))
-  push('')
   return lines.join('\n')
 }
 
@@ -180,8 +177,6 @@ export function buildOrderSlipBuffer(data, { cutMode = 0 } = {}) {
 
   b.divider('=')
   b.kv('共', `${totalQty} 份`)
-  b.blank(1)
-  b.text('上菜后请核对，如需加菜请告知服务员', { align: ALIGN.center })
   b.blank(2)
   b.cut(cutMode)
   return b.build()

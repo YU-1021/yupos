@@ -1113,6 +1113,120 @@ check(
 )
 fs.rmSync(opsDir2, { recursive: true, force: true })
 
+// ─────────────────────────── 7h. 订单列表：分页 / 全范围汇总 / 查询索引 ───────────────────────────
+section('订单列表（大量订单）')
+
+// 造 240 单：一半已支付、少量待支付与作废，验证"分页不重不漏、汇总按全范围"
+const bigOp = store.insert('operator', { name: '分页测试员', role: 'cashier' })
+const bigDish = store.insert('dish', { category_id: hotCat.id, name: '批量测试菜', price_cent: 1000, print_kitchen: 0 })
+const BIG_N = 240
+let expectPaidCent = 0
+let expectTotalCent = 0
+let expectPending = 0
+let expectCancelled = 0
+db.tx(() => {
+  for (let i = 0; i < BIG_N; i++) {
+    const isPending = i % 20 === 0 // 12 单待支付
+    const isCancelled = i % 40 === 7 // 6 单作废
+    const status = isCancelled ? 'CANCELLED' : isPending ? 'PENDING' : 'PAID'
+    const totalCent = 1000 + i
+    const paidCent = status === 'PAID' ? totalCent : 0
+    expectTotalCent += totalCent
+    if (status === 'PAID') expectPaidCent += paidCent
+    if (status === 'PENDING') expectPending++
+    if (status === 'CANCELLED') expectCancelled++
+    const { id } = store.insert('order', {
+      order_no: `BULK${String(i).padStart(5, '0')}`,
+      table_no: String((i % 12) + 1),
+      total_cent: totalCent,
+      paid_cent: paidCent,
+      status,
+      operator_id: bigOp.id,
+      created_at: '2026-10-20 12:00:00'
+    })
+    store.insert('order_item', {
+      order_id: id,
+      dish_id: bigDish.id,
+      dish_name: '批量测试菜',
+      price_cent: 1000,
+      qty: 1,
+      amount_cent: 1000,
+      change_type: 'NORMAL',
+      printed_qty: 0
+    })
+  }
+})
+
+const pageArgs = { dateFrom: '2026-10-20', dateTo: '2026-10-20', status: 'ALL' }
+const pg1 = repos.orders.list({ ...pageArgs, limit: 20, offset: 0 })
+const pg2 = repos.orders.list({ ...pageArgs, limit: 20, offset: 20 })
+check('分页：单页条数正确', pg1.rows.length === 20 && pg2.rows.length === 20, `${pg1.rows.length}/${pg2.rows.length}`)
+check('分页：总数按整个筛选范围', pg1.total === BIG_N, `${pg1.total} vs ${BIG_N}`)
+check(
+  '分页：两页不重复',
+  new Set([...pg1.rows, ...pg2.rows].map((r) => r.id)).size === 40,
+  '有重复行'
+)
+check(
+  '分页：按 id 倒序（最新在前）',
+  pg1.rows[0].id > pg1.rows[19].id && pg1.rows[19].id > pg2.rows[0].id
+)
+const lastPage = repos.orders.list({ ...pageArgs, limit: 20, offset: BIG_N - 20 })
+check('分页：最后一页正好取完', lastPage.rows.length === 20 && lastPage.rows[19].id === pg2.rows[19].id - (BIG_N - 40))
+
+check(
+  '汇总：订单数按全范围（不是当前页）',
+  pg1.summary.order_count === BIG_N && pg1.rows.length === 20,
+  `summary=${pg1.summary.order_count} page=${pg1.rows.length}`
+)
+check(
+  '汇总：已收合计按全范围',
+  Number(pg1.summary.paid_cent) === expectPaidCent,
+  `${pg1.summary.paid_cent} vs ${expectPaidCent}`
+)
+check(
+  '汇总：订单金额合计按全范围',
+  Number(pg1.summary.total_cent) === expectTotalCent,
+  `${pg1.summary.total_cent} vs ${expectTotalCent}`
+)
+check(
+  '汇总：待支付/已作废计数正确',
+  Number(pg1.summary.pending_count) === expectPending &&
+    Number(pg1.summary.cancelled_count) === expectCancelled,
+  `pending=${pg1.summary.pending_count}/${expectPending} cancelled=${pg1.summary.cancelled_count}/${expectCancelled}`
+)
+
+// 状态筛选后汇总也跟着变（同一套 where）
+const paidOnly = repos.orders.list({ ...pageArgs, status: 'PAID', limit: 5, offset: 0 })
+check(
+  '汇总：随筛选条件变化',
+  Number(paidOnly.summary.order_count) === BIG_N - expectPending - expectCancelled &&
+    Number(paidOnly.summary.pending_count) === 0,
+  JSON.stringify(paidOnly.summary)
+)
+
+// 索引：按日期 + 状态查询应走索引，而不是全表扫描
+const plan = db
+  .all(
+    `EXPLAIN QUERY PLAN SELECT * FROM "order" o WHERE o.created_at >= ? AND o.created_at <= ? AND o.status = ?`,
+    ['2026-10-20 00:00:00', '2026-10-20 23:59:59', 'PAID']
+  )
+  .map((r) => r.detail)
+  .join(' | ')
+check('查询走索引（不是全表扫描）', /USING INDEX/i.test(plan) && !/SCAN "order"/i.test(plan), plan)
+
+// 分页查询耗时：240 单里取一页应在几十毫秒内
+const t0 = Date.now()
+repos.orders.list({ ...pageArgs, limit: 20, offset: 200 })
+const pageMs = Date.now() - t0
+check('分页查询足够快（<150ms）', pageMs < 150, `${pageMs}ms`)
+
+// 清掉批量数据，避免影响后续章节
+db.run(`DELETE FROM order_item WHERE order_id IN (SELECT id FROM "order" WHERE order_no LIKE 'BULK%')`)
+db.run(`DELETE FROM "order" WHERE order_no LIKE 'BULK%'`)
+db.run('DELETE FROM dish WHERE id = ?', [bigDish.id])
+db.run('DELETE FROM operator WHERE id = ?', [bigOp.id])
+
 // ─────────────────────────── 8. 收款编排（模拟模式） ───────────────────────────
 
 section('收款编排（模拟模式）')
