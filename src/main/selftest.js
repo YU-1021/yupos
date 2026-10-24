@@ -55,6 +55,19 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     const channels = ctx.ipc.channels()
     check('IPC 通道已注册', channels.length >= 30, `count=${channels.length}`)
 
+    // 自检是**离线验收**：必须跑在模拟模式下，否则会去打真打印机、真微信接口。
+    // 先把模拟输出目录指到自检数据目录内，避免自检往真实桌面写 txt；
+    // 再做模式切换，顺带验证"模式能自动派生打印/支付开关"。
+    const simDir = path.join(ctx.paths.userDataDir, 'simulate-print')
+    await call(IPC.SETTING_SET, { key: 'printer.simulateDir', value: simDir })
+    const devMode = await call(IPC.SETTING_SET_MODE, { mode: 'dev' })
+    check(
+      '自检运行在模拟模式（不碰真实设备与真实扣款）',
+      devMode.mode === 'dev' && devMode.simulate === true && devMode.mock === true,
+      JSON.stringify({ mode: devMode.mode, simulate: devMode.simulate, mock: devMode.mock })
+    )
+    check('自检的模拟打印输出在自检目录内', (await call(IPC.PRINTER_SIMULATE_STATUS)).dir.startsWith(simDir))
+
     // 0) 打包形态下的资源定位：配置/证书/图标必须能从 extraResources 找到，
     //    否则会出现"打包后门店配置与图标静默失效"这类最难查的问题
     const { describePaths } = await import('./resolve.js')
@@ -243,6 +256,11 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     check('挂单带加菜标记', openRowChg.add_count >= 1, `add=${openRowChg.add_count}`)
 
     // 8) 厨房出单与补打（未配置打印机 → 回退文本，同时验证工单留痕与幂等）
+    // 下面几条验证的是"打印失败"的处理路径（工单标 FAIL、补打兜底、小票兜底）。
+    // 模拟模式下不会失败（写文件必然成功），所以本节临时切回生产模式触发真实投递失败，
+    // 用完立刻切回模拟模式。
+    await call(IPC.SETTING_SET_MODE, { mode: 'prod' })
+    check('本节切到生产模式以触发真实打印失败路径', (await call(IPC.SETTING_MODE)).mode === 'prod')
     const kitchen = await call(IPC.PRINT_KITCHEN, { orderId })
     check('厨房出单产出工单', Array.isArray(kitchen.tickets) && kitchen.tickets.length >= 1, `tickets=${kitchen.tickets?.length}`)
     check('厨房单不含价格', !/￥/.test((kitchen.tickets || []).map((t) => t.content).join('\n')))
@@ -285,6 +303,23 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
 
     const receipt = await call(IPC.PRINT_RECEIPT, { orderId })
     check('小票回退时带可打印文本', receipt.fallback === true && typeof receipt.content === 'string')
+    // 顺带在此（仍是生产模式）验证"未配置打印机 → 回退系统打印"的语义
+    const fallbackReceipt = await call(IPC.PRINT_RECEIPT, { orderId: packOrder.order.id })
+    check(
+      '未配置打印机时回退并带文本',
+      fallbackReceipt.fallback === true &&
+        typeof fallbackReceipt.content === 'string' &&
+        fallbackReceipt.content.length > 20,
+      fallbackReceipt.message
+    )
+    check(
+      '回退时明确说明已改用系统打印',
+      typeof fallbackReceipt.message === 'string' && fallbackReceipt.message.length > 0,
+      fallbackReceipt.message
+    )
+    // 打印失败路径验证完毕，切回模拟模式供后面的模拟打印断言使用
+    await call(IPC.SETTING_SET_MODE, { mode: 'dev' })
+    check('打印失败路径验证完毕，切回模拟模式', (await call(IPC.SETTING_MODE)).mode === 'dev')
     check(
       '小票为整合后金额',
       receipt.content.includes(((2800 * 3 + 8888) / 100).toFixed(2)),
@@ -294,9 +329,7 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     check('打印日志已落库', printLogs.length >= 2, `logs=${printLogs.length}`)
 
     // 8b) 模拟打印机：开启后走本地 txt 通道，不碰真实设备
-    // 输出目录改到自检数据目录内，避免自检往真实桌面写文件
-    const simDir = path.join(ctx.paths.userDataDir, 'simulate-print')
-    await call(IPC.SETTING_SET, { key: 'printer.simulateDir', value: simDir })
+    // 输出目录已在开头指向自检数据目录，这里只验证读写与开关
     await call(IPC.SETTING_SET, { key: 'printer.simulate', value: true })
     check('模拟打印配置可写入', ctx.config.printer?.simulate === true)
     const simStatus = await call(IPC.PRINTER_SIMULATE_STATUS)
@@ -369,8 +402,51 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
 
     await call(IPC.SETTING_SET, { key: 'printer.simulate', value: false })
     const simOff = await call(IPC.PRINTER_SIMULATE_STATUS)
-    check('模拟打印可关闭', simOff.simulate === false)
-    // 输出目录恢复为空，避免把自检路径留在现场配置里
+    check('模拟打印可单独关闭（模式之外的细粒度开关仍有效）', simOff.simulate === false)
+
+    // 8e) 运行模式切换：一个开关派生打印与支付的真实性，且不动数据
+    const modeDefault = await call(IPC.SETTING_MODE)
+    check(
+      '运行模式可查询',
+      !!modeDefault?.mode && !!modeDefault?.modeText,
+      `${modeDefault?.mode}/${modeDefault?.modeText}`
+    )
+
+    // 先切生产：应把模拟开关全部关掉
+    const toProd = await call(IPC.SETTING_SET_MODE, { mode: 'prod' })
+    check(
+      '切到生产模式：关模拟、开真实商户、关打印模拟',
+      toProd.mode === 'prod' && toProd.simulate === false && toProd.mock === false && toProd.wxEnabled === true,
+      JSON.stringify(toProd)
+    )
+    const infoInProd = await call(IPC.APP_INFO)
+    check('应用信息同步反映生产模式', infoInProd.mode?.mode === 'prod' && infoInProd.mode?.modeText === '生产模式')
+    check('生产模式健康自检不再提示模拟风险', !(await call(IPC.APP_HEALTH)).problems.some((p) => p.includes('模拟')))
+    const dataBefore = (await call(IPC.APP_HEALTH)).data
+
+    // 再切模拟：应把模拟开关全部打开，且数据不受影响
+    const toDev = await call(IPC.SETTING_SET_MODE, { mode: 'dev' })
+    check(
+      '切到模拟模式：打印走 txt、支付走模拟',
+      toDev.mode === 'dev' && toDev.simulate === true && toDev.mock === true && toDev.wxEnabled === false,
+      JSON.stringify(toDev)
+    )
+    const infoInDev = await call(IPC.APP_INFO)
+    check('应用信息同步反映模拟模式', infoInDev.mode?.mode === 'dev' && infoInDev.mode?.modeText === '模拟模式')
+    check('模拟模式健康自检给出风险提示', (await call(IPC.APP_HEALTH)).problems.some((p) => p.includes('模拟')))
+    // 关键：模式不隔离数据——切换前后业务数据条数必须完全一致
+    check(
+      '切模式后业务数据条数不变（菜单与订单共用一份数据）',
+      JSON.stringify((await call(IPC.APP_HEALTH)).data) === JSON.stringify(dataBefore),
+      `${JSON.stringify((await call(IPC.APP_HEALTH)).data)} vs ${JSON.stringify(dataBefore)}`
+    )
+    // 非法模式值按生产处理（安全默认：宁可不动真格，也不要误扣款）
+    const badMode = await call(IPC.SETTING_SET_MODE, { mode: 'not-a-mode' })
+    check('非法模式值归一化为生产模式', badMode.mode === 'prod')
+    // 自检全程离线，收尾回到模拟模式
+    await call(IPC.SETTING_SET_MODE, { mode: 'dev' })
+    check('自检收尾恢复模拟模式', (await call(IPC.SETTING_MODE)).mode === 'dev')
+    // 输出目录恢复为空，避免把自检路径留在配置里
     await call(IPC.SETTING_SET, { key: 'printer.simulateDir', value: '' })
     check('模拟目录可恢复默认（桌面）', !ctx.config.printer?.simulateDir)
 
@@ -413,18 +489,7 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     })
     check('余额不足给出明确失败文案', microFail.result === 'fail' && microFail.errCode === 'NOTENOUGH', microFail.message)
 
-    // 9) 打印已实现：未配置打印机时必须回退并带回可打印文本，而不是静默成功
-    const fallbackReceipt = await call(IPC.PRINT_RECEIPT, { orderId: packOrder.order.id })
-    check(
-      '未配置打印机时回退并带文本',
-      fallbackReceipt.fallback === true && typeof fallbackReceipt.content === 'string' && fallbackReceipt.content.length > 20,
-      fallbackReceipt.message
-    )
-    check(
-      '回退时明确说明已改用系统打印',
-      typeof fallbackReceipt.message === 'string' && fallbackReceipt.message.length > 0,
-      fallbackReceipt.message
-    )
+    // 9) 打印回退语义已在生产模式窗口内验证过（见"未配置打印机时回退并带文本"）
 
     // 加菜功能已实现，此处改为校验空明细被拒绝
     let addGuard = null

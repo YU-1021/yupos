@@ -15,7 +15,7 @@ import { seedInitialData } from '../src/main/db/index.js'
 import { Store } from '../src/main/db/store.js'
 import { createRepositories } from '../src/main/db/repositories.js'
 import { createLogger } from '../src/main/util/logger.js'
-import { loadConfig } from '../shared/config.mjs'
+import { loadConfig, applyMode, inferMode, normalizeMode, APP_MODE } from '../shared/config.mjs'
 import { createPrintService } from '../src/main/print/print.service.js'
 import { createPayService, classifyMicropayResponse } from '../src/main/pay/pay.service.js'
 import { validateAuthCode } from '../src/main/pay/wxpay.client.js'
@@ -71,9 +71,54 @@ check('种子数据写入分类', seeded.categories === 4)
 check('种子数据写入默认操作员', !!seeded.operator?.id)
 
 // ─────────────────────────── 2. 打印基础设施（无需真机） ───────────────────────────
+section('运行模式（生产 / 模拟）')
+
+// 模式是"用不用真实设备与真实支付"的唯一开关，其余三个字段由它派生
+const modeProbe = loadConfig({ env: false })
+check('默认是生产模式', modeProbe.app.mode === APP_MODE.PROD, modeProbe.app.mode)
+
+applyMode(modeProbe)
+check(
+  '生产模式：关模拟、开真实商户、关打印模拟',
+  modeProbe.pay.wxpay.mock === false &&
+    modeProbe.pay.wxpay.enabled === true &&
+    modeProbe.printer.simulate === false,
+  JSON.stringify({ m: modeProbe.pay.wxpay.mock, e: modeProbe.pay.wxpay.enabled, s: modeProbe.printer.simulate })
+)
+
+modeProbe.app.mode = APP_MODE.DEV
+applyMode(modeProbe)
+check(
+  '模拟模式：开模拟、关真实商户、开打印模拟',
+  modeProbe.pay.wxpay.mock === true &&
+    modeProbe.pay.wxpay.enabled === false &&
+    modeProbe.printer.simulate === true,
+  JSON.stringify({ m: modeProbe.pay.wxpay.mock, e: modeProbe.pay.wxpay.enabled, s: modeProbe.printer.simulate })
+)
+
+// 非法值一律按生产处理（安全默认：宁可不动真格，也不要误扣款）
+check('非法模式值归一化为生产', normalizeMode('whatever') === APP_MODE.PROD)
+applyMode({ app: { mode: 'whatever' }, pay: { wxpay: { mock: true } }, printer: { simulate: true } })
+check(
+  '非法模式会清掉模拟开关（安全默认）',
+  normalizeMode('whatever') === APP_MODE.PROD,
+  'normalizeMode 必须只认 prod/dev'
+)
+
+// 旧配置兼容：没设过 mode 但历史上开过模拟开关 → 按模拟接管，避免升级后突然真扣款
+check('旧配置(只开 mock)推断为模拟模式', inferMode({ pay: { wxpay: { mock: true } } }) === APP_MODE.DEV)
+check('旧配置(只开 simulate)推断为模拟模式', inferMode({ printer: { simulate: true } }) === APP_MODE.DEV)
+check('旧配置(全关)推断为生产模式', inferMode({ pay: { wxpay: { mock: false } } }) === APP_MODE.PROD)
+check('显式设置优先于推断', inferMode({ pay: { wxpay: { mock: true } } }, APP_MODE.PROD) === APP_MODE.PROD)
+
+// ─────────────────────────── 2b. 打印基础设施（无需真机） ───────────────────────────
 section('打印基础设施')
 const config = loadConfig({ env: false })
-config.pay.wxpay.mock = true
+// 默认用**生产模式**跑：这样打印走"真实通道 + 失败回退"路径，
+// 才验证得到 fallback / 工单标 FAIL 这些行为。
+// （模拟模式的写文件路径由后面「模拟打印机」一节单独覆盖）
+config.app.mode = 'prod'
+applyMode(config)
 config.app.shopName = '冒烟测试大排档'
 
 const fakeCtx = {
@@ -830,7 +875,7 @@ const diag = exportDiagnostics({
   appInfo: {
     shopName: '冒烟测试大排档',
     machineNo: '01',
-    version: '0.1.0',
+    version: '0.1.1',
     dev: false,
     platform: { platform: 'win32', arch: 'x64', node: '24' },
     net: { localIPv4: '127.0.0.1' }
@@ -876,8 +921,13 @@ check(
 )
 fs.rmSync(opsDir, { recursive: true, force: true })
 
-// ─────────────────────────── 8. 收款编排（mock） ───────────────────────────
-section('收款编排（mock 模式）')
+// ─────────────────────────── 8. 收款编排（模拟模式） ───────────────────────────
+section('收款编排（模拟模式）')
+// 用"切到模拟模式"来开支付模拟通道——这正是应用里的真实路径：
+// 模式派生 pay.wxpay.mock，而不是各处单独改字段。
+config.app.mode = APP_MODE.DEV
+applyMode(config)
+check('切到模拟模式后支付走模拟通道', config.pay.wxpay.mock === true && config.pay.wxpay.enabled === false)
 const pay = createPayService(fakeCtx)
 fakeCtx.pay = pay
 

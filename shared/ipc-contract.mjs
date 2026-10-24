@@ -16,6 +16,10 @@ export const IPC = {
   SETTING_ALL: 'setting:all',
   SETTING_GET: 'setting:get',
   SETTING_SET: 'setting:set',
+  /** 切换运行模式（生产/模拟）——会连带派生打印与支付开关 */
+  SETTING_SET_MODE: 'setting:setMode',
+  /** 读取当前运行模式与派生状态 */
+  SETTING_MODE: 'setting:mode',
 
   // 菜品分类
   CATEGORY_LIST: 'menu:categories',

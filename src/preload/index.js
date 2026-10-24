@@ -61,6 +61,8 @@ const api = {
   // 配置
   setting: {
     all: () => invoke(IPC.SETTING_ALL),
+    setMode: (mode) => invoke(IPC.SETTING_SET_MODE, { mode }),
+    mode: () => invoke(IPC.SETTING_MODE),
     get: (key, fallback = null) => invoke(IPC.SETTING_GET, { key, fallback }),
     set: (key, value) => invoke(IPC.SETTING_SET, { key, value }),
     setMany: (patch) => invoke('setting:setMany', patch),

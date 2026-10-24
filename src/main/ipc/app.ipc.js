@@ -10,6 +10,7 @@ import { localIPv4 } from '../util/netinfo.js'
 import { encodingAvailable } from '../print/encoding.js'
 import { preflight } from '../boot-guard.js'
 import { exportDiagnostics, backupDatabase } from '../maintenance.js'
+import { applyMode, APP_MODE_TEXT } from '@shared/config.mjs'
 
 export function registerAppHandlers(handle, ctx) {
   const { repos, store, db, config, session } = ctx
@@ -54,12 +55,21 @@ export function registerAppHandlers(handle, ctx) {
   }
 
   function appInfoSnapshot() {
+    const modeState = applyMode(config)
     return {
       name: 'yupos',
       version: ctx.appVersion || '0.0.0',
       shopName: config.app.shopName,
       machineNo: config.app.machineNo,
       dev: !!ctx.dev,
+      /** 运行模式（生产/模拟）：界面顶部状态栏与设置页显示用 */
+      mode: {
+        mode: modeState.mode,
+        modeText: APP_MODE_TEXT[modeState.mode],
+        mock: modeState.mock,
+        simulate: modeState.simulate,
+        wxEnabled: modeState.wxEnabled
+      },
       platform: ctx.platform,
       net: { localIPv4: localIPv4(), hostname: ctx.net.hostname },
       paths: { userDataDir: ctx.paths.userDataDir, dbFile: ctx.paths.dbFile, logsDir: ctx.paths.logsDir },

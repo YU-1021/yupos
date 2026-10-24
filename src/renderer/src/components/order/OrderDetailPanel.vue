@@ -4,7 +4,8 @@
  *
  * 设计原则：
  *   · 明细只在这里展示一次，收银页复用同一份外观，避免两处各写一套金额逻辑
- *   · 操作按钮**按订单状态收敛**：主操作最多两个，其余收进「更多 ▾」
+ *   · 操作按钮**按订单状态收敛**，且不设"更多"折叠菜单——需要额外功能就明说出来，
+ *     藏在二级菜单里的操作收银员找不到（曾经因此出现"按了没反应"的反馈）
  *   · 加菜单/退菜单在系统内部仍是两张单，但界面上合并为「出单到厨房」——
  *     收银员不需要区分，只要知道"有变更要送厨房"
  *
@@ -39,13 +40,12 @@ const emit = defineEmits([
   'send-kitchen',
   'reprint-ticket',
   'update-meta',
-  'cancel-order',
+  /** 展开加菜用的菜单面板（由父组件决定怎么展示） */
+  'add-dish',
   'go-cashier',
-  'print-receipt',
-  'open-more'
+  'print-receipt'
 ])
 
-const moreOpen = ref(false)
 const tableNo = ref('')
 const peopleCount = ref(0)
 const remark = ref('')
@@ -58,9 +58,15 @@ const isPending = computed(() => order.value.status === 'PENDING')
 /** 未出过厨房单的变更条数（用于"出单到厨房"角标） */
 const pendingKitchenCount = computed(() => {
   const items = props.detail?.items || []
-  const changes = items.filter((i) => i.change_type !== 'NORMAL' && !i.printed_ticket_id).length
+  const changes = items.filter(
+    (i) => i.change_type !== 'NORMAL' && !i.printed_ticket_id && i.print_kitchen
+  ).length
   const firstOrder = items.filter(
-    (i) => i.change_type === 'NORMAL' && !i.is_custom && Number(i.printed_qty || 0) < Number(i.qty || 0)
+    (i) =>
+      i.change_type === 'NORMAL' &&
+      !i.is_custom &&
+      i.print_kitchen &&
+      Number(i.printed_qty || 0) < Number(i.qty || 0)
   ).length
   return changes + firstOrder
 })
@@ -182,7 +188,7 @@ defineExpose({ saveMeta, syncMeta })
           出单到厨房{{ pendingKitchenCount ? `（${pendingKitchenCount}）` : '' }}
         </button>
 
-        <button v-if="view === 'order'" class="btn" @click="emit('open-more', 'addDish')">＋ 加菜</button>
+        <button v-if="view === 'order'" class="btn" @click="emit('add-dish')">＋ 加菜</button>
 
         <!-- 收银视角：主操作是收款 -->
         <button v-if="view === 'cashier'" class="btn primary" :disabled="busy" @click="emit('go-cashier')">
@@ -191,32 +197,15 @@ defineExpose({ saveMeta, syncMeta })
 
         <template v-if="view === 'order'">
           <div class="grow"></div>
-          <button class="btn" :disabled="busy" @click="emit('go-cashier')">去收银 →</button>
-          <div class="more">
-            <button class="btn" @click="moreOpen = !moreOpen">更多 ▾</button>
-            <div v-if="moreOpen" class="more-menu">
-              <button
-                class="more-item"
-                :disabled="!!printingLabel || !pendingKitchenCount"
-                @click="(moreOpen = false), emit('send-kitchen')"
-              >重新出未出过的单</button>
-              <button class="more-item" @click="(moreOpen = false), emit('print-receipt')">
-                打顾客小票
-              </button>
-              <button class="more-item danger" @click="(moreOpen = false), emit('cancel-order')">
-                作废整单
-              </button>
-            </div>
-          </div>
+          <button class="btn" :disabled="busy" @click="emit('print-receipt')">打顾客小票</button>
+          <button class="btn primary" :disabled="busy" @click="emit('go-cashier')">去收银 →</button>
         </template>
       </template>
 
       <template v-else>
         <div class="grow"></div>
         <button class="btn" :disabled="busy" @click="emit('print-receipt')">打顾客小票</button>
-        <button class="btn" :disabled="!!printingLabel || !pendingKitchenCount" @click="emit('send-kitchen')">
-          补打未出的单
-        </button>
+        <button class="btn" :disabled="busy" @click="emit('go-cashier')">查看收款 →</button>
       </template>
     </div>
   </div>
@@ -282,41 +271,5 @@ defineExpose({ saveMeta, syncMeta })
   border-top: 1px solid var(--c-border);
   padding-top: 10px;
   flex-wrap: wrap;
-}
-.more {
-  position: relative;
-}
-.more-menu {
-  position: absolute;
-  right: 0;
-  bottom: 36px;
-  background: #fff;
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius);
-  box-shadow: 0 6px 18px rgba(16, 24, 40, 0.12);
-  display: flex;
-  flex-direction: column;
-  min-width: 168px;
-  z-index: 10;
-  overflow: hidden;
-}
-.more-item {
-  border: none;
-  background: transparent;
-  text-align: left;
-  padding: 9px 12px;
-  font-size: 13px;
-}
-.more-item:hover:not(:disabled) {
-  background: var(--c-primary-dim);
-  color: var(--c-primary);
-}
-.more-item.danger:hover {
-  background: #fdecea;
-  color: var(--c-danger);
-}
-.more-item:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 </style>

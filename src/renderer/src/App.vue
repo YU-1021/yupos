@@ -67,10 +67,13 @@ function go(name) {
         </button>
       </nav>
       <div class="side-foot">
+        <!-- 运行模式常驻可见：收银员必须一眼知道现在是不是"动真格" -->
         <div class="row">
-          <span class="dot" :class="{ ok: session.payReady || session.payMock }"></span>
-          <span class="muted">
-            {{ session.payMock ? '支付：模拟模式' : session.payReady ? '支付：已配置' : '支付：未配置' }}
+          <span class="dot" :class="session.isDevMode ? 'dev' : 'ok'"></span>
+          <span class="muted">{{ session.appModeText }}</span>
+          <div class="grow"></div>
+          <span class="muted tiny" :title="session.modeHint">
+            {{ session.isDevMode ? '模拟' : '真实' }}
           </span>
         </div>
       </div>
@@ -83,8 +86,12 @@ function go(name) {
           <span class="muted">机器号 {{ session.appInfo?.machineNo || '-' }}</span>
         </div>
         <div class="row grow" style="justify-content: flex-end">
-          <span class="tag" :class="session.payMock ? 'orange' : 'blue'">
-            {{ session.payMock ? 'PAY MOCK' : 'PAY REAL' }}
+          <span
+            class="tag"
+            :class="session.isDevMode ? 'orange' : 'green'"
+            :title="session.modeHint"
+          >
+            {{ session.isDevMode ? '模拟模式' : '生产模式' }}
           </span>
           <span class="muted">操作员：</span>
           <strong>{{ session.operatorName }}</strong>
@@ -189,6 +196,13 @@ nav {
 }
 .dot.ok {
   background: #22c55e;
+}
+/* 模拟模式用橙色警示：与生产模式必须一眼可分 */
+.dot.dev {
+  background: #f59e0b;
+}
+.tiny {
+  font-size: 11px;
 }
 .main {
   flex: 1;

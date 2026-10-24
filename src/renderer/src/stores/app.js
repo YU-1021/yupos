@@ -19,7 +19,16 @@ export const useSessionStore = defineStore('session', {
     payMock: (s) => !!s.appInfo?.pay?.mock,
     payReady: (s) => !!s.appInfo?.pay?.ready,
     payProblems: (s) => s.appInfo?.pay?.problems || [],
-    version: (s) => s.appInfo?.version || '-'
+    version: (s) => s.appInfo?.version || '-',
+    /** 运行模式：'prod' 生产 / 'dev' 模拟。读不到时按生产显示（安全默认） */
+    appMode: (s) => s.appInfo?.mode?.mode || 'prod',
+    appModeText: (s) => s.appInfo?.mode?.modeText || '生产模式',
+    isDevMode: (s) => s.appInfo?.mode?.mode === 'dev',
+    /** 顶部状态栏用的一句话 */
+    modeHint: (s) =>
+      s.appInfo?.mode?.mode === 'dev'
+        ? '模拟模式：不真扣款、不送打印机'
+        : '生产模式：真实扣款、真实打印'
   },
   actions: {
     async bootstrap() {
@@ -32,6 +41,11 @@ export const useSessionStore = defineStore('session', {
       } finally {
         this.loading = false
       }
+    },
+    /** 切换运行模式后刷新，让顶部状态栏与各页面的可用性提示同步 */
+    async refreshAppInfo() {
+      this.appInfo = await api.appInfo()
+      return this.appInfo
     },
     async refreshHealth() {
       this.health = await api.health()

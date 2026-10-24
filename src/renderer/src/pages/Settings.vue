@@ -32,6 +32,7 @@ const form = reactive({
   'pay.wxpay.certFile': 'apiclient_cert.pem',
   'pay.wxpay.keyFile': 'apiclient_key.pem',
   'pay.wxpay.spbillCreateIp': '',
+  // 不再由本页直接改 mock：它由顶部「运行模式」派生，避免两个开关打架
   'pay.wxpay.mock': false
 })
 
@@ -73,7 +74,10 @@ async function load() {
 async function saveAll() {
   busy.value = true
   try {
-    const res = await api.setting.setMany({ ...form })
+    // mock 由「运行模式」派生，不能随本页表单一起提交，
+    // 否则保存会把模式刚铺设的派生值覆盖回旧值（两个开关打架）
+    const { 'pay.wxpay.mock': _ignored, ...payload } = form
+    const res = await api.setting.setMany(payload)
     toast.success(`已保存 ${res.changed.length} 项配置`)
     await session.bootstrap()
     await load()
@@ -88,15 +92,60 @@ async function resetAll() {
   if (!confirm('恢复默认配置？数据库中的订单与菜品不会受影响，重启后生效。')) return
   try {
     const res = await api.setting.reset()
-    toast.success(`已清除 ${res.cleared} 项配置覆盖`)
+    toast.success(`已清除 ${res.cleared} 项配置覆盖（含运行模式，将回到默认的生产模式）`)
     await load()
+    await loadMode()
   } catch (err) {
     toast.fromError(err, '重置失败：')
   }
 }
 
-function editOperator(row) {
-  Object.assign(operatorForm, {
+/** 运行模式（生产/模拟）—— 单一开关，派生打印与支付的真实性 */
+const appMode = ref({ mode: 'prod', modeText: '生产模式', mock: false, simulate: false })
+
+async function loadMode() {
+  try {
+    appMode.value = await api.setting.mode()
+  } catch {
+    /* 读不到就按生产模式显示，安全默认 */
+  }
+}
+
+/**
+ * 切换运行模式。
+ * 刻意在这里做强确认：误切到生产模式意味着下一单就会真扣款、真出纸。
+ */
+async function switchMode(mode) {
+  if (mode === appMode.value.mode) return
+  const toProd = mode === 'prod'
+  const ok = confirm(
+    toProd
+      ? '切换到【生产模式】？\n\n' +
+        '· 小票与厨房单将送到真实打印机\n' +
+        '· 微信收款将走真实商户，会产生真实扣款\n\n' +
+        '确认当前已配置好打印机与微信商户号。\n\n继续切换吗？'
+      : '切换到【模拟模式】？\n\n' +
+        '· 小票不再送打印机，改为写成桌面 txt\n' +
+        '· 微信收款走本地模拟，不会产生真实扣款\n\n' +
+        '适合培训与流程演练。\n\n继续切换吗？'
+  )
+  if (!ok) return
+  busy.value = true
+  try {
+    const res = await api.setting.setMode(mode)
+    appMode.value = res
+    toast.success(res.message)
+    await load()
+    // 顶部状态栏与收银页的可用性提示随之刷新
+    await session.refreshAppInfo()
+  } catch (err) {
+    toast.fromError(err, '切换失败：')
+  } finally {
+    busy.value = false
+  }
+}
+
+function editOperator(row) {  Object.assign(operatorForm, {
     id: row.id,
     name: row.name,
     password: '',
@@ -141,11 +190,65 @@ async function removeOperator(row) {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  await loadMode()
+})
 </script>
 
 <template>
   <div class="page">
+    <!-- 运行模式：生产 / 模拟。唯一开关，决定"用不用真实打印机与真实支付" -->
+    <div class="panel mode-panel" :class="appMode.mode">
+      <div class="row">
+        <h3>运行模式</h3>
+        <span class="tag" :class="appMode.mode === 'dev' ? 'orange' : 'green'">{{ appMode.modeText }}</span>
+        <div class="grow"></div>
+        <div class="mode-switch">
+          <button
+            class="mode-btn"
+            :class="{ on: appMode.mode === 'prod' }"
+            :disabled="busy"
+            @click="switchMode('prod')"
+          >
+            生产模式
+          </button>
+          <button
+            class="mode-btn"
+            :class="{ on: appMode.mode === 'dev' }"
+            :disabled="busy"
+            @click="switchMode('dev')"
+          >
+            模拟模式
+          </button>
+        </div>
+      </div>
+
+      <div class="mode-detail">
+        <div class="kv">
+          <span class="muted">打印</span>
+          <strong>{{ appMode.simulate ? '写成桌面 txt（不送打印机）' : '送真实打印机' }}</strong>
+        </div>
+        <div class="kv">
+          <span class="muted">微信收款</span>
+          <strong>{{ appMode.mock ? '本地模拟（不产生真实扣款）' : '真实商户（会真实扣款）' }}</strong>
+        </div>
+      </div>
+
+      <div class="mode-tip" :class="{ warn: appMode.mode === 'dev' }">
+        <template v-if="appMode.mode === 'dev'">
+          模拟模式适合培训与流程演练：不会真实扣款、不会出纸。切换后立即生效。
+        </template>
+        <template v-else>
+          生产模式用于正式营业：收款会真实扣款、小票会真实出纸。请确认打印机与微信商户号已配置好。
+        </template>
+        <br />
+        <span class="muted">
+          两种模式**共用同一份数据**：菜单、订单、操作员完全相同，切换模式不会看不到历史单。
+        </span>
+      </div>
+    </div>
+
     <div class="cols">
       <div class="panel">
         <h3>门店信息</h3>
@@ -204,8 +307,10 @@ onMounted(load)
 
       <div class="panel">
         <h3>微信支付（商户版 v2）</h3>
-        <div class="banner" :class="form['pay.wxpay.mock'] ? 'warn' : form['pay.wxpay.appid'] ? 'ok' : ''">
-          <span v-if="form['pay.wxpay.mock']">当前为模拟模式，不会产生真实扣款，用于流程自测。</span>
+        <div class="banner" :class="appMode.mock ? 'warn' : form['pay.wxpay.appid'] ? 'ok' : ''">
+          <span v-if="appMode.mock">
+            当前是模拟模式（由顶部「运行模式」决定），不会产生真实扣款。下面的商户号配置在切到生产模式后才会真正使用。
+          </span>
           <span v-else-if="form['pay.wxpay.appid']">
             已配置 appid={{ form['pay.wxpay.appid'] }}，密钥{{ meta.hasApiKey ? '已保存' : '未设置' }}。
           </span>
@@ -262,13 +367,7 @@ onMounted(load)
               <option :value="false">不允许（直接报错）</option>
             </select>
           </div>
-          <div class="field">
-            <label>本地模拟模式</label>
-            <select v-model="form['pay.wxpay.mock']">
-              <option :value="true">开启（无真实商户号时自测）</option>
-              <option :value="false">关闭（使用真实商户号）</option>
-            </select>
-          </div>
+          <!-- 是否走真实商户由顶部「运行模式」统一决定，这里不再单独开关 -->
         </div>
 
         <div class="row" style="justify-content: flex-end; margin-top: 12px">
@@ -384,6 +483,52 @@ h4 {
   color: var(--c-danger);
   font-size: 13px;
   margin-bottom: 10px;
+}
+/* 运行模式面板：一眼看清现在是不是"动真格" */
+.mode-panel {
+  border-width: 2px;
+}
+.mode-panel.prod {
+  border-color: #a5d6a7;
+}
+.mode-panel.dev {
+  border-color: #f3d9a8;
+  background: #fffdf7;
+}
+.mode-switch {
+  display: flex;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.mode-btn {
+  border: none;
+  background: #fff;
+  padding: 8px 16px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.mode-btn.on {
+  background: var(--c-primary);
+  color: #fff;
+}
+.mode-detail {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.mode-tip {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: #f4f8ff;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.mode-tip.warn {
+  background: #fdf3e3;
+  color: var(--c-warn);
 }
 .banner.warn {
   background: #fdf3e3;

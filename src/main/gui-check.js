@@ -34,6 +34,12 @@ const PROBE = `(() => {
       openList: document.querySelectorAll('.order-item').length,    // 挂单/待收款列表
       voidedFold: !!document.querySelector('.voided-fold'),         // 已退记录折叠区
       ticketFold: !!document.querySelector('.tickets'),             // 厨房工单折叠区
+      modeSwitch: document.querySelectorAll('.mode-switch .mode-btn').length, // 设置页：生产/模拟切换
+      modePanelKind: (() => {
+        const el = document.querySelector('.mode-panel')
+        if (!el) return ''
+        return el.classList.contains('dev') ? 'dev' : el.classList.contains('prod') ? 'prod' : ''
+      })(),
       payTabs: document.querySelectorAll('.right .tabs button').length,
       qrBox: !!document.querySelector('.qr-box'),
       quickBtn: txt.includes('新单收款')
@@ -84,7 +90,13 @@ const ROUTES = [
   { hash: '#/orders', name: '订单管理', expect: '订单' },
   { hash: '#/menu', name: '菜单管理', expect: '菜品' },
   { hash: '#/printers', name: '打印机设置', expect: '打印机' },
-  { hash: '#/settings', name: '系统设置', expect: '门店' }
+  {
+    hash: '#/settings',
+    name: '系统设置',
+    expect: '门店',
+    // 运行模式开关必须渲染出来（生产/模拟两个按钮 + 面板状态类）
+    require: (p) => p.marks.modeSwitch === 2 && ['prod', 'dev'].includes(p.marks.modePanelKind)
+  }
 ]
 
 /**
@@ -256,52 +268,51 @@ export async function checkRenderer(ctx, win) {
     consoleErrors.length === 0 &&
     allPagesOk
 
-  // 交互专项：先切回订单详情页，那里才有「更多」菜单
+  // 交互专项：先切回订单详情页
   const detailRoute = ROUTES.find((r) => r.name === '订单详情')
   if (detailRoute) {
     const detailPage = pages.find((p) => p.name === '订单详情')
     await navigateAndProbe(win, detailPage?.hash || detailRoute.hash)
   }
 
-  // ── 交互专项 1：点开「更多」菜单，确认菜单项真的渲染并挂上了点击处理 ──
+  // ── 交互专项 1：操作区不得再有折叠菜单（用户明确要求去掉「更多」）──
   const moreProbe = await evalInPage(
     win,
     `(() => {
       const btns = [...document.querySelectorAll('.actions button')]
-      const more = btns.find((b) => (b.innerText || '').includes('更多'))
-      if (!more) return { ok: false, reason: '未找到更多按钮', actionCount: btns.length }
-      more.click()
-      return { ok: true, actionCount: btns.length }
-    })()`
-  )
-  await new Promise((r) => setTimeout(r, 250))
-  const menuProbe = await evalInPage(
-    win,
-    `(() => {
-      const items = [...document.querySelectorAll('.more-menu button')]
+      const labels = btns.map((b) => (b.innerText || '').replace(/\\s+/g, ' ').trim()).filter(Boolean)
       return {
-        menuItemCount: items.length,
-        labels: items.map((b) => (b.innerText || '').replace(/\\s+/g, ' ').trim()),
-        hasCancel: items.some((b) => (b.innerText || '').includes('作废'))
+        actionCount: btns.length,
+        labels,
+        hasMoreButton: labels.some((l) => l.includes('更多')),
+        hasMoreMenu: !!document.querySelector('.more-menu')
       }
     })()`
   )
 
-  // ── 交互专项 2：作废按钮必须真的弹出应用内对话框 ──
-  // 这条断言来自一个真实 bug：作废用工 window.prompt 取原因，
+  // ── 交互专项 2：退菜按钮必须真的弹出应用内对话框 ──
+  // 这条断言来自一个真实 bug：退菜用工 window.prompt 取份数，
   // 而 Electron 渲染进程不支持 prompt（抛 "prompt() is not supported."），
-  // 表现为"退单/作废按钮按了没反应"。现在必须弹出 .dlg-mask。
-  const cancelProbe = await evalInPage(
+  // 表现为"退单按钮按了没反应"。现在必须弹出 .dlg-mask。
+  const voidProbe = await evalInPage(
     win,
     `(() => {
-      const items = [...document.querySelectorAll('.more-menu button')]
-      const cancel = items.find((b) => (b.innerText || '').includes('作废'))
-      if (!cancel) return { found: false, reason: '更多菜单里没有作废项' }
-      cancel.click()
-      return { found: true }
+      const all = [...document.querySelectorAll('button')]
+      const voids = all.filter((b) => (b.innerText || '').trim() === '退菜')
+      if (!voids.length) return { found: false, reason: '列表里没有退菜按钮', totalButtons: all.length }
+      const target = voids.find((b) => !b.disabled) || voids[0]
+      const r = {
+        found: true,
+        count: voids.length,
+        disabled: target.disabled,
+        beforeMask: !!document.querySelector('.dlg-mask')
+      }
+      target.click()
+      r.afterClickMask = !!document.querySelector('.dlg-mask')
+      return r
     })()`
   )
-  await new Promise((r) => setTimeout(r, 300))
+  await new Promise((r) => setTimeout(r, 400))
   const dialogProbe = await evalInPage(
     win,
     `(() => {
@@ -335,24 +346,30 @@ export async function checkRenderer(ctx, win) {
   const dialogOk = dialogProbe?.dialogOpened === true
   if (!dialogOk) {
     errors.push(
-      `作废按钮未弹出应用内对话框（found=${cancelProbe?.found} title=${dialogProbe?.dialogTitle}）`
+      `退菜按钮未弹出应用内对话框（found=${voidProbe?.found} title=${dialogProbe?.dialogTitle}）`
     )
+  }
+  // 用户明确要求去掉点单详情页的「更多」按钮：这里把它钉死
+  const noMoreOk = moreProbe?.hasMoreButton === false && moreProbe?.hasMoreMenu === false
+  if (!noMoreOk) {
+    errors.push(`点单详情页仍有「更多」折叠菜单（labels=${(moreProbe?.labels || []).join('/')}）`)
   }
 
   const report = {
-    ok: ok && dialogOk,
+    ok: ok && dialogOk && noMoreOk,
     loaded,
     loggedIn,
     probe: baseProbe,
     pages,
     interactions: {
-      more: moreProbe,
-      menu: menuProbe,
-      cancel: cancelProbe,
+      actions: moreProbe,
+      /** 详情页不应再有任何折叠菜单 */
+      noMoreMenu: noMoreOk,
+      void: voidProbe,
       dialog: dialogProbe,
       prompt: promptProbe,
       promptUsable,
-      /** 作废/退菜按钮能用 prompt 取参数吗——不能用就必须走应用内弹窗 */
+      /** 输入类操作能不能用 prompt 取参数——不能用就必须走应用内弹窗 */
       verdict: promptUsable ? 'prompt 可用（但仍统一用应用内弹窗）' : 'prompt 不可用，输入一律走应用内弹窗'
     },
     errors,

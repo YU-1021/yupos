@@ -116,6 +116,19 @@ child.on('exit', (code) => {
       }`
     )
   }
+  const it = report.interactions || {}
+  if (it.actions) {
+    console.log(`  操作区按钮    : ${(it.actions.labels || []).join(' | ') || '（无）'}`)
+    console.log(
+      `  折叠菜单      : ${it.noMoreMenu ? '已移除 ✓' : '仍存在 ✗'}${
+        it.actions.hasMoreButton ? '（还有「更多」按钮）' : ''
+      }`
+    )
+  }
+  if (it.dialog) {
+    console.log(`  退菜弹窗      : ${it.dialog.dialogOpened ? '正常弹出' : '未弹出'}  标题=${it.dialog.dialogTitle || '-'}`)
+  }
+  console.log(`  prompt 可用性 : ${it.promptUsable}  ${it.verdict || ''}`)
   console.log(`  渲染错误      : ${report.errors.length}`)
   console.log(`  控制台错误    : ${report.consoleErrors.length}`)
   for (const e of report.consoleErrors || []) console.log(`    - ${e}`)

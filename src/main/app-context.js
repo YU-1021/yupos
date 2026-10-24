@@ -9,7 +9,7 @@ import path from 'node:path'
 import { app } from 'electron'
 import { EVENTS } from '@shared/ipc-contract.mjs'
 import { createLogger } from './util/logger.js'
-import { loadConfig, writeConfigTemplate, mergeConfig } from '@shared/config.mjs'
+import { loadConfig, writeConfigTemplate, mergeConfig, applyMode, inferMode, APP_MODE_TEXT } from '@shared/config.mjs'
 import { initDatabase, databaseFile } from './db/index.js'
 import { createPrintService } from './print/print.service.js'
 import { localIPv4, hostname, platformInfo } from './util/netinfo.js'
@@ -36,10 +36,18 @@ export async function createAppContext({ dev = false, configDir, env = process.e
   // 否则打印/支付服务会拿到默认门店名等旧值。
   try {
     const { loadOverrides } = await import('./ipc/setting.ipc.js')
-    Object.assign(config, mergeConfig(config, loadOverrides(store)))
+    const overrides = loadOverrides(store)
+    const explicitMode = overrides?.app?.mode
+    Object.assign(config, mergeConfig(config, overrides))
+    // 旧配置兼容：没设过 mode 但历史上开过模拟开关 → 按模拟模式接管
+    config.app.mode = inferMode(config, explicitMode)
   } catch (err) {
     logger.warn('加载配置覆盖失败，使用默认配置:', err?.message)
   }
+
+  // 由运行模式统一派生"是否用真实打印机/真实支付"，避免两处开关互相打架
+  const modeState = applyMode(config)
+  logger.info(`运行模式：${APP_MODE_TEXT[modeState.mode]}（打印模拟=${modeState.simulate ? '开' : '关'} 支付模拟=${modeState.mock ? '开' : '关'}）`)
 
   const ctx = {
     dev,

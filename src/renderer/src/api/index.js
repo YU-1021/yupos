@@ -53,6 +53,8 @@ export const api = {
   // 配置
   setting: {
     all: () => call((b) => b.setting.all()),
+    setMode: (mode) => call((b) => b.setting.setMode(mode)),
+    mode: () => call((b) => b.setting.mode()),
     get: (key, fallback) => call((b) => b.setting.get(key, fallback)),
     set: (key, value) => call((b) => b.setting.set(key, value)),
     setMany: (patch) => call((b) => b.setting.setMany(patch)),

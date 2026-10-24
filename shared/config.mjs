@@ -31,7 +31,21 @@ export const DEFAULT_CONFIG = {
     shopPhone: '',
     machineNo: '01',
     /** 单号前缀，实际单号 = 前缀 + yyyyMMdd + 4 位流水 */
-    orderNoPrefix: 'Y'
+    orderNoPrefix: 'Y',
+    /**
+     * 运行模式（生产 / 模拟）——**唯一开关**。
+     *
+     *   'prod' 生产：真实打印机 + 真实微信支付
+     *   'dev'  模拟：不碰真实设备与真实扣款（小票写成桌面 txt，支付走本地假通道）
+     *
+     * 下面三个字段由本模式派生（见 applyMode）：
+     *   pay.wxpay.mock / pay.wxpay.enabled / printer.simulate
+     * 只手改那三个字段会造成"以为在模拟、其实在真扣款"，所以界面上只暴露本开关。
+     *
+     * 重要：模式**不隔离数据**。菜单、订单、操作员在两种模式下完全相同，
+     * 切换模式不需要迁移、也不会看不到历史单。
+     */
+    mode: 'prod'
   },
   receipt: {
     title: '消费小票',
@@ -85,6 +99,63 @@ export const DEFAULT_CONFIG = {
   }
 }
 
+/**
+ * 兼容旧配置：早期没有 app.mode，模拟与否只写在 pay.wxpay.mock / printer.simulate 里。
+ * 若用户从未设置过 mode，但历史上开过模拟开关，则按模拟模式接管，
+ * 避免升级后"突然开始真扣款/真打印"。
+ *
+ * @param {object} config
+ * @param {string|undefined} explicitMode 显式设置过（配置或 setting 表）的 mode
+ * @returns {string} 推断出的 mode
+ */
+export function inferMode(config, explicitMode) {
+  if (explicitMode === APP_MODE.PROD || explicitMode === APP_MODE.DEV) return explicitMode
+  if (config?.pay?.wxpay?.mock === true || config?.printer?.simulate === true) return APP_MODE.DEV
+  return APP_MODE.PROD
+}
+
+/** 按运行模式取值 */
+export const APP_MODE = { PROD: 'prod', DEV: 'dev' }
+
+export const APP_MODE_TEXT = { prod: '生产模式', dev: '模拟模式' }
+
+/** 归一化模式值：只认 prod/dev，其余按生产处理（安全默认） */
+export function normalizeMode(value) {
+  return value === APP_MODE.DEV ? APP_MODE.DEV : APP_MODE.PROD
+}
+
+/**
+ * 按运行模式统一派生"用不用真实设备/支付"。
+ *
+ * 之所以集中在一处：这几个开关分散设置时极易出现
+ * "以为在模拟模式，实际打了真单/扣了真钱"，或反之。
+ *
+ * @param {object} config 会被就地修改
+ * @returns {{ mode:string, mock:boolean, simulate:boolean, wxEnabled:boolean }}
+ */
+export function applyMode(config) {
+  const mode = normalizeMode(config?.app?.mode)
+  const dev = mode === APP_MODE.DEV
+  config.app.mode = mode
+
+  // 支付：模拟模式下不启用真实商户、走本地假通道
+  if (config.pay?.wxpay) {
+    config.pay.wxpay.mock = dev
+    config.pay.wxpay.enabled = !dev
+  }
+  // 打印：模拟模式下不送真机，写成桌面 txt
+  if (config.printer) {
+    config.printer.simulate = dev
+  }
+
+  return {
+    mode,
+    mock: dev,
+    simulate: dev,
+    wxEnabled: !dev
+  }
+}
+
 function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v)
 }
@@ -126,7 +197,8 @@ function fromEnv(base) {
   setIf(env.YUPOS_WX_MCHID, (v) => (cfg.pay.wxpay.mchId = v))
   setIf(env.YUPOS_WX_APIKEY, (v) => (cfg.pay.wxpay.apiKey = v))
   setIf(env.YUPOS_WX_DEVICE, (v) => (cfg.pay.wxpay.deviceInfo = v))
-  if (env.YUPOS_WX_MOCK === '1' || env.YUPOS_WX_MOCK === 'true') cfg.pay.wxpay.mock = true
+  if (env.YUPOS_WX_MOCK === '1' || env.YUPOS_WX_MOCK === 'true') cfg.app.mode = APP_MODE.DEV
+  if (env.YUPOS_APP_MODE) cfg.app.mode = normalizeMode(env.YUPOS_APP_MODE)
   return cfg
 }
 

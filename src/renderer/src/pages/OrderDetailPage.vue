@@ -232,34 +232,13 @@ async function updateMeta(payload) {
   }
 }
 
-/** 作废整单：原用 window.prompt 取原因，Electron 不支持 → 改应用内弹窗 */
-const cancelDlg = ref({ open: false })
-
-function cancelOrder() {
-  cancelDlg.value = { open: true }
-}
-
-async function doCancel(reason) {
-  const text = String(reason || '').trim()
-  if (!text) {
-    toast.warn('请填写作废原因')
-    return
-  }
-  busy.value = true
-  try {
-    await api.order.cancel({
-      id: orderId.value,
-      operatorId: session.operator?.id,
-      reason: text
-    })
-    toast.success('已作废')
-    router.replace({ name: 'order' })
-  } catch (err) {
-    toast.fromError(err, '作废失败：')
-  } finally {
-    busy.value = false
-  }
-}
+/**
+ * 作废整单已从本页移除。
+ *
+ * 原因：收银员在点单详情页手上还端着菜，误点作废代价太大；
+ * 而且这件事本质上需要"说明理由 + 有人负责"，属于审核动作。
+ * 因此统一放在「订单管理」页（带原因输入），由店长/老板处理。
+ */
 
 async function printReceipt() {
   try {
@@ -281,14 +260,9 @@ function goCashier() {
   router.push({ name: 'cashier', query: { orderId: String(orderId.value) } })
 }
 
-function onMore(action) {
-  if (action === 'addDish') {
-    adding.value = true
-    return
-  }
-  // 详情面板「更多」菜单抛出的动作名
-  if (action === 'print-receipt') printReceipt()
-  if (action === 'cancel-order') cancelOrder()
+/** 展开加菜用的菜单面板（详情面板不再有"更多"折叠菜单） */
+function openAddDish() {
+  adding.value = true
 }
 
 let offOrderChanged = null
@@ -328,10 +302,9 @@ onUnmounted(() => offOrderChanged?.())
         @send-kitchen="sendKitchen"
         @reprint-ticket="(t) => kitchen.reprint(t, session.operator?.id)"
         @update-meta="updateMeta"
-        @cancel-order="cancelOrder"
+        @add-dish="openAddDish"
         @go-cashier="goCashier"
         @print-receipt="printReceipt"
-        @open-more="onMore"
       />
     </div>
 
@@ -372,14 +345,6 @@ onUnmounted(() => offOrderChanged?.())
       :required="false"
       confirm-text="确认退菜"
       @confirm="onVoidReason"
-    />
-    <InputDialog
-      v-model="cancelDlg.open"
-      title="作废整单"
-      label="作废后本单不可恢复；原因会记入日志"
-      placeholder="如：客人走了 / 点错桌"
-      confirm-text="确认作废"
-      @confirm="doCancel"
     />
     <InputDialog
       v-model="unvoidDlg.open"

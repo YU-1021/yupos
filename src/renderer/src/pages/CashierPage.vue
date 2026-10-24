@@ -339,13 +339,6 @@ function onKeydown(e) {
   }
 }
 
-function onMore(action) {
-  // 详情面板「更多」菜单抛出的动作名
-  if (action === 'print-receipt') printReceipt()
-  if (action === 'cancel-order') toast.info('作废请到点单页的订单详情处理')
-  if (action === 'addDish') toast.info('加菜请到点单页：收银台只负责收款')
-}
-
 onMounted(async () => {
   await loadOpenOrders()
   const preset = Number(route.query.orderId)
@@ -440,10 +433,9 @@ onUnmounted(() => {
         @save-item-remark="() => {}"
         @send-kitchen="sendKitchen"
         @reprint-ticket="(t) => kitchen.reprint(t, session.operator?.id)"
+        @add-dish="() => toast.info('加菜请到点单页：收银台只负责收款')"
         @go-cashier="() => scanInput?.focus()"
         @print-receipt="() => printReceipt()"
-        @cancel-order="() => toast.info('作废请到点单页处理')"
-        @open-more="onMore"
       />
 
       <div v-else class="muted empty">

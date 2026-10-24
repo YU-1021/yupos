@@ -6,13 +6,18 @@
  */
 
 import { IPC } from './channels.js'
-
+import { normalizeMode, applyMode, APP_MODE_TEXT } from '@shared/config.mjs'
 /** 允许通过设置页写入的键（点分路径 → 校验规则） */
 const WRITABLE = {
   'app.shopName': { type: 'string', max: 40 },
   'app.shopPhone': { type: 'string', max: 30 },
   'app.machineNo': { type: 'string', max: 8 },
   'app.orderNoPrefix': { type: 'string', max: 3 },
+  /**
+   * 运行模式。正常走 setting:setMode（会连带派生打印/支付开关），
+   * 这里也允许，但改动后需重启才生效——界面上只提供 setMode。
+   */
+  'app.mode': { type: 'enum', values: ['prod', 'dev'] },
   'receipt.title': { type: 'string', max: 30 },
   'receipt.footer': { type: 'string', max: 60 },
   'receipt.paperCols': { type: 'enum', values: [32, 48] },
@@ -121,6 +126,53 @@ export function registerSettingHandlers(handle, ctx) {
     setPath(config, key, next)
     ctx.logger.info(`配置已更新: ${key}${rule.type === 'secret' ? '（已隐藏）' : ` = ${JSON.stringify(next)}`}`)
     return { key, value: rule.type === 'secret' ? '******' : next, changed: true }
+  })
+
+  /**
+   * 切换运行模式（生产 / 模拟）——界面上唯一该用的入口。
+   *
+   * 之所以单独开一个通道而不是走 SETTING_SET('app.mode')：
+   * 模式不是一个孤立字段，它要**连带派生**打印与支付的真实性开关。
+   * 分散改那几个字段极易出现"以为在模拟、其实在真扣款"，
+   * 因此这里改一处、applyMode 统一铺开，并返回派生结果供界面显示。
+   */
+  handle(IPC.SETTING_SET_MODE, ({ mode }) => {
+    const next = normalizeMode(mode)
+    store.setSetting(SETTING_PREFIX + 'app.mode', next)
+    config.app.mode = next
+    const state = applyMode(config)
+    // 派生字段也持久化，保证"配置里看到的"与运行态一致
+    store.setSetting(SETTING_PREFIX + 'pay.wxpay.mock', state.mock)
+    store.setSetting(SETTING_PREFIX + 'printer.simulate', state.simulate)
+    const text = APP_MODE_TEXT[state.mode]
+    ctx.logger.warn(
+      `运行模式已切换为 ${text}：打印=${state.simulate ? '写桌面 txt（不送真机）' : '送真实打印机'}，` +
+        `支付=${state.mock ? '本地模拟（不产生真实扣款）' : '真实微信商户'}`
+    )
+    return {
+      mode: state.mode,
+      modeText: text,
+      mock: state.mock,
+      simulate: state.simulate,
+      wxEnabled: state.wxEnabled,
+      message: state.mock
+        ? '已切换到模拟模式：不会真实扣款，小票写成桌面 txt'
+        : '已切换到生产模式：将使用真实打印机与真实微信支付'
+    }
+  })
+
+  /** 当前运行模式与派生状态（顶部状态栏 / 设置页显示用） */
+  handle(IPC.SETTING_MODE, () => {
+    const state = applyMode(config)
+    return {
+      mode: state.mode,
+      modeText: APP_MODE_TEXT[state.mode],
+      mock: state.mock,
+      simulate: state.simulate,
+      wxEnabled: state.wxEnabled,
+      shopName: config.app.shopName,
+      machineNo: config.app.machineNo
+    }
   })
 
   /** 批量保存（设置页"保存"按钮一次提交多字段） */
