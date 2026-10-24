@@ -16,6 +16,13 @@ const routes = [
     meta: { title: '点单', icon: '✎' }
   },
   {
+    // 单张订单的改单工作台：加菜、退菜、出单到厨房、去收银
+    path: '/order/:id(\\d+)',
+    name: 'order-detail',
+    component: () => import('../pages/OrderDetailPage.vue'),
+    meta: { title: '订单详情', hidden: true }
+  },
+  {
     path: '/cashier',
     name: 'cashier',
     component: () => import('../pages/CashierPage.vue'),

@@ -25,19 +25,28 @@ const PROBE = `(() => {
     textSample: txt.replace(/\\s+/g, ' ').slice(0, 120),
     navItems: document.querySelectorAll('.nav-item').length,
     isLoginGate: !!document.querySelector('.gate'),
-    // 各页面的关键元素（用于确认功能真的挂上了，而不只是页面非空）
+    // 各页面的关键元素（确认功能真的挂上了，而不只是页面非空）
     marks: {
-      customDishBox: !!document.querySelector('.custom'),          // 点单：临时菜品
-      tablePresets: document.querySelectorAll('.tbtn').length,     // 桌号快选
-      cartRows: document.querySelectorAll('.cart tbody tr').length,// 点单：明细行
-      payTabs: document.querySelectorAll('.right .tabs button').length, // 收银：收款方式
-      authCodeInput: !!document.querySelector('input.ime-off.big'),// 收银：付款码输入
-      qrBox: !!document.querySelector('.qr-box'),                  // 收银：静态码区
-      openList: document.querySelectorAll('.open-item, .order-item').length, // 挂单/待收款列表
-      ticketRows: document.querySelectorAll('.ticket-row').length,  // 点单：厨房工单列表（补打入入口）
-      quickBtn: txt.includes('快捷收款')
+      menuBrowser: !!document.querySelector('.dish-grid'),         // 选菜区
+      cartPanel: !!document.querySelector('.cart-panel'),           // 明细清单（统一展示入口）
+      cartRows: document.querySelectorAll('.cart-panel .cart tbody tr').length,
+      tablePresets: document.querySelectorAll('.tbtn').length,      // 桌号快选
+      openList: document.querySelectorAll('.order-item').length,    // 挂单/待收款列表
+      voidedFold: !!document.querySelector('.voided-fold'),         // 已退记录折叠区
+      ticketFold: !!document.querySelector('.tickets'),             // 厨房工单折叠区
+      payTabs: document.querySelectorAll('.right .tabs button').length,
+      qrBox: !!document.querySelector('.qr-box'),
+      quickBtn: txt.includes('新单收款')
     },
-    features: ['临时菜品', '退菜', '打加菜单', '打退菜单', '送未出过的单'].filter((f) => txt.includes(f))
+    // 按钮收敛的验证点：主操作应只有少量几个
+    actionButtons: [...document.querySelectorAll('.actions button, .more-menu button')]
+      .map((b) => (b.innerText || '').replace(/\\s+/g, ' ').trim())
+      .filter(Boolean),
+    /** 详情页操作区按钮总数（收敛验证用，含图标类空文本按钮） */
+    actionButtonCount: document.querySelectorAll('.actions button').length,
+    features: ['临时菜品', '退菜', '出单到厨房', '加菜', '已退'].filter((f) => txt.includes(f)),
+    /** 旧版平铺的打印按钮，重构后不应再出现 */
+    legacyButtons: ['打加菜单', '打退菜单', '送未出过的单', '补打厨房单'].filter((t) => txt.includes(t))
   }
 })()`
 
@@ -48,24 +57,30 @@ const ROUTES = [
     hash: '#/order',
     name: '点单',
     expect: '点单',
-    // 取一张待处理单进改单态，这样加菜/退菜按钮才会渲染，能一并验证新功能
-    setup: 'prepareOrderPage',
+    // 纯选菜页面：要有菜单浏览与购物车，不能有旧版的"改单"按钮
+    require: (p) => p.marks.menuBrowser && p.marks.cartPanel && p.marks.tablePresets >= 12
+  },
+  {
+    // 订单详情页：加菜/退菜/出单到厨房都在这里
+    hash: '#/order/0',
+    name: '订单详情',
+    setup: 'prepareOrderDetail',
+    // 必须：明细有行 + 出现新的合并按钮 + 旧版平铺的打印按钮已消失 + 按钮数收敛
     require: (p) =>
-      p.marks.customDishBox &&
-      p.marks.tablePresets >= 12 &&
-      p.marks.ticketRows >= 1 &&
-      p.features.includes('临时菜品') &&
+      p.marks.cartPanel &&
+      p.marks.cartRows >= 1 &&
       p.features.includes('退菜') &&
-      p.features.includes('打加菜单') &&
-      p.features.includes('打退菜单')
+      p.features.includes('出单到厨房') &&
+      p.legacyButtons.length === 0 &&
+      p.actionButtonCount >= 1 &&
+      p.actionButtonCount <= 5
   },
   {
     hash: '#/cashier',
     name: '收银',
     expect: '收款',
-    // 收款方式区只在"有单"时渲染，因此先经 IPC 开一张单再带 orderId 进页面
     setup: 'prepareCashierOrder',
-    require: (p) => p.marks.payTabs >= 2 && p.marks.qrBox
+    require: (p) => p.marks.payTabs >= 2 && p.marks.qrBox && p.marks.cartPanel
   },
   { hash: '#/orders', name: '订单管理', expect: '订单' },
   { hash: '#/menu', name: '菜单管理', expect: '菜品' },
@@ -74,28 +89,29 @@ const ROUTES = [
 ]
 
 /**
- * 点单页准备：确保库里有待处理单，并带 orderId 进入改单态。
- * 改单态才会渲染"退菜/打加菜单/打退菜单"等按钮，因此必须先备好数据。
- * 注意：点单页在收银页之前检查，此时库里可能还没有单，所以要自己建。
+ * 订单详情页准备：确保库里有待处理单，并造出一次"加菜 + 退菜 + 出单"，
+ * 这样详情页上才会同时出现明细清单、已退折叠区与厨房工单折叠区。
+ * 详情页在点单页之后检查，但库里可能还没有单，所以自己兜底建一张。
  */
-async function prepareOrderPage(ctx) {
+async function prepareOrderDetail(ctx) {
   let existing = ctx.db.get("SELECT id FROM \"order\" WHERE status = 'PENDING' ORDER BY id DESC LIMIT 1")
   if (!existing) {
     const created = await createPendingOrder(ctx)
     if (!created) return null
     existing = { id: created.orderId }
   }
-  // 造出一次"加菜 + 退菜"，这样页面上才会出现加菜/退菜区块与工单列表
   const dishRow = ctx.db.get('SELECT id FROM dish WHERE is_enabled = 1 LIMIT 1')
   const firstItem = ctx.db.get('SELECT id, qty FROM order_item WHERE order_id = ? ORDER BY id LIMIT 1', [
     existing.id
   ])
+  // 加菜：让清单里出现带"加"标签的行
   if (dishRow) {
     await ctx.ipc.invoke('order:addItems', {
       orderId: existing.id,
       items: [{ dishId: dishRow.id, qty: 1 }]
     })
   }
+  // 退菜：让已退折叠区出现，并验证"退菜折进原行"
   if (firstItem && firstItem.qty > 0) {
     await ctx.ipc.invoke('order:voidItem', {
       orderId: existing.id,
@@ -104,9 +120,9 @@ async function prepareOrderPage(ctx) {
       reason: '界面自检用'
     })
   }
-  // 出一批厨房单，页面上才会出现工单列表与补打按钮
+  // 出一批厨房单，让工单折叠区出现
   await ctx.ipc.invoke('print:kitchen', { orderId: existing.id })
-  return { hash: `#/order?orderId=${existing.id}`, orderId: existing.id }
+  return { hash: `#/order/${existing.id}`, orderId: existing.id }
 }
 
 /**
@@ -200,7 +216,7 @@ export async function checkRenderer(ctx, win) {
   if (loggedIn) await new Promise((r) => setTimeout(r, 800))
 
   // 准备函数表：路由声明 setup 名字即可，便于新增页面复用
-  const SETUPS = { prepareCashierOrder, prepareOrderPage }
+  const SETUPS = { prepareCashierOrder, prepareOrderDetail }
 
   for (const route of ROUTES) {
     let hash = route.hash
@@ -226,6 +242,8 @@ export async function checkRenderer(ctx, win) {
       textSample: probe?.textSample ?? '',
       marks: probe?.marks ?? null,
       features: probe?.features ?? [],
+      legacyButtons: probe?.legacyButtons ?? [],
+      actionButtonCount: probe?.actionButtonCount ?? 0,
       failReason: !baseOk ? '页面未渲染出内容' : !extraOk ? '关键元素缺失' : ''
     })
   }

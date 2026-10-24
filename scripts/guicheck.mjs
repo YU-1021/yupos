@@ -101,9 +101,20 @@ child.on('exit', (code) => {
   const orderPage = (report.pages || []).find((p) => p.name === '点单')
   if (orderPage?.marks) {
     console.log(
-      `  点单页元素    : 临时菜品=${orderPage.marks.customDishBox} 桌号按钮=${orderPage.marks.tablePresets} 明细行=${orderPage.marks.cartRows}`
+      `  点单页元素    : 选菜区=${orderPage.marks.menuBrowser} 明细清单=${orderPage.marks.cartPanel} 明细行=${orderPage.marks.cartRows} 桌号按钮=${orderPage.marks.tablePresets}`
     )
-    console.log(`  点单页功能区  : ${(orderPage.features || []).join(' / ') || '（无）'}`)
+  }
+  const detailPage = (report.pages || []).find((p) => p.name === '订单详情')
+  if (detailPage) {
+    console.log(
+      `  详情页元素    : 明细行=${detailPage.marks.cartRows} 已退折叠=${detailPage.marks.voidedFold} 工单折叠=${detailPage.marks.ticketFold}`
+    )
+    console.log(`  详情页功能区  : ${(detailPage.features || []).join(' / ') || '（无）'}`)
+    console.log(
+      `  操作区按钮数  : ${detailPage.actionButtonCount ?? '-'}（收敛要求 ≤5）  旧版打印按钮: ${
+        (detailPage.legacyButtons || []).length ? (detailPage.legacyButtons || []).join('/') : '已移除'
+      }`
+    )
   }
   console.log(`  渲染错误      : ${report.errors.length}`)
   console.log(`  控制台错误    : ${report.consoleErrors.length}`)

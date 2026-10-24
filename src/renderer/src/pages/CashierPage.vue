@@ -1,30 +1,33 @@
 <script setup>
 /**
- * 收银模块
+ * 收银页（只做收款）。
  *
- * 职责：只做"把钱收对"。
- *   1. 收取点单模块开出的待支付订单（左侧列表选中 → 右侧结算）
- *   2. 快餐式快捷收款：临时加菜并直接结算（打包带走场景）
- *
- * 收款两种模式（需求模式A/模式B）集中在这里：
- *   模式A 付款码（被扫）：扫码枪读顾客付款码 → micropay
- *   模式B 静态码（主扫）：本机出示二维码 → 收银员核对到账 → 手动确认
+ * 与旧版的区别：
+ *   · 订单明细复用 OrderDetailPanel/CartPanel，不再自己拼一遍清单与金额算法
+ *   · 快捷收款保留但收敛为「新单收款」：菜单 + 购物车 + 收款按钮同屏，
+ *     适合打包带走的一步到位，但仍会先落库开单再收款（不会"收了钱库里没菜"）
+ *   · 左侧待收款列表 + 桌号筛选，点一行即选中结算
  */
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import QRCode from 'qrcode'
 import api from '../api/index.js'
 import { useSessionStore, useToastStore } from '../stores/app.js'
-import { printTextDocument } from '../utils/printWindow.js'
+import { useKitchen } from '../composables/useKitchen.js'
+import OrderDetailPanel from '../components/order/OrderDetailPanel.vue'
+import CartPanel from '../components/order/CartPanel.vue'
+import MenuBrowser from '../components/order/MenuBrowser.vue'
+import OpenOrderList from '../components/order/OpenOrderList.vue'
+import { printTextDocuments } from '../utils/printWindow.js'
 
 const route = useRoute()
-const router = useRouter()
 const session = useSessionStore()
 const toast = useToastStore()
+const kitchen = useKitchen()
+const { tickets: kitchenTickets, failedCount: kitchenFailed, busyLabel: kitchenBusy } = kitchen
 
 const openOrders = ref([])
-const tableFilter = ref('')
-const active = ref(null) // { order, items, payments }
+const detail = ref(null)
 const mode = ref('static')
 const authCode = ref('')
 const busy = ref(false)
@@ -34,65 +37,52 @@ const qrDataUrl = ref('')
 const qrText = ref('')
 const scanInput = ref(null)
 
-/** 快捷收款：临时加菜 */
-const quick = ref({ enabled: false, tableNo: '', items: [] })
-const dishes = ref([])
-const quickKeyword = ref('')
+/** 新单收款（快捷） */
+const quick = ref(false)
+const quickRows = ref([])
+const quickTable = ref('')
+let quickKey = 0
 
 const TABLE_PRESETS = Array.from({ length: 12 }, (_, i) => String(i + 1))
 
-let offProgress = null
-let offOrderChanged = null
-
-const order = computed(() => active.value?.order || null)
-const items = computed(() => active.value?.items || [])
-const payments = computed(() => active.value?.payments || [])
+const order = computed(() => detail.value?.order || null)
+const payments = computed(() => detail.value?.payments || [])
 const activePayment = computed(
   () => payments.value.find((p) => ['INIT', 'WAITING'].includes(p.status)) || payments.value[0] || null
 )
 const availability = computed(() => session.appInfo?.pay || {})
+const isPending = computed(() => order.value?.status === 'PENDING')
 
-const filteredOrders = computed(() =>
-  tableFilter.value ? openOrders.value.filter((o) => o.table_no === tableFilter.value) : openOrders.value
+const quickTotal = computed(() => quickRows.value.reduce((s, r) => s + r.price_cent * r.qty, 0))
+/** 当前应收：选中订单用服务端汇总；新单用本地合计 */
+const payableTotal = computed(() =>
+  quick.value ? quickTotal.value : Number(detail.value?.summary?.total_cent || 0)
 )
 
-const quickTotal = computed(() => quick.value.items.reduce((s, i) => s + i.price_cent * i.qty, 0))
-
-const quickDishes = computed(() => {
-  const kw = quickKeyword.value.trim()
-  const list = dishes.value.filter((d) => d.is_enabled)
-  if (!kw) return list.slice(0, 60)
-  return list.filter((d) => d.name.includes(kw) || (d.code || '').includes(kw)).slice(0, 60)
-})
-
-/** 加上快捷加菜后的应收 */
-const payableTotal = computed(() => {
-  const base = Number(order.value?.total_cent || 0)
-  return quick.value.enabled ? base + quickTotal.value : base
-})
+let offProgress = null
+let offOrderChanged = null
 
 function yuan(cent) {
   return (Number(cent || 0) / 100).toFixed(2)
 }
 
-// ─────────────────────────── 数据加载 ───────────────────────────
+// ─────────────────────────── 数据 ───────────────────────────
 
 async function loadOpenOrders() {
   const res = await api.order.openList({})
   openOrders.value = res.rows
-  if (active.value && !res.rows.some((r) => r.id === active.value.order.id)) {
-    // 当前单已结账/作废：刷新为最新状态，界面会切到"已完成"提示
+  // 选中的单若已结账，刷新一次拿到最新状态（页面会切成"已收款"）
+  if (detail.value && !res.rows.some((r) => r.id === detail.value.order.id)) {
     await refreshActive()
   }
 }
 
 async function refreshActive() {
-  if (!active.value) return
-  const detail = await api.order.detail(active.value.order.id)
-  active.value = detail
-  const waiting = detail.payments.find((p) => ['INIT', 'WAITING'].includes(p.status))
-  const codeUrl = (waiting || detail.payments[0])?.code_url
-  if (codeUrl) await renderQr(codeUrl)
+  if (!detail.value) return
+  detail.value = await api.order.detail(detail.value.order.id)
+  await kitchen.loadTickets(detail.value.order.id)
+  const waiting = activePayment.value
+  if (waiting?.code_url) await renderQr(waiting.code_url)
   else {
     qrDataUrl.value = ''
     qrText.value = ''
@@ -100,19 +90,13 @@ async function refreshActive() {
 }
 
 async function selectOrder(row) {
-  quick.value.enabled = false
-  active.value = await api.order.detail(row.id)
+  quick.value = false
   confirmChecked.value = false
   progress.value = null
+  detail.value = await api.order.detail(row.id)
+  await kitchen.loadTickets(row.id)
   await refreshActive()
   nextTick(() => scanInput.value?.focus())
-}
-
-async function selectById(id) {
-  const detail = await api.order.detail(id)
-  active.value = detail
-  confirmChecked.value = false
-  await refreshActive()
 }
 
 async function renderQr(text) {
@@ -125,24 +109,66 @@ async function renderQr(text) {
   }
 }
 
-// ─────────────────────────── 收款 ───────────────────────────
+// ─────────────────────────── 新单收款（快捷） ───────────────────────────
 
-/** 把快捷加菜先落到订单上（收款前必须入库，避免只收了钱没记菜） */
-async function applyQuickAdditions(orderId) {
-  if (!quick.value.items.length) return
-  await api.order.addItems({
-    orderId,
-    items: quick.value.items.map((i) => ({ dishId: i.dishId, qty: i.qty }))
-  })
-  quick.value.items = []
+function startQuick() {
+  quick.value = true
+  quickRows.value = []
+  quickTable.value = ''
+  detail.value = null
+  confirmChecked.value = false
+  progress.value = null
+  qrDataUrl.value = ''
+  qrText.value = ''
 }
+
+function quickPick(dish) {
+  const hit = quickRows.value.find((r) => !r.isCustom && r.dishId === dish.id)
+  if (hit) hit.qty += 1
+  else
+    quickRows.value.push({
+      key: ++quickKey,
+      dishId: dish.id,
+      name: dish.name,
+      price_cent: dish.price_cent,
+      qty: 1,
+      remark: '',
+      isCustom: false
+    })
+}
+
+function quickChangeQty(row, delta) {
+  row.qty += delta
+  if (row.qty <= 0) quickRows.value = quickRows.value.filter((r) => r !== row)
+}
+
+/** 新单必须先落库再收款，避免"收了钱库里没菜" */
+async function ensureOrder() {
+  if (detail.value && !quick.value) return detail.value.order.id
+  if (!quickRows.value.length) {
+    toast.warn('请先选择菜品')
+    return null
+  }
+  const created = await api.order.create({
+    tableNo: quickTable.value || null,
+    items: quickRows.value.map((r) => ({ dishId: r.dishId, qty: r.qty, remark: r.remark || null }))
+  })
+  quick.value = false
+  quickRows.value = []
+  await loadOpenOrders()
+  detail.value = created
+  await kitchen.loadTickets(created.order.id)
+  return created.order.id
+}
+
+// ─────────────────────────── 收款动作 ───────────────────────────
 
 async function createStaticCode() {
   busy.value = true
   try {
-    await applyQuickAdditions(order.value.id)
-    await selectById(order.value.id)
-    const res = await api.pay.create({ orderId: order.value.id, method: 'WX_STATIC_MANUAL' })
+    const orderId = await ensureOrder()
+    if (!orderId) return
+    const res = await api.pay.create({ orderId, method: 'WX_STATIC_MANUAL', operatorId: session.operator?.id })
     if (res.codeUrl) await renderQr(res.codeUrl)
     await refreshActive()
     await loadOpenOrders()
@@ -164,14 +190,23 @@ async function submitMicropay() {
   busy.value = true
   progress.value = { phase: 'submitting', message: '正在向微信发起扣款…' }
   try {
-    await applyQuickAdditions(order.value.id)
-    await selectById(order.value.id)
-    const res = await api.pay.create({ orderId: order.value.id, method: 'WX_MICROPAY', authCode: code })
+    const orderId = await ensureOrder()
+    if (!orderId) {
+      progress.value = null
+      return
+    }
+    const res = await api.pay.create({
+      orderId,
+      method: 'WX_MICROPAY',
+      authCode: code,
+      operatorId: session.operator?.id
+    })
     if (res.result === 'success') {
       progress.value = { phase: 'success', message: '支付成功' }
-      toast.success(`收款成功 ¥${yuan(order.value.total_cent)}`)
+      toast.success('收款成功')
       await refreshActive()
       await loadOpenOrders()
+      await printReceipt(orderId)
     } else if (res.result === 'waiting') {
       progress.value = { phase: 'waiting', message: res.message || '顾客支付中，等待确认…' }
     } else {
@@ -191,8 +226,7 @@ async function queryRemote() {
   busy.value = true
   try {
     const res = await api.pay.query({ transactionId: activePayment.value.id, remote: true })
-    const state = res.remote?.trade_state || res.transaction?.trade_state
-    toast.info(`微信侧订单状态：${state || '未知'}`)
+    toast.info(`微信侧订单状态：${res.remote?.trade_state || res.transaction?.trade_state || '未知'}`)
     await refreshActive()
     await loadOpenOrders()
   } catch (err) {
@@ -202,7 +236,7 @@ async function queryRemote() {
   }
 }
 
-/** 模式B：收银员核对到账后人工确认（强制记录操作员） */
+/** 静态码：收银员核对到账后人工确认（强制记录操作员） */
 async function confirmManual() {
   if (!confirmChecked.value) {
     toast.warn('请先核对顾客到账后再确认')
@@ -210,16 +244,22 @@ async function confirmManual() {
   }
   busy.value = true
   try {
-    await api.pay.confirmManual({
-      transactionId: activePayment.value?.id,
-      orderId: order.value.id,
+    const orderId = await ensureOrder()
+    if (!orderId) return
+    if (!activePayment.value) {
+      toast.warn('还没有生成收款码，请先出码')
+      return
+    }
+    const res = await api.pay.confirmManual({
+      transactionId: activePayment.value.id,
+      orderId,
       operatorId: session.operator?.id
     })
-    toast.success(`已确认收款 ¥${yuan(order.value.total_cent)}，操作员：${session.operatorName}`)
+    toast.success(`已确认收款 ¥${yuan(res.order.total_cent)}，操作员：${session.operatorName}`)
     confirmChecked.value = false
     await refreshActive()
     await loadOpenOrders()
-    await printReceipt(order.value.id)
+    await printReceipt(orderId)
   } catch (err) {
     toast.fromError(err, '确认失败：')
   } finally {
@@ -227,19 +267,16 @@ async function confirmManual() {
   }
 }
 
-/** 现金收款（大排档高频） */
 async function payCash() {
   busy.value = true
   try {
-    await api.order.setStatus({
-      id: order.value.id,
-      status: 'PAID',
-      operatorId: session.operator?.id
-    })
-    toast.success(`现金收款 ¥${yuan(order.value.total_cent)}`)
+    const orderId = await ensureOrder()
+    if (!orderId) return
+    await api.order.setStatus({ id: orderId, status: 'PAID', operatorId: session.operator?.id })
+    toast.success('现金收款完成')
     await refreshActive()
     await loadOpenOrders()
-    await printReceipt(order.value.id)
+    await printReceipt(orderId)
   } catch (err) {
     toast.fromError(err, '现金收款失败：')
   } finally {
@@ -251,7 +288,11 @@ async function reverse() {
   if (!activePayment.value) return
   busy.value = true
   try {
-    const res = await api.pay.reverse({ transactionId: activePayment.value.id, reason: '收银台撤销' })
+    const res = await api.pay.reverse({
+      transactionId: activePayment.value.id,
+      reason: '收银台撤销',
+      operatorId: session.operator?.id
+    })
     if (res.reversed) toast.success('已撤销该笔订单')
     else toast.warn(res.message || '未确认撤销结果，请核对微信账单')
     await refreshActive()
@@ -263,11 +304,12 @@ async function reverse() {
 }
 
 async function printReceipt(orderId) {
+  const id = orderId || order.value?.id
+  if (!id) return
   try {
-    const res = await api.print.receipt({ orderId })
-    // 主进程走 RAW 直连打印机；失败时会带回 content，则改用系统打印兜底
+    const res = await api.print.receipt({ orderId: id, operatorId: session.operator?.id })
     if (res?.content) {
-      await printTextDocument({ content: res.content, title: '顾客小票' })
+      await printTextDocuments([{ content: res.content, title: '顾客小票' }])
       toast.warn(res.message || '已改用系统打印')
     } else if (res?.printed) {
       toast.success('小票已打印')
@@ -279,61 +321,16 @@ async function printReceipt(orderId) {
   }
 }
 
-// ─────────────────────────── 快捷收款 ───────────────────────────
-
-function enableQuick() {
-  quick.value.enabled = true
-  quick.value.items = []
-  active.value = null
-  confirmChecked.value = false
-  progress.value = null
-}
-
-function addQuickDish(dish) {
-  const row = quick.value.items.find((i) => i.dishId === dish.id)
-  if (row) row.qty += 1
-  else quick.value.items.push({ dishId: dish.id, name: dish.name, price_cent: dish.price_cent, qty: 1 })
-}
-
-function changeQuickQty(row, delta) {
-  row.qty += delta
-  if (row.qty <= 0) quick.value.items = quick.value.items.filter((i) => i !== row)
-}
-
-/** 快捷收款：先开单，再立即按所选模式收款 */
-async function quickCheckout(payMode) {
-  if (!quick.value.items.length) {
-    toast.warn('请先选择菜品')
-    return
-  }
+async function sendKitchen() {
+  if (!order.value) return
   busy.value = true
   try {
-    const created = await api.order.create({
-      tableNo: quick.value.tableNo || null,
-      items: quick.value.items.map((i) => ({ dishId: i.dishId, qty: i.qty }))
-    })
-    const orderId = created.order.id
-    quick.value = { enabled: false, tableNo: '', items: [] }
-    await loadOpenOrders()
-    await selectById(orderId)
-    if (payMode === 'cash') {
-      await payCash()
-    } else if (payMode === 'micropay') {
-      mode.value = 'micropay'
-      toast.info('已开单，请扫描顾客付款码')
-      nextTick(() => scanInput.value?.focus())
-    } else {
-      mode.value = 'static'
-      await createStaticCode()
-    }
-  } catch (err) {
-    toast.fromError(err, '快捷收款失败：')
+    await kitchen.sendKitchen({ orderId: order.value.id, label: '厨房单', operatorId: session.operator?.id })
+    await refreshActive()
   } finally {
     busy.value = false
   }
 }
-
-// ─────────────────────────── 生命周期 ───────────────────────────
 
 function onKeydown(e) {
   if (e.key === 'F1') {
@@ -342,16 +339,26 @@ function onKeydown(e) {
   }
 }
 
-onMounted(async () => {
-  const [dishRes] = await Promise.all([api.menu.dishes({ onlyEnabled: true }), loadOpenOrders()])
-  dishes.value = dishRes.rows
+function onMore(action) {
+  // 详情面板「更多」菜单抛出的动作名
+  if (action === 'print-receipt') printReceipt()
+  if (action === 'cancel-order') toast.info('作废请到点单页的订单详情处理')
+  if (action === 'addDish') toast.info('加菜请到点单页：收银台只负责收款')
+}
 
+onMounted(async () => {
+  await loadOpenOrders()
   const preset = Number(route.query.orderId)
   if (preset) {
     try {
-      await selectById(preset)
+      const row = openOrders.value.find((r) => r.id === preset)
+      if (row) await selectOrder(row)
+      else {
+        detail.value = await api.order.detail(preset)
+        await kitchen.loadTickets(preset)
+      }
     } catch {
-      toast.warn('指定订单不存在，请在左侧选择')
+      toast.warn('指定订单不可收款（可能已结账或作废）')
     }
   }
   offProgress = api.on('payProgress', (payload) => {
@@ -370,179 +377,85 @@ onUnmounted(() => {
   offOrderChanged?.()
   window.removeEventListener('keydown', onKeydown)
 })
-
-// 切换订单时清掉上一单的二维码
-watch(
-  () => active.value?.order?.id,
-  () => {
-    qrDataUrl.value = ''
-    qrText.value = ''
-  }
-)
 </script>
 
 <template>
   <div class="cashier">
-    <!-- 左：待收款订单 -->
+    <!-- 左：待收款 -->
     <div class="panel left">
-      <div class="row">
-        <h3>待收款（{{ filteredOrders.length }}）</h3>
-        <div class="grow"></div>
-        <button class="btn sm" @click="loadOpenOrders">刷新</button>
-      </div>
-
-      <div class="table-filter">
-        <button class="tbtn" :class="{ on: tableFilter === '' }" @click="tableFilter = ''">全部</button>
-        <button
-          v-for="t in TABLE_PRESETS"
-          :key="t"
-          class="tbtn"
-          :class="{ on: tableFilter === t }"
-          @click="tableFilter = tableFilter === t ? '' : t"
-        >
-          {{ t }}
-        </button>
-      </div>
-
-      <div class="order-list">
-        <button
-          v-for="o in filteredOrders"
-          :key="o.id"
-          class="order-item"
-          :class="{ active: active?.order?.id === o.id }"
-          @click="selectOrder(o)"
-        >
-          <div class="row">
-            <strong class="table-no">{{ o.table_no || '打包' }}</strong>
-            <span class="mono small">{{ o.order_no }}</span>
-            <div class="grow"></div>
-            <strong class="mono amount">¥{{ yuan(o.total_cent) }}</strong>
-          </div>
-          <div class="muted small ellipsis">{{ o.items_summary || '—' }}</div>
-        </button>
-        <div v-if="!filteredOrders.length" class="muted small" style="padding: 20px; text-align: center">
-          没有待收款订单
-        </div>
-      </div>
-
-      <button class="btn block" :class="{ primary: quick.enabled }" @click="enableQuick">
-        ＋ 快捷收款（临时加菜直接结账）
+      <OpenOrderList
+        :orders="openOrders"
+        :active-id="order?.id"
+        show-table-filter
+        :table-presets="TABLE_PRESETS"
+        @pick="selectOrder"
+        @refresh="loadOpenOrders"
+      />
+      <button class="btn block" :class="{ primary: quick }" @click="startQuick">
+        ＋ 新单收款（打包/带走）
       </button>
     </div>
 
-    <!-- 中：结算区 -->
+    <!-- 中：订单详情 或 新单选菜 -->
     <div class="panel mid">
-      <!-- 快捷收款 -->
-      <template v-if="quick.enabled">
-        <div class="row">
-          <span class="tag orange">快捷收款</span>
-          <input v-model="quickKeyword" class="search" placeholder="搜索菜名" />
+      <template v-if="quick">
+        <div class="row wrap">
+          <strong class="small">新单收款</strong>
+          <span class="muted small">先选菜，收款时自动开单留底</span>
           <div class="grow"></div>
-          <div class="row">
-            <span class="muted">桌号</span>
-            <button
-              v-for="t in TABLE_PRESETS.slice(0, 6)"
-              :key="t"
-              class="tbtn"
-              :class="{ on: quick.tableNo === t }"
-              @click="quick.tableNo = quick.tableNo === t ? '' : t"
-            >
-              {{ t }}
-            </button>
-            <button class="btn sm" :class="{ primary: quick.tableNo === '' }" @click="quick.tableNo = ''">
-              打包
-            </button>
-          </div>
+          <span class="muted small">桌号</span>
+          <button
+            v-for="t in TABLE_PRESETS.slice(0, 6)"
+            :key="t"
+            class="tbtn"
+            :class="{ on: quickTable === t }"
+            @click="quickTable = quickTable === t ? '' : t"
+          >{{ t }}</button>
+          <button class="btn sm" :class="{ primary: quickTable === '' }" @click="quickTable = ''">打包</button>
+          <button class="btn sm" @click="quick = false">取消</button>
         </div>
-        <div class="quick-grid">
-          <button v-for="d in quickDishes" :key="d.id" class="dish" @click="addQuickDish(d)">
-            <span class="dish-name">{{ d.name }}</span>
-            <span class="dish-price">¥{{ yuan(d.price_cent) }}</span>
-          </button>
-        </div>
-        <div class="quick-cart">
-          <div v-if="!quick.items.length" class="muted small">点击上方菜品加入</div>
-          <div v-for="row in quick.items" :key="row.dishId" class="qrow">
-            <span class="grow">{{ row.name }}</span>
-            <button class="btn sm" @click="changeQuickQty(row, -1)">－</button>
-            <strong>{{ row.qty }}</strong>
-            <button class="btn sm" @click="changeQuickQty(row, 1)">＋</button>
-            <span class="mono" style="width: 68px; text-align: right">{{ yuan(row.price_cent * row.qty) }}</span>
-          </div>
-        </div>
-        <div class="foot">
-          <div class="row">
-            <span class="muted">应收</span>
-            <strong class="total">¥{{ yuan(quickTotal) }}</strong>
-            <div class="grow"></div>
-            <button class="btn" @click="quick.enabled = false">取消</button>
-          </div>
-          <div class="row">
-            <button class="btn primary grow" :disabled="busy || !quick.items.length" @click="quickCheckout('static')">
-              出静态码
-            </button>
-            <button class="btn grow" :disabled="busy || !quick.items.length" @click="quickCheckout('micropay')">
-              扫付款码
-            </button>
-            <button class="btn grow" :disabled="busy || !quick.items.length" @click="quickCheckout('cash')">
-              现金收款
-            </button>
-          </div>
+
+        <div class="quick-body">
+          <MenuBrowser class="quick-menu" @pick="quickPick" />
+          <CartPanel
+            class="quick-cart"
+            mode="draft"
+            :draft-rows="quickRows"
+            @change-qty="quickChangeQty"
+            @remove-draft="quickChangeQty($event, -$event.qty)"
+          />
         </div>
       </template>
 
-      <!-- 常规结算 -->
-      <template v-else-if="order">
-        <div class="row">
-          <strong class="big-table">{{ order.table_no || '打包' }}</strong>
-          <span class="mono">{{ order.order_no }}</span>
-          <span class="tag" :class="order.status === 'PENDING' ? 'orange' : 'green'">
-            {{ order.status === 'PENDING' ? '待收款' : '已收款' }}
-          </span>
-          <div class="grow"></div>
-          <button class="btn sm" @click="printReceipt(order.id)">补打小票</button>
-        </div>
+      <OrderDetailPanel
+        v-else-if="detail"
+        :detail="detail"
+        view="cashier"
+        :tickets="kitchenTickets"
+        :failed-tickets="kitchenFailed"
+        :printing-label="kitchenBusy"
+        :busy="busy"
+        @void-item="() => toast.info('退菜请到点单页的订单详情处理')"
+        @unvoid-item="() => {}"
+        @save-item-remark="() => {}"
+        @send-kitchen="sendKitchen"
+        @reprint-ticket="(t) => kitchen.reprint(t, session.operator?.id)"
+        @go-cashier="() => scanInput?.focus()"
+        @print-receipt="() => printReceipt()"
+        @cancel-order="() => toast.info('作废请到点单页处理')"
+        @open-more="onMore"
+      />
 
-        <table class="grid">
-          <thead>
-            <tr>
-              <th>菜品</th>
-              <th style="width: 60px">数量</th>
-              <th style="width: 80px">小计</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="it in items" :key="it.id">
-              <td>
-                {{ it.dish_name }}
-                <span v-if="it.remark" class="muted">（{{ it.remark }}）</span>
-              </td>
-              <td>{{ it.qty }}</td>
-              <td class="mono">{{ yuan(it.amount_cent) }}</td>
-            </tr>
-          </tbody>
-        </table>
-
-        <div class="row foot">
-          <span class="muted">应收</span>
-          <strong class="total">¥{{ yuan(payableTotal) }}</strong>
-          <div class="grow"></div>
-          <span v-if="payments.length" class="muted small">
-            最近流水：{{ payments[0].method }} · {{ payments[0].status }}
-          </span>
-        </div>
-      </template>
-
-      <div v-else class="muted" style="padding: 40px; text-align: center">
-        请在左侧选择一张待收款订单，或使用快捷收款
+      <div v-else class="muted empty">
+        请在左侧选择一张待收款订单，或点「新单收款」直接开单收钱
       </div>
     </div>
 
-    <!-- 右：收款方式 -->
+    <!-- 右：收款 -->
     <div class="panel right">
       <h3>收款</h3>
 
-      <template v-if="order || quick.enabled">
+      <template v-if="order || quick">
         <div class="tabs">
           <button class="btn sm" :class="{ primary: mode === 'static' }" @click="mode = 'static'">
             静态码（主扫）
@@ -553,52 +466,48 @@ watch(
         </div>
 
         <div v-if="!availability.ready && !availability.mock" class="alert">
-          微信支付未配置完整：{{ (availability.problems || []).join('、') }}
+          微信支付未配置：{{ (availability.problems || []).join('、') }}
         </div>
         <div v-else-if="availability.mock" class="alert ok">模拟模式：不会产生真实扣款</div>
 
-        <div v-if="order && order.status !== 'PENDING'" class="alert ok">
-          该单已完成收款（{{ order.pay_method }}），无需重复操作
+        <div class="row amount-row">
+          <span class="muted">应收</span>
+          <strong class="total">¥{{ yuan(payableTotal) }}</strong>
         </div>
 
-        <!-- 模式B：静态码 -->
+        <div v-if="order && !isPending" class="alert ok">
+          该单已收款（{{ order.pay_method }}），无需重复操作
+        </div>
+
+        <!-- 静态码 -->
         <template v-if="mode === 'static'">
-          <div class="qr-box" :class="{ dim: order && order.status !== 'PENDING' }">
+          <div class="qr-box" :class="{ dim: order && !isPending }">
             <img v-if="qrDataUrl" :src="qrDataUrl" alt="收款二维码" />
             <div v-else class="qr-placeholder muted">
-              尚未生成收款码<br />点击下方按钮按订单金额出码
+              尚未生成收款码<br />按应收金额出码
             </div>
           </div>
           <div v-if="qrText" class="mono tiny muted">{{ qrText }}</div>
-
           <div class="row">
-            <button
-              class="btn"
-              :disabled="busy || (order && order.status !== 'PENDING')"
-              @click="createStaticCode"
-            >
+            <button class="btn" :disabled="busy || (order && !isPending)" @click="createStaticCode">
               {{ qrDataUrl ? '重新出码' : '生成收款码' }}
             </button>
             <button class="btn" :disabled="busy || !activePayment" @click="queryRemote">查询到账</button>
           </div>
-
           <label class="check">
             <input v-model="confirmChecked" type="checkbox" />
-            <span>
-              我已核对微信收款到账，金额
-              <strong>¥{{ yuan(payableTotal) }}</strong> 一致
-            </span>
+            <span>我已核对微信到账，金额 <strong>¥{{ yuan(payableTotal) }}</strong> 一致</span>
           </label>
           <button
             class="btn primary block"
             :disabled="busy || !confirmChecked || !activePayment"
             @click="confirmManual"
           >
-            确认收款（操作员：{{ session.operatorName }}）
+            确认收款（{{ session.operatorName }}）
           </button>
         </template>
 
-        <!-- 模式A：付款码 -->
+        <!-- 付款码 -->
         <template v-else>
           <div class="field">
             <label>顾客付款码（F1 聚焦）</label>
@@ -610,36 +519,26 @@ watch(
               @keyup.enter="submitMicropay"
             />
           </div>
-          <button
-            class="btn primary block"
-            :disabled="busy || (order && order.status !== 'PENDING')"
-            @click="submitMicropay"
-          >
+          <button class="btn primary block" :disabled="busy || (order && !isPending)" @click="submitMicropay">
             发起扣款 ¥{{ yuan(payableTotal) }}
           </button>
-
           <div v-if="progress" class="progress" :class="progress.phase">
             <strong>{{ progress.message }}</strong>
             <div v-if="progress.phase === 'waiting'" class="muted small">
-              主进程将以 3 秒间隔、最长 45 秒主动查询支付结果（自动轮询在下一阶段接入）
+              主进程按 3 秒间隔、最长 45 秒主动查询支付结果
             </div>
           </div>
-
           <button class="btn danger block" :disabled="busy || !activePayment" @click="reverse">
             撤销该笔订单
           </button>
         </template>
 
-        <button
-          class="btn block"
-          :disabled="busy || (order && order.status !== 'PENDING')"
-          @click="payCash"
-        >
+        <button class="btn block" :disabled="busy || (order && !isPending)" @click="payCash">
           现金收款 ¥{{ yuan(payableTotal) }}
         </button>
       </template>
 
-      <div v-else class="muted small">选择订单后可收款</div>
+      <div v-else class="muted small">选择订单或开启新单后可收款</div>
     </div>
   </div>
 </template>
@@ -665,142 +564,42 @@ h3 {
 .left {
   min-width: 0;
 }
-.table-filter {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.tbtn {
-  min-width: 30px;
-  height: 28px;
-  padding: 0 6px;
-  border: 1px solid var(--c-border);
-  background: #fff;
-  border-radius: var(--radius);
-  font-weight: 600;
-  font-size: 13px;
-}
-.tbtn.on {
-  background: var(--c-primary);
-  border-color: var(--c-primary);
-  color: #fff;
-}
-.order-list {
-  flex: 1;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
-}
-.order-item {
-  text-align: left;
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius);
-  background: #fff;
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.order-item:hover {
-  border-color: var(--c-primary);
-}
-.order-item.active {
-  border-color: var(--c-primary);
-  background: var(--c-primary-dim);
-}
-.table-no,
-.big-table {
-  color: var(--c-primary);
-  font-size: 16px;
-}
-.big-table {
-  font-size: 22px;
-}
-.amount {
-  color: var(--c-danger);
-  font-size: 15px;
-}
-.ellipsis {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .mid {
-  overflow: auto;
+  overflow: hidden;
 }
-.quick-grid {
+.quick-body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-  gap: 8px;
-  align-content: start;
+  grid-template-columns: 1fr 300px;
+  gap: 10px;
 }
-.dish {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px;
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius);
-  background: #fff;
-  text-align: left;
-}
-.dish:hover {
-  border-color: var(--c-primary);
-}
-.dish-name {
-  font-weight: 600;
-}
-.dish-price {
-  color: var(--c-danger);
-  font-size: 13px;
-}
+.quick-menu,
 .quick-cart {
-  border-top: 1px solid var(--c-border);
-  padding-top: 8px;
-  max-height: 180px;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  min-height: 0;
 }
-.qrow {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.empty {
+  padding: 40px;
+  text-align: center;
 }
-.foot {
-  border-top: 1px solid var(--c-border);
-  padding-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.total {
-  font-size: 26px;
-  color: var(--c-danger);
-}
-.search {
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius);
-  padding: 6px 10px;
-  width: 160px;
-}
-.right {
-  overflow: auto;
+.wrap {
+  flex-wrap: wrap;
 }
 .tabs {
   display: flex;
   gap: 8px;
 }
+.amount-row {
+  align-items: baseline;
+}
+.total {
+  font-size: 26px;
+  color: var(--c-danger);
+}
 .qr-box {
   display: grid;
   place-items: center;
-  min-height: 240px;
+  min-height: 210px;
   border: 1px dashed var(--c-border);
   border-radius: var(--radius);
   background: #fafbfc;
@@ -809,8 +608,8 @@ h3 {
   opacity: 0.4;
 }
 .qr-box img {
-  width: 220px;
-  height: 220px;
+  width: 200px;
+  height: 200px;
 }
 .qr-placeholder {
   text-align: center;
@@ -864,12 +663,27 @@ h3 {
   background: #e6f6ee;
   color: var(--c-success);
 }
+.tbtn {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--c-border);
+  background: #fff;
+  border-radius: var(--radius);
+  font-weight: 600;
+  font-size: 13px;
+}
+.tbtn.on {
+  background: var(--c-primary);
+  border-color: var(--c-primary);
+  color: #fff;
+}
 .block {
   width: 100%;
   padding: 10px;
 }
 .small {
-  font-size: 12px;
+  font-size: 13px;
 }
 .tiny {
   font-size: 11px;
