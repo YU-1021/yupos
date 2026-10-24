@@ -101,14 +101,16 @@ async function reprint() {
   if (!detail.value) return
   try {
     const res = await api.print.reprintReceipt({ orderId: detail.value.order.id })
-    await printTextDocument(res)
-    toast.success('小票已提交打印')
-  } catch (err) {
-    if (err.code === 'NOT_IMPLEMENTED') {
-      toast.warn('顾客小票排版将在下一阶段接入')
+    if (res?.content) {
+      await printTextDocument({ content: res.content, title: '顾客小票' })
+      toast.warn(res.message || '已改用系统打印')
+    } else if (res?.printed) {
+      toast.success('小票已重打')
     } else {
-      toast.fromError(err, '打印失败：')
+      toast.warn(res?.message || '打印未完成')
     }
+  } catch (err) {
+    toast.fromError(err, '打印失败：')
   }
 }
 

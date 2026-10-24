@@ -31,6 +31,21 @@ export async function printKitchenTicket(res) {
   return openAndPrint(res.content, { title: '厨房单' })
 }
 
+/**
+ * 批量投递多张单据（厨房单可能同时出"首单 + 加菜单 + 退菜单"多张）。
+ * @param {Array<{content:string, title?:string, printerName?:string}>} docs
+ */
+export async function printTextDocuments(docs = []) {
+  const valid = docs.filter((d) => d?.content)
+  if (!valid.length) return { printed: false, message: '无打印内容' }
+  // 逐张串行：并发弹多个打印窗口在收银机上容易互相抢焦点
+  for (const doc of valid) {
+    // eslint-disable-next-line no-await-in-loop
+    await openAndPrint(doc.content, { title: doc.title || '小票', printerName: doc.printerName })
+  }
+  return { printed: true, message: `已提交 ${valid.length} 张打印` }
+}
+
 function openAndPrint(text, { title = '小票', printerName } = {}) {
   return new Promise((resolve) => {
     const cols = Number(text.cols) || 32

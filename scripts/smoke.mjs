@@ -8,7 +8,7 @@
  */
 
 import { openDatabase } from '../src/main/db/db.js'
-import { migrate } from '../src/main/db/migrate.js'
+import { migrate, MIGRATIONS } from '../src/main/db/migrate.js'
 import { seedInitialData } from '../src/main/db/index.js'
 import { Store } from '../src/main/db/store.js'
 import { createRepositories } from '../src/main/db/repositories.js'
@@ -23,6 +23,8 @@ import { buildOrderNo, parseOrderNo } from '../src/main/util/ids.js'
 import { normalizeTableNo, tableSortKey } from '../src/main/util/order-input.js'
 import { createBuilder } from '../src/main/print/escpos.js'
 import { twoCols, threeCols, displayWidth } from '../src/main/print/escpos.js'
+import { renderReceiptText, buildReceiptBuffer } from '../src/main/print/templates/receipt.js'
+import { renderKitchenText, buildKitchenBuffer } from '../src/main/print/templates/kitchen.js'
 
 const logger = createLogger({ dir: null, name: 'smoke', level: 'warn' })
 
@@ -49,7 +51,7 @@ function section(title) {
 section('数据库与迁移')
 const db = await openDatabase({ file: ':memory:', logger })
 const { from, to, applied } = migrate(db, logger)
-check('迁移执行成功', to === 1, `from=${from} to=${to} applied=${applied.length}`)
+check('迁移执行成功', to === MIGRATIONS.length && to >= 2, `from=${from} to=${to} applied=${applied.length}`)
 
 const health = db.health()
 check('node:sqlite 驱动可用', health.ok && health.driver === 'node:sqlite', health.message || '')
@@ -321,23 +323,25 @@ check('挂单列表带菜品摘要', String(bRow.items_summary).includes('小炒
 check('挂单列表带件数合计', bRow.qty_total === 1)
 check('按桌号筛选生效', repos.orders.listOpen({ tableNo: '2' }).rows.every((r) => r.table_no === '2'))
 
-// 模拟加菜：直接改明细并重算，验证总额一致性
+// 模拟加菜：追加 ADD 行（不合并进原始行），验证总额按有效数量重算
 const beforeTotal = store.getById('order', openB.id).total_cent
-db.run('INSERT INTO order_item (order_id, dish_id, dish_name, price_cent, qty, amount_cent, print_kitchen, printed_qty, created_at) VALUES (?,?,?,?,?,?,?,?,?)', [
-  openB.id,
-  dish2.id,
-  '冰镇啤酒',
-  600,
-  2,
-  1200,
-  0,
-  0,
-  '2026-10-24 11:05:00'
-])
+store.insert('order_item', {
+  order_id: openB.id,
+  dish_id: dish2.id,
+  dish_name: '冰镇啤酒',
+  price_cent: 600,
+  qty: 2,
+  amount_cent: 1200,
+  print_kitchen: 0,
+  printed_qty: 0,
+  change_type: 'ADD',
+  change_qty: 2,
+  created_at: '2026-10-24 11:05:00'
+})
 const sum = Number(db.scalar('SELECT IFNULL(SUM(amount_cent),0) AS s FROM order_item WHERE order_id = ?', [openB.id]))
 db.run('UPDATE "order" SET total_cent = ? WHERE id = ?', [sum, openB.id])
 check('加菜后金额与明细一致', store.getById('order', openB.id).total_cent === beforeTotal + 1200, `sum=${sum}`)
-check('新增明细 printed_qty=0（厨房只打增量）', db.get('SELECT printed_qty FROM order_item WHERE order_id = ? AND dish_id = ?', [openB.id, dish2.id]).printed_qty === 0)
+check('加菜行 printed_qty=0（厨房只打增量）', db.get('SELECT printed_qty FROM order_item WHERE order_id = ? AND dish_id = ?', [openB.id, dish2.id]).printed_qty === 0)
 
 // 已收款订单不应出现在待支付列表
 db.run(`UPDATE "order" SET status = 'PAID', paid_cent = total_cent WHERE id = ?`, [openA.id])
@@ -346,6 +350,211 @@ check('作废订单也不在挂单列表', (() => {
   db.run(`UPDATE "order" SET status = 'CANCELLED' WHERE id = ?`, [openPack.id])
   return !repos.orders.listOpen({}).rows.some((r) => r.id === openPack.id)
 })())
+
+// ─────────────────────────── 7c. 明细变更留痕（加菜/退菜/临时菜品） ───────────────────────────
+section('明细变更留痕（加菜/退菜/临时菜品）')
+
+// 造一张含临时菜品的单：临时菜品应排第一位且不进厨房单
+const chgOrder = store.insert('order', {
+  order_no: store.nextOrderNo({ prefix: 'Y', date: '20261024' }),
+  table_no: '6',
+  total_cent: 0,
+  status: 'PENDING',
+  operator_id: operatorId
+})
+store.insert('order_item', {
+  order_id: chgOrder.id,
+  dish_id: dish1.id,
+  dish_name: '小炒肉',
+  category_id: hotCat.id,
+  category_name: '热菜',
+  price_cent: 4200,
+  qty: 2,
+  amount_cent: 8400,
+  print_kitchen: 1,
+  change_type: 'NORMAL',
+  seq: 0
+})
+store.insert('order_item', {
+  order_id: chgOrder.id,
+  dish_id: null,
+  dish_name: '老板特调',
+  category_name: '临时菜品',
+  price_cent: 9999,
+  qty: 1,
+  amount_cent: 9999,
+  print_kitchen: 0,
+  is_custom: 1,
+  change_type: 'NORMAL',
+  seq: -1
+})
+const chgTotal = 8400 + 9999
+db.run('UPDATE "order" SET total_cent = ? WHERE id = ?', [chgTotal, chgOrder.id])
+
+let chgDetail = repos.orders.detail(chgOrder.id)
+check('临时菜品排在整个订单第一位', chgDetail.items[0].dish_name === '老板特调' && chgDetail.items[0].is_custom === 1)
+check('临时菜品不进厨房单（print_kitchen=0）', chgDetail.items[0].print_kitchen === 0)
+check('有效金额汇总正确', chgDetail.summary.total_cent === chgTotal, `total=${chgDetail.summary.total_cent}`)
+check('明细带中文变更标记', chgDetail.items[0].change_text === '原始')
+
+// 加菜：追加 ADD 行
+store.insert('order_item', {
+  order_id: chgOrder.id,
+  dish_id: dish2.id,
+  dish_name: '冰镇啤酒',
+  category_id: drinkCat.id,
+  category_name: '酒水饮料',
+  price_cent: 600,
+  qty: 3,
+  amount_cent: 1800,
+  print_kitchen: 0,
+  change_type: 'ADD',
+  change_qty: 3,
+  change_printed: 0,
+  changed_by: operatorId,
+  changed_at: '2026-10-24 12:00:00'
+})
+db.run('UPDATE "order" SET total_cent = ? WHERE id = ?', [chgTotal + 1800, chgOrder.id])
+chgDetail = repos.orders.detail(chgOrder.id)
+check('加菜行单独成行（不与原始行合并）', chgDetail.groups.added.length === 1 && chgDetail.groups.normal.length === 2)
+check('加菜计入应收', chgDetail.summary.total_cent === chgTotal + 1800, `total=${chgDetail.summary.total_cent}`)
+
+// 退菜：不删原行，追加 VOID 留痕
+const normalRow = chgDetail.groups.normal.find((r) => r.dish_id === dish1.id)
+store.insert('order_item', {
+  order_id: chgOrder.id,
+  dish_id: normalRow.dish_id,
+  dish_name: normalRow.dish_name,
+  price_cent: normalRow.price_cent,
+  qty: 1,
+  amount_cent: normalRow.price_cent,
+  print_kitchen: normalRow.print_kitchen,
+  change_type: 'VOID',
+  change_qty: 1,
+  change_printed: 0,
+  ref_item_id: normalRow.id,
+  changed_by: operatorId,
+  changed_at: '2026-10-24 12:05:00'
+})
+chgDetail = repos.orders.detail(chgOrder.id)
+const refRow = chgDetail.items.find((r) => r.id === normalRow.id)
+check('退菜不物理删除原行', !!refRow, '原行应仍在')
+check('原行标出已退份数', refRow.voided_qty === 1, `voided=${refRow.voided_qty}`)
+check('原行有效数量 = 原数量 - 已退', refRow.effective_qty === 1, `eff=${refRow.effective_qty}`)
+check('退菜行有效数量为 0（仅留痕）', chgDetail.groups.voided[0].effective_qty === 0)
+check(
+  '退菜后应收扣减',
+  chgDetail.summary.total_cent === chgTotal + 1800 - 4200,
+  `total=${chgDetail.summary.total_cent}`
+)
+check('变更计数可用于界面标注', chgDetail.summary.add_count === 1 && chgDetail.summary.void_count === 1)
+check('退菜记录操作员与时间', chgDetail.groups.voided[0].changed_by === operatorId && !!chgDetail.groups.voided[0].changed_at)
+
+// 挂单列表金额也应按有效数量
+const chgOpenRow = repos.orders.listOpen({}).rows.find((r) => r.id === chgOrder.id)
+check('挂单列表金额按有效数量', chgOpenRow.total_cent === chgDetail.summary.total_cent, `${chgOpenRow.total_cent}`)
+check('挂单列表带加菜/退菜标记', chgOpenRow.add_count === 1 && chgOpenRow.void_count === 1)
+
+// 撤销退菜
+db.run('DELETE FROM order_item WHERE order_id = ? AND change_type = ?', [chgOrder.id, 'VOID'])
+chgDetail = repos.orders.detail(chgOrder.id)
+check('撤销退菜后数量恢复', chgDetail.items.find((r) => r.id === normalRow.id).effective_qty === 2)
+check('撤销退菜后应收恢复', chgDetail.summary.total_cent === chgTotal + 1800)
+
+// ─────────────────────────── 7d. 打印排版（顾客小票整合版 / 厨房小票无价格） ───────────────────────────
+section('打印排版')
+// 再退一次，制造"整合版"场景：客人看到的是扣减退菜后的数量与金额
+store.insert('order_item', {
+  order_id: chgOrder.id,
+  dish_id: normalRow.dish_id,
+  dish_name: normalRow.dish_name,
+  price_cent: normalRow.price_cent,
+  qty: 1,
+  amount_cent: normalRow.price_cent,
+  print_kitchen: normalRow.print_kitchen,
+  change_type: 'VOID',
+  change_qty: 1,
+  change_printed: 0,
+  ref_item_id: normalRow.id,
+  changed_by: operatorId
+})
+const finalDetail = repos.orders.detail(chgOrder.id)
+const receiptText = renderReceiptText({
+  order: { ...finalDetail.order, paid_at: '2026-10-24 12:30:00', pay_method: 'CASH' },
+  items: finalDetail.items,
+  payments: [{ method: 'CASH', amount_cent: finalDetail.summary.total_cent }],
+  config,
+  operatorName: '收银员'
+})
+check('小票含门店与标题', receiptText.includes(config.app.shopName) || receiptText.includes('小票'))
+check('小票含桌号', receiptText.includes('6 号桌'))
+// 该单：临时菜品 99.99 + 小炒肉 原 2 份退 1 份 → 有效 1 份 42.00，应收 141.99
+const expectedFinal = (chgTotal + 1800 - 4200) / 100
+check('小票金额为整合后应收', receiptText.includes(expectedFinal.toFixed(2)), `期望 ${expectedFinal.toFixed(2)}`)
+check('小票按有效数量列出菜品', receiptText.includes('小炒肉') && receiptText.includes('老板特调'))
+check('小票不显示已退份数', !receiptText.includes('已退'))
+// 只检查"金额列为负数"，日期里的 - 不算
+check('小票不出现负金额', !/(^|\s)-\d+\.\d{2}(\s|$)/m.test(receiptText), '不应出现负金额')
+check('小票含支付方式', receiptText.includes('现金'))
+check('小票含备注区', receiptText.includes('合计件数'))
+const receiptBuf = buildReceiptBuffer({ order: finalDetail.order, items: finalDetail.items, payments: [], config })
+check('小票 ESC/POS 字节可生成', receiptBuf.length > 100, `bytes=${receiptBuf.length}`)
+
+const kitchenNormal = renderKitchenText({
+  shopName: config.app.shopName,
+  order: finalDetail.order,
+  section: { type: 'NORMAL', items: [{ dish_name: '小炒肉', qty: 2, remark: '少辣' }] },
+  cols: 32
+})
+check('厨房单标出工单类型（首单）', kitchenNormal.includes('首单'))
+check('厨房单含桌号与单号', kitchenNormal.includes('6 号桌') && kitchenNormal.includes(finalDetail.order.order_no))
+check('厨房单含菜品与备注', kitchenNormal.includes('小炒肉') && kitchenNormal.includes('少辣'))
+check('厨房单不含任何价格', !/￥|\d+\.\d{2}/.test(kitchenNormal.replace(/[0-9]{4}-[0-9]{2}-[0-9]{2}/g, '')), kitchenNormal)
+
+const kitchenAdd = renderKitchenText({
+  shopName: config.app.shopName,
+  order: finalDetail.order,
+  section: { type: 'ADD', items: [{ dish_name: '冰镇啤酒', qty: 3 }] },
+  cols: 32
+})
+check('加菜单有独立抬头', kitchenAdd.includes('加 菜 单') || kitchenAdd.includes('加菜单'))
+check('加菜单数量带 + 前缀', kitchenAdd.includes('+3'))
+
+const kitchenVoid = renderKitchenText({
+  shopName: config.app.shopName,
+  order: finalDetail.order,
+  section: { type: 'VOID', items: [{ dish_name: '小炒肉', qty: 1 }] },
+  cols: 32
+})
+check('退菜单有独立抬头', kitchenVoid.includes('退 菜 单') || kitchenVoid.includes('退菜单'))
+check('退菜单数量带 - 前缀', kitchenVoid.includes('-1'))
+check('退菜单提示厨房停做', kitchenVoid.includes('停做'))
+
+// 打印服务分单：配置一台厨房打印机，验证按打印机出一张单
+const kp = store.insert('printer', { name: '冒烟厨房机', usage: 'kitchen', paper_cols: 32, is_default: 1 })
+const kres = await print.printKitchenTickets({ orderId: chgOrder.id })
+check('厨房分单产出工单', Array.isArray(kres.tickets) && kres.tickets.length >= 1, `tickets=${kres.tickets?.length}`)
+check('临时菜品不进厨房单', !JSON.stringify(kres.tickets).includes('老板特调'))
+if (kres.tickets?.length) {
+  check('工单带可打印文本（RAW 失败时兜底用）', kres.tickets.every((t) => typeof t.content === 'string' && t.content.length > 20))
+  check('工单文本不含价格', !/￥/.test(kres.tickets.map((t) => t.content).join('\n')))
+}
+// RAW 投递失败时**不应**标记已送厨房，否则重试会漏打；此处断言这一保护
+const afterPrint = repos.orders.detail(chgOrder.id)
+check(
+  'RAW 未投递成功时不标记已送厨房（保证可重试）',
+  afterPrint.groups.added.every((r) => !r.change_printed) &&
+    afterPrint.groups.voided.every((r) => !r.change_printed),
+  '未真正打印却标记已送，会导致厨房永远收不到'
+)
+check('工单带 fallback 标记供渲染层兜底', kres.tickets.every((t) => t.fallback === true))
+check('打印日志已落库', repos.printJobs.listByOrder(chgOrder.id).length >= 1)
+db.run('DELETE FROM printer WHERE id = ?', [kp.id])
+
+// 顾客小票经打印服务（无前台打印机 → 回退 content）
+const rres = await print.printReceipt({ orderId: chgOrder.id })
+check('无打印机时回退并给出文本', rres.fallback === true && typeof rres.content === 'string' && rres.content.length > 20)
+check('回退文本为整合版金额', rres.content.includes(((chgTotal + 1800 - 4200) / 100).toFixed(2)))
 
 // ─────────────────────────── 8. 收款编排（mock） ───────────────────────────
 section('收款编排（mock 模式）')

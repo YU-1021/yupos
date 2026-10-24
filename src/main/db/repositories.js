@@ -4,6 +4,7 @@
 
 import { formatDate, formatDateTime, normalizeDateRange } from '../util/time.js'
 import { tableSortKey } from '../util/order-input.js'
+import { decorateItems, groupItems, sortKeyFor, CHANGE_TYPE } from '../util/order-items.js'
 import { notFound, badRequest } from '../util/errors.js'
 
 export function createRepositories({ store, db, logger }) {
@@ -255,10 +256,12 @@ export function createRepositories({ store, db, logger }) {
         [id]
       )
       if (!order) throw notFound('订单不存在')
-      const items = db.all('SELECT * FROM order_item WHERE order_id = ? ORDER BY id ASC', [id])
+      const rawItems = db.all('SELECT * FROM order_item WHERE order_id = ? ORDER BY id ASC', [id])
+      const { items, summary } = decorateItems(rawItems)
+      items.sort((a, b) => sortKeyFor(a) - sortKeyFor(b))
       const payments = db.all('SELECT * FROM pay_transaction WHERE order_id = ? ORDER BY id ASC', [id])
       const prints = db.all('SELECT * FROM print_log WHERE order_id = ? ORDER BY id DESC LIMIT 50', [id])
-      return { order, items, payments, prints }
+      return { order, items, groups: groupItems(items), summary, payments, prints }
     },
 
     /**
@@ -273,10 +276,7 @@ export function createRepositories({ store, db, logger }) {
         params.push(String(tableNo))
       }
       const rows = db.all(
-        `SELECT o.*, op.name AS operator_name,
-                (SELECT COUNT(*) FROM order_item i WHERE i.order_id = o.id) AS item_count,
-                (SELECT IFNULL(SUM(i.qty), 0) FROM order_item i WHERE i.order_id = o.id) AS qty_total,
-                (SELECT GROUP_CONCAT(i.dish_name || '×' || i.qty, '、') FROM order_item i WHERE i.order_id = o.id) AS items_summary
+        `SELECT o.*, op.name AS operator_name
          FROM "order" o
          LEFT JOIN operator op ON op.id = o.operator_id
          WHERE ${parts.join(' AND ')}
@@ -284,6 +284,33 @@ export function createRepositories({ store, db, logger }) {
          LIMIT ?`,
         [...params, limit]
       )
+
+      // 摘要与金额一律按"有效数量"计算：退掉的菜不计，
+      // 否则收银台会看到与实际应收不一致的金额。
+      const itemRows = rows.length
+        ? db.all(
+            `SELECT * FROM order_item WHERE order_id IN (${rows.map(() => '?').join(', ')}) ORDER BY id ASC`,
+            rows.map((r) => r.id)
+          )
+        : []
+      const byOrder = new Map()
+      for (const it of itemRows) {
+        if (!byOrder.has(it.order_id)) byOrder.set(it.order_id, [])
+        byOrder.get(it.order_id).push(it)
+      }
+      for (const row of rows) {
+        const { items, summary } = decorateItems(byOrder.get(row.id) || [])
+        row.qty_total = summary.qty_total
+        row.item_count = items.filter((i) => i.change_type !== CHANGE_TYPE.VOID).length
+        row.total_cent = summary.total_cent
+        row.add_count = summary.add_count
+        row.void_count = summary.void_count
+        row.items_summary = items
+          .filter((i) => i.change_type !== CHANGE_TYPE.VOID && i.effective_qty > 0)
+          .map((i) => `${i.dish_name}×${i.effective_qty}`)
+          .join('、')
+      }
+
       // 桌号是数字文本，用纯函数排序：数字升序、打包（空桌号）排最后，
       // 不依赖 SQL 的 CAST 行为，排序规则可单测。
       rows.sort((a, b) => tableSortKey(a.table_no) - tableSortKey(b.table_no) || a.id - b.id)

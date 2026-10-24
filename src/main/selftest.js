@@ -70,7 +70,7 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     check('SQLite 驱动为 node:sqlite', health.database?.driver === 'node:sqlite')
     check('WAL 模式已启用', health.database?.journal === 'wal', health.database?.journal)
     check('外键约束已启用', health.database?.foreignKeys === true)
-    check('迁移已应用', health.migrations?.current === 1, `v${health.migrations?.current}`)
+    check('迁移已应用', health.migrations?.current >= 2, `v${health.migrations?.current}`)
 
     // 2) 应用信息
     const info = await call(IPC.APP_INFO)
@@ -174,48 +174,94 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     const renamed = await call(IPC.ORDER_UPDATE, { id: orderId, tableNo: '8', peopleCount: 3 })
     check('改桌号/人数生效', renamed.order.table_no === '8' && renamed.order.people_count === 3)
 
-    // 同菜品同备注 → 合并数量；备注不同 → 视为不同做法，必须各占一行
+    // 同菜品同备注 → 追加独立加菜行（不合并进原始行，便于单独出加菜单）
     const added = await call(IPC.ORDER_ADD_ITEMS, {
       orderId,
       items: [{ dishId: dish.id, qty: 1, remark: '少辣' }]
     })
-    check('同菜品同备注合并到同一行', added.items.length === 1 && added.items[0].qty === 3, JSON.stringify(added.items.map((i) => i.qty)))
-    check('加菜后金额重算正确', added.order.total_cent === 2800 * 3, `total=${added.order.total_cent}`)
-    check('合并后明细 printed_qty=0（厨房只打增量）', added.items.every((i) => i.printed_qty === 0))
+    check(
+      '加菜追加独立行（不与原始行合并）',
+      added.groups.normal.length === 1 && added.groups.added.length === 1,
+      `normal=${added.groups.normal.length} added=${added.groups.added.length}`
+    )
+    check('加菜计入应收', added.summary.total_cent === 2800 * 3, `total=${added.summary.total_cent}`)
+    check('加菜行标注未送厨房', added.groups.added[0].change_printed === 0)
 
-    const diffRemark = await call(IPC.ORDER_ADD_ITEMS, {
+    // 临时自定义菜品：置顶 + 不进厨房单
+    const customAdded = await call(IPC.ORDER_ADD_ITEMS, {
       orderId,
-      items: [{ dishId: dish.id, qty: 1, remark: '免葱' }]
+      items: [{ isCustom: true, name: '老板特调', priceCent: 8888, qty: 1 }]
     })
+    check('临时菜品排第一位', customAdded.items[0].dish_name === '老板特调' && customAdded.items[0].is_custom === 1)
+    check('临时菜品不进厨房单', customAdded.items[0].print_kitchen === 0)
     check(
-      '备注不同的同菜品不合并（各占一行）',
-      diffRemark.items.length === 2 && diffRemark.items.some((i) => i.remark === '免葱'),
-      JSON.stringify(diffRemark.items.map((i) => i.remark))
+      '临时菜品计入应收',
+      customAdded.summary.total_cent === 2800 * 3 + 8888,
+      `total=${customAdded.summary.total_cent}`
     )
 
-    // 换成第二个菜品，才能既验证"删一个"又验证"不能删空"
-    await call(IPC.ORDER_ADD_ITEMS, { orderId, items: [{ dishId: secondDish.id, qty: 1 }] })
-    const threeItems = await call(IPC.ORDER_DETAIL, { id: orderId })
-    const targetItem = threeItems.items.find((i) => i.dish_id === secondDish.id)
-    const afterRemove = await call(IPC.ORDER_REMOVE_ITEM, { orderId, itemId: targetItem.id })
-    check('可删除单个菜品', afterRemove.items.length === 2, `left=${afterRemove.items.length}`)
+    // 退菜：不物理删除原行，追加 VOID 留痕
+    const targetNormal = customAdded.groups.normal[0]
+    const voided = await call(IPC.ORDER_VOID_ITEM, {
+      orderId,
+      itemId: targetNormal.id,
+      qty: 1,
+      reason: '客人退菜'
+    })
+    const refAfterVoid = voided.items.find((r) => r.id === targetNormal.id)
+    check('退菜不删除原行', !!refAfterVoid)
+    check('原行有效数量扣减', refAfterVoid.effective_qty === 1, `eff=${refAfterVoid.effective_qty}`)
+    check('退菜追加留痕行', voided.groups.voided.length === 1 && voided.groups.voided[0].change_qty === 1)
     check(
-      '删菜后金额重算正确',
-      afterRemove.order.total_cent === afterRemove.items.reduce((s, i) => s + i.amount_cent, 0),
-      `total=${afterRemove.order.total_cent}`
+      '退菜后应收扣减',
+      voided.summary.total_cent === 2800 * 2 + 8888,
+      `total=${voided.summary.total_cent}`
     )
+    check('退菜记录操作员', voided.groups.voided[0].changed_by === operatorId)
 
-    let emptyGuard = null
+    // 越界退菜必须被拒绝
+    let voidGuard = null
     try {
-      // 删到只剩一行时再删，应被拒绝，避免出现 0 菜品订单
-      const last = afterRemove.items[0]
-      await call(IPC.ORDER_REMOVE_ITEM, { orderId, itemId: afterRemove.items[1].id })
-      await call(IPC.ORDER_REMOVE_ITEM, { orderId, itemId: last.id })
+      await call(IPC.ORDER_VOID_ITEM, { orderId, itemId: targetNormal.id, qty: 99 })
     } catch (err) {
-      emptyGuard = err
+      voidGuard = err
     }
-    check('不允许把订单删空', emptyGuard?.code === 'BAD_REQUEST', emptyGuard?.message)
-    check('删空失败后明细未被误删', (await call(IPC.ORDER_DETAIL, { id: orderId })).items.length === 1)
+    check('退菜份数越界被拒绝', voidGuard?.code === 'BAD_REQUEST', voidGuard?.message)
+
+    // 撤销退菜：数量恢复
+    const unvoided = await call(IPC.ORDER_UNVOID_ITEM, {
+      orderId,
+      voidItemId: voided.groups.voided[0].id,
+      operatorId
+    })
+    check('撤销退菜后数量恢复', unvoided.items.find((r) => r.id === targetNormal.id).effective_qty === 2)
+    check('撤销退菜后应收恢复', unvoided.summary.total_cent === 2800 * 3 + 8888)
+
+    // 挂单列表金额也按有效数量，并带加菜/退菜标记
+    const openRowChg = (await call(IPC.ORDER_OPEN_LIST, {})).rows.find((r) => r.id === orderId)
+    check('挂单金额按有效数量', openRowChg.total_cent === unvoided.summary.total_cent, `${openRowChg.total_cent}`)
+    check('挂单带加菜标记', openRowChg.add_count >= 1, `add=${openRowChg.add_count}`)
+
+    // 8) 厨房分单与顾客小票（未配置打印机 → 回退文本，同时验证留痕保护）
+    const kitchen = await call(IPC.PRINT_KITCHEN, { orderId })
+    check('厨房分单产出工单', Array.isArray(kitchen.tickets) && kitchen.tickets.length >= 1, `tickets=${kitchen.tickets?.length}`)
+    check('厨房单不含价格', !/￥/.test((kitchen.tickets || []).map((t) => t.content).join('\n')))
+    check('厨房单不含临时菜品', !JSON.stringify(kitchen.tickets || []).includes('老板特调'))
+    check('临时菜品已从厨房单排除', (kitchen.tickets || []).every((t) => typeof t.content === 'string'))
+
+    const receipt = await call(IPC.PRINT_RECEIPT, { orderId })
+    check('小票回退时带可打印文本', receipt.fallback === true && typeof receipt.content === 'string')
+    check(
+      '小票为整合后金额',
+      receipt.content.includes(((2800 * 3 + 8888) / 100).toFixed(2)),
+      `期望 ${((2800 * 3 + 8888) / 100).toFixed(2)}`
+    )
+    const printLogs = await call(IPC.PRINT_LOGS, { orderId })
+    check('打印日志已落库', printLogs.length >= 2, `logs=${printLogs.length}`)
+    check(
+      'RAW 未成功时不标记已送厨房（保证可重试）',
+      (await call(IPC.ORDER_DETAIL, { id: orderId })).groups.added.every((r) => !r.change_printed)
+    )
 
     // 7) 静态码出码 + 人工确认
     const qr = await call(IPC.PAY_CREATE, { orderId, method: 'WX_STATIC_MANUAL' })
@@ -256,14 +302,18 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     })
     check('余额不足给出明确失败文案', microFail.result === 'fail' && microFail.errCode === 'NOTENOUGH', microFail.message)
 
-    // 9) 打印与厨房单处于未实现阶段时，必须明确报错而不是静默成功
-    let printGuard = null
-    try {
-      await call(IPC.PRINT_RECEIPT, { orderId })
-    } catch (err) {
-      printGuard = err
-    }
-    check('小票打印未实现时明确报错', printGuard?.code === 'NOT_IMPLEMENTED', printGuard?.message)
+    // 9) 打印已实现：未配置打印机时必须回退并带回可打印文本，而不是静默成功
+    const fallbackReceipt = await call(IPC.PRINT_RECEIPT, { orderId: packOrder.order.id })
+    check(
+      '未配置打印机时回退并带文本',
+      fallbackReceipt.fallback === true && typeof fallbackReceipt.content === 'string' && fallbackReceipt.content.length > 20,
+      fallbackReceipt.message
+    )
+    check(
+      '回退时明确说明已改用系统打印',
+      typeof fallbackReceipt.message === 'string' && fallbackReceipt.message.length > 0,
+      fallbackReceipt.message
+    )
 
     // 加菜功能已实现，此处改为校验空明细被拒绝
     let addGuard = null

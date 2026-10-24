@@ -92,7 +92,9 @@ export const api = {
     cancel: (payload) => call((b) => b.order.cancel(payload)),
     setStatus: (payload) => call((b) => b.order.setStatus(payload)),
     addItems: (payload) => call((b) => b.order.addItems(payload)),
-    removeItem: (payload) => call((b) => b.order.removeItem(payload)),
+    voidItem: (payload) => call((b) => b.order.voidItem(payload)),
+    unvoidItem: (payload) => call((b) => b.order.unvoidItem(payload)),
+    setItemRemark: (payload) => call((b) => b.order.setItemRemark(payload)),
     dailySummary: (date) => call((b) => b.order.dailySummary(date))
   },
 
@@ -112,6 +114,7 @@ export const api = {
     receipt: (payload) => call((b) => b.print.receipt(payload)),
     reprintReceipt: (payload) => call((b) => b.print.reprintReceipt(payload)),
     kitchen: (payload) => call((b) => b.print.kitchen(payload)),
+    kitchenChange: (payload) => call((b) => b.print.kitchenChange(payload)),
     logs: (query) => call((b) => b.print.logs(query))
   },
 

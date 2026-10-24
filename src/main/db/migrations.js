@@ -186,3 +186,35 @@ CREATE TABLE IF NOT EXISTS order_seq (
   seq      INTEGER NOT NULL DEFAULT 0
 );
 `
+
+/**
+ * 迁移 002：订单明细变更留痕。
+ *
+ * 业务背景（大排档实际场景）：
+ *   - 客人加菜后，恢复"原始单 + 加菜单"两层结构，加菜必须能被单独送进厨房；
+ *   - 客人退菜时**不能物理删除**行：厨房已经按原单出过菜，
+ *     必须留痕（谁在什么时候退了几个）并可单独出一张"退菜单"通知厨房停做；
+ *   - 临时自定义菜品（菜单里没有的菜）要排在整单第一条，方便客人一眼看到，
+ *     且不参与厨房分单（让厨房口头确认即可）。
+ *
+ * 采用 ADD COLUMN 而非重建表：现场可能已有真实订单数据，必须安全升级。
+ */
+export const MIGRATION_002_ITEM_CHANGE = `
+-- change_type: NORMAL 原始行 / ADD 加菜行 / VOID 退菜留痕行
+ALTER TABLE order_item ADD COLUMN change_type TEXT NOT NULL DEFAULT 'NORMAL';
+-- 变更份数：ADD=本次加了几份；VOID=本次退了几份（原 qty 保持不变）
+ALTER TABLE order_item ADD COLUMN change_qty INTEGER NOT NULL DEFAULT 0;
+-- 整单展示顺序：临时菜品用负数置顶，其余按 id 递增
+ALTER TABLE order_item ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
+-- 临时自定义菜品（手工输入名称与金额），不进厨房单
+ALTER TABLE order_item ADD COLUMN is_custom INTEGER NOT NULL DEFAULT 0;
+-- 参考行：退菜行指向被退的那一行，便于追溯是哪次加菜被退掉
+ALTER TABLE order_item ADD COLUMN ref_item_id INTEGER;
+-- 变更厨房小票是否已打印（原始行由 printed_qty 记录已打数量）
+ALTER TABLE order_item ADD COLUMN change_printed INTEGER NOT NULL DEFAULT 0;
+-- 最近一次变更的操作员与时间，满足"退菜需记录操作员"的审计要求
+ALTER TABLE order_item ADD COLUMN changed_by INTEGER;
+ALTER TABLE order_item ADD COLUMN changed_at TEXT;
+
+CREATE INDEX IF NOT EXISTS ix_item_change_type ON order_item(order_id, change_type);
+`

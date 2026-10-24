@@ -100,7 +100,9 @@ const api = {
     cancel: (payload) => invoke(IPC.ORDER_CANCEL, payload),
     setStatus: (payload) => invoke(IPC.ORDER_SET_STATUS, payload),
     addItems: (payload) => invoke(IPC.ORDER_ADD_ITEMS, payload),
-    removeItem: (payload) => invoke(IPC.ORDER_REMOVE_ITEM, payload),
+    voidItem: (payload) => invoke(IPC.ORDER_VOID_ITEM, payload),
+    unvoidItem: (payload) => invoke(IPC.ORDER_UNVOID_ITEM, payload),
+    setItemRemark: (payload) => invoke(IPC.ORDER_SET_ITEM_REMARK, payload),
     dailySummary: (date) => invoke(IPC.ORDER_DAILY_SUMMARY, { date })
   },
 
@@ -120,6 +122,7 @@ const api = {
     receipt: (payload) => invoke(IPC.PRINT_RECEIPT, payload),
     reprintReceipt: (payload) => invoke(IPC.PRINT_REPRINT_RECEIPT, payload),
     kitchen: (payload) => invoke(IPC.PRINT_KITCHEN, payload),
+    kitchenChange: (payload) => invoke(IPC.PRINT_KITCHEN_CHANGE, payload),
     logs: (query) => invoke(IPC.PRINT_LOGS, query)
   },
 

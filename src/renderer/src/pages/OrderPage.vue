@@ -2,17 +2,24 @@
 /**
  * 点单模块（完整点单工作台）
  *
- * 职责：选菜、开单、挂单/取单、加菜、删菜、改桌号 —— 只负责"把单开对"。
- * 收款一律由「收银」模块完成，本页不出现任何支付入口，避免两个模块职责重叠。
+ * 职责：选菜、开单、挂单/取单、加菜、退菜、改桌号 —— 只负责"把单开对"。
+ * 收款一律由「收银」模块完成，本页不出现任何支付入口。
  *
- * 桌号：大排档场景用纯数字（1、2、3…），可留空表示打包带走。
+ * 明细采用**追加式留痕**（对应 migration 002）：
+ *   原始行  —— 开单时写入
+ *   加菜行  —— 单独成行，可送一张"加菜单"给厨房
+ *   退菜行  —— 不删原行，只追加留痕，可送一张"退菜单"给厨房
+ * 因此界面上订单下方会明确列出「加菜」与「已退」两个区块。
+ *
+ * 临时菜品：手工输入名称与金额，排在整个订单第一位，且不进厨房分单。
  */
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import api from '../api/index.js'
 import { useSessionStore, useToastStore } from '../stores/app.js'
-import { printKitchenTicket } from '../utils/printWindow.js'
+import { printTextDocuments } from '../utils/printWindow.js'
 
+const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
 const toast = useToastStore()
@@ -28,12 +35,16 @@ const activeCategory = ref(null)
 const keyword = ref('')
 const openOrders = ref([])
 const busy = ref(false)
+const printing = ref('')
 
 const scanBuffer = ref('')
 const scanInput = ref(null)
+const customNameInput = ref(null)
 const tableNo = ref('')
 const peopleCount = ref(0)
 const remark = ref('')
+
+const custom = reactive({ name: '', amount: '', qty: 1 })
 
 const TABLE_PRESETS = Array.from({ length: 12 }, (_, i) => String(i + 1))
 
@@ -45,11 +56,24 @@ const visibleDishes = computed(() => {
   return list.filter((d) => d.name.includes(kw) || (d.code || '').includes(kw))
 })
 
-/** 当前编辑区的明细行（改单模式下把待加菜品单独标出来） */
 const orderItems = computed(() => activeOrder.value?.items || [])
+/** 原始行（含临时菜品，临时菜品已在服务端置顶） */
+const normalItems = computed(() => activeOrder.value?.groups?.normal || [])
+/** 加菜行 */
+const addedItems = computed(() => activeOrder.value?.groups?.added || [])
+/** 退菜留痕行 */
+const voidedItems = computed(() => activeOrder.value?.groups?.voided || [])
+
 const draftTotal = computed(() => pendingAdds.value.reduce((s, i) => s + i.price_cent * i.qty, 0))
-const activeTotal = computed(() => Number(activeOrder.value?.order?.total_cent || 0))
+const activeTotal = computed(() => Number(activeOrder.value?.summary?.total_cent ?? activeOrder.value?.order?.total_cent ?? 0))
 const editingTotal = computed(() => activeTotal.value + draftTotal.value)
+
+/** 还没送厨房的变更数量（加菜 + 退菜） */
+const pendingChangeCount = computed(
+  () =>
+    addedItems.value.filter((r) => !r.change_printed).length +
+    voidedItems.value.filter((r) => !r.change_printed).length
+)
 
 function yuan(cent) {
   return (Number(cent || 0) / 100).toFixed(2)
@@ -59,7 +83,7 @@ function tableLabel(order) {
   return order?.table_no ? `${order.table_no} 号桌` : '打包'
 }
 
-// ─────────────────────────── 菜单与挂单加载 ───────────────────────────
+// ─────────────────────────── 加载 ───────────────────────────
 
 async function loadMenu() {
   const [catRes, dishRes] = await Promise.all([api.menu.categories(), api.menu.dishes({})])
@@ -71,20 +95,16 @@ async function loadMenu() {
 async function loadOpenOrders() {
   const res = await api.order.openList({})
   openOrders.value = res.rows
-  // 正在改的单若已被别处结账/作废，就退回新建模式，避免对着失效单继续改
-  if (activeOrder.value) {
-    const still = res.rows.find((r) => r.id === activeOrder.value.order.id)
-    if (!still) {
-      resetDraft()
-      toast.warn('该订单已不在待支付列表（可能已结账或作废），已退出改单')
-    }
+  if (activeOrder.value && !res.rows.some((r) => r.id === activeOrder.value.order.id)) {
+    resetDraft()
+    toast.warn('该订单已不在待处理列表（可能已结账或作废），已退出改单')
   }
 }
 
-// ─────────────────────────── 购物车操作 ───────────────────────────
+// ─────────────────────────── 购物车 ───────────────────────────
 
 function addDish(dish) {
-  const row = pendingAdds.value.find((i) => i.dishId === dish.id)
+  const row = pendingAdds.value.find((i) => i.isCustom === false && i.dishId === dish.id)
   if (row) row.qty += 1
   else
     pendingAdds.value.push({
@@ -93,13 +113,46 @@ function addDish(dish) {
       price_cent: dish.price_cent,
       qty: 1,
       remark: '',
-      print_kitchen: dish.print_kitchen
+      print_kitchen: dish.print_kitchen,
+      isCustom: false
     })
+}
+
+/** 临时菜品：排在待加列表第一位（视觉上也置顶） */
+function addCustomDish() {
+  const name = custom.name.trim()
+  if (!name) {
+    toast.warn('请填写临时菜品名称')
+    customNameInput.value?.focus()
+    return
+  }
+  const priceCent = Math.round(Number(custom.amount) * 100)
+  if (!Number.isFinite(priceCent) || priceCent <= 0) {
+    toast.warn('请填写临时菜品金额')
+    return
+  }
+  const qty = Number(custom.qty) || 1
+  pendingAdds.value.unshift({
+    isCustom: true,
+    dishId: null,
+    name,
+    price_cent: priceCent,
+    qty: qty > 0 ? qty : 1,
+    remark: '',
+    print_kitchen: 0
+  })
+  Object.assign(custom, { name: '', amount: '', qty: 1 })
+  toast.success(`已加入临时菜品：${name}`)
+  nextTick(() => customNameInput.value?.focus())
 }
 
 function changeQty(row, delta) {
   row.qty += delta
   if (row.qty <= 0) pendingAdds.value = pendingAdds.value.filter((i) => i !== row)
+}
+
+function removePending(row) {
+  pendingAdds.value = pendingAdds.value.filter((i) => i !== row)
 }
 
 function resetDraft() {
@@ -135,7 +188,15 @@ async function onScanEnter() {
   }
 }
 
-// ─────────────────────────── 开单 / 加菜 / 改单 ───────────────────────────
+// ─────────────────────────── 开单 / 加菜 ───────────────────────────
+
+function buildItemsPayload(rows) {
+  return rows.map((i) =>
+    i.isCustom
+      ? { isCustom: true, name: i.name, priceCent: i.price_cent, qty: i.qty }
+      : { dishId: i.dishId, qty: i.qty, remark: i.remark }
+  )
+}
 
 async function createOrder() {
   if (!pendingAdds.value.length) {
@@ -148,14 +209,14 @@ async function createOrder() {
       tableNo: tableNo.value || null,
       peopleCount: Number(peopleCount.value) || 0,
       remark: remark.value || null,
-      items: pendingAdds.value.map((i) => ({ dishId: i.dishId, qty: i.qty, remark: i.remark }))
+      items: buildItemsPayload(pendingAdds.value)
     })
-    toast.success(`已开单 ${res.order.order_no}，${tableLabel(res.order)}，应收 ¥${yuan(res.order.total_cent)}`)
+    toast.success(`已开单 ${res.order.order_no}，${tableLabel(res.order)}，应收 ¥${yuan(res.summary.total_cent)}`)
     pendingAdds.value = []
     await loadOpenOrders()
-    // 开单后立刻进入改单模式，方便继续加菜或改桌号
     await openOrder(res.order.id)
-    autoPrintKitchen(res.order.id)
+    // 开单后立刻把首单送厨房（只出未打印部分）
+    await sendKitchen({ label: '厨房单' })
   } catch (err) {
     toast.fromError(err, '开单失败：')
   } finally {
@@ -172,19 +233,140 @@ async function saveAdditions() {
   try {
     const res = await api.order.addItems({
       orderId: activeOrder.value.order.id,
-      items: pendingAdds.value.map((i) => ({ dishId: i.dishId, qty: i.qty, remark: i.remark }))
+      items: buildItemsPayload(pendingAdds.value)
     })
-    toast.success(`已加菜，现合计 ¥${yuan(res.order.total_cent)}`)
+    const n = pendingAdds.value.length
     pendingAdds.value = []
+    activeOrder.value = res
     await loadOpenOrders()
-    await openOrder(res.order.id)
-    autoPrintKitchen(res.order.id, true)
+    toast.success(`已加菜 ${n} 项，现合计 ¥${yuan(res.summary.total_cent)}`)
+    // 加菜必须单独送一张加菜单给厨房
+    await sendKitchen({ types: ['ADD'], label: '加菜单' })
   } catch (err) {
     toast.fromError(err, '加菜失败：')
   } finally {
     busy.value = false
   }
 }
+
+// ─────────────────────────── 退菜 / 撤销退菜 ───────────────────────────
+
+async function voidItem(row) {
+  const remaining = Number(row.effective_qty ?? row.qty) || 0
+  if (remaining <= 0) {
+    toast.warn('该菜已全部退掉')
+    return
+  }
+  const input = prompt(`退「${row.dish_name}」几份？（最多 ${remaining} 份）`, String(remaining))
+  if (input === null) return
+  const qty = Number(input)
+  if (!Number.isInteger(qty) || qty <= 0 || qty > remaining) {
+    toast.warn(`退菜份数必须是 1~${remaining} 的整数`)
+    return
+  }
+  const reason = prompt('退菜原因（可留空）', '客人退菜')
+  if (reason === null) return
+  busy.value = true
+  try {
+    const res = await api.order.voidItem({
+      orderId: activeOrder.value.order.id,
+      itemId: row.id,
+      qty,
+      reason: reason.trim() || null,
+      operatorId: session.operator?.id
+    })
+    activeOrder.value = res
+    await loadOpenOrders()
+    toast.success(`已退菜 ${qty} 份，现合计 ¥${yuan(res.summary.total_cent)}`)
+    // 退菜也要单独送一张退菜单，通知厨房停做
+    await sendKitchen({ types: ['VOID'], label: '退菜单' })
+  } catch (err) {
+    toast.fromError(err, '退菜失败：')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function unvoidItem(row) {
+  if (!confirm(`撤销退菜「${row.dish_name}」${row.change_qty} 份？撤销后该菜数量会恢复。`)) return
+  busy.value = true
+  try {
+    const res = await api.order.unvoidItem({
+      orderId: activeOrder.value.order.id,
+      voidItemId: row.id,
+      operatorId: session.operator?.id
+    })
+    activeOrder.value = res
+    await loadOpenOrders()
+    toast.success('已撤销退菜')
+  } catch (err) {
+    toast.fromError(err, '撤销失败：')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function saveItemRemark(row) {
+  try {
+    const res = await api.order.setItemRemark({
+      orderId: activeOrder.value.order.id,
+      itemId: row.id,
+      remark: row.remark
+    })
+    activeOrder.value = res
+    toast.success('备注已保存')
+  } catch (err) {
+    toast.fromError(err, '保存备注失败：')
+  }
+}
+
+// ─────────────────────────── 厨房单 ───────────────────────────
+
+/**
+ * 出厨房小票。
+ *   types=['ADD'] / ['VOID'] → 只出加菜单 / 退菜单
+ *   不传 types             → 出全部"未打印"的（含首单未打部分）
+ * 主进程按打印机分单；若 RAW 投递失败会带回 content，此处用系统打印兜底。
+ */
+async function sendKitchen({ types, label }) {
+  if (mode.value !== 'edit' || !activeOrder.value) return
+  printing.value = label
+  try {
+    const orderId = activeOrder.value.order.id
+    const res = types
+      ? await api.print.kitchenChange({ orderId, changeType: types[0] })
+      : await api.print.kitchen({ orderId })
+    const contents = (res.tickets || [])
+      .filter((t) => t.content)
+      .map((t) => ({ content: t.content, title: t.printerName ? `${label}-${t.printerName}` : label }))
+    if (contents.length) await printTextDocuments(contents)
+    if (res.skipped) toast.info(res.message)
+    else if (res.printed) toast.success(`${label}已送厨房（${res.tickets.length} 台打印机）`)
+    else toast.warn(res.message)
+    await openOrder(orderId)
+  } catch (err) {
+    toast.fromError(err, `${label}打印失败：`)
+  } finally {
+    printing.value = ''
+  }
+}
+
+/** 补打全部厨房单（含未打印的加菜/退菜） */
+async function reprintKitchen() {
+  if (mode.value !== 'edit') return
+  printing.value = '厨房单'
+  try {
+    const res = await api.print.kitchen({ orderId: activeOrder.value.order.id, mode: 'all' })
+    toast.success(`已补打 ${res.tickets.length} 张厨房单`)
+    await openOrder(activeOrder.value.order.id)
+  } catch (err) {
+    toast.fromError(err, '补打失败：')
+  } finally {
+    printing.value = ''
+  }
+}
+
+// ─────────────────────────── 其它 ───────────────────────────
 
 async function openOrder(id) {
   try {
@@ -199,22 +381,10 @@ async function openOrder(id) {
   }
 }
 
-/** 取单 = 把挂着的单读进编辑区继续加菜/改桌号 */
 async function pickUpOrder(row) {
   pendingAdds.value = []
   await openOrder(row.id)
   toast.info(`已取单：${row.order_no}（${tableLabel(row)}）`)
-}
-
-async function removeItem(item) {
-  if (!confirm(`从本单移除「${item.dish_name}」？`)) return
-  try {
-    const res = await api.order.removeItem({ orderId: activeOrder.value.order.id, itemId: item.id })
-    activeOrder.value = res
-    await loadOpenOrders()
-  } catch (err) {
-    toast.fromError(err, '移除失败：')
-  }
 }
 
 async function saveOrderMeta() {
@@ -252,21 +422,6 @@ async function cancelOrder() {
   }
 }
 
-/** 厨房单打印：P4 阶段才实现，此处明确提示而不是静默无反应 */
-async function autoPrintKitchen(orderId, incremental = false) {
-  try {
-    const res = await api.print.kitchen({ orderId })
-    const r = await printKitchenTicket(res)
-    toast.success(r?.message || '厨房单已发送')
-  } catch (err) {
-    if (err.code === 'NOT_IMPLEMENTED') {
-      toast.warn('厨房单打印将在下一阶段接入，本单已记录，先手工通知厨房')
-    } else {
-      toast.fromError(err, '厨房单打印失败：')
-    }
-  }
-}
-
 function goCashier() {
   if (mode.value === 'edit' && activeOrder.value) {
     router.push({ name: 'cashier', query: { orderId: String(activeOrder.value.order.id) } })
@@ -280,6 +435,10 @@ function onKeydown(e) {
     e.preventDefault()
     scanInput.value?.focus()
   }
+  if (e.key === 'F3') {
+    e.preventDefault()
+    customNameInput.value?.focus()
+  }
   if (e.key === 'Escape' && mode.value === 'edit') resetDraft()
 }
 
@@ -288,17 +447,38 @@ let offOrderChanged = null
 onMounted(async () => {
   await loadMenu()
   await loadOpenOrders()
+  // 支持从其它页面带 orderId 跳进来直接取单（如"从订单列表去点单加菜"）
+  const preset = Number(route.query.orderId)
+  if (preset) {
+    try {
+      await openOrder(preset)
+    } catch {
+      toast.warn('指定订单不可改（可能已结账或作废）')
+    }
+  }
   nextTick(() => scanInput.value?.focus())
   window.addEventListener('keydown', onKeydown)
-  offOrderChanged = api.on('orderChanged', () => {
-    loadOpenOrders()
-  })
+  offOrderChanged = api.on('orderChanged', () => loadOpenOrders())
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   offOrderChanged?.()
 })
+
+// 路由上带新的 orderId 时自动取单（同一页面内切换订单不会重新挂载组件）
+watch(
+  () => route.query.orderId,
+  async (val) => {
+    const id = Number(val)
+    if (!id || id === activeOrder.value?.order?.id) return
+    try {
+      await openOrder(id)
+    } catch {
+      /* 订单已不可改时保持当前单 */
+    }
+  }
+)
 </script>
 
 <template>
@@ -315,6 +495,20 @@ onUnmounted(() => {
           @keyup.enter="onScanEnter"
         />
         <input v-model="keyword" class="search" placeholder="搜索菜名" />
+      </div>
+
+      <!-- 临时菜品：置顶，F3 直达 -->
+      <div class="panel custom">
+        <div class="row">
+          <span class="tag orange">临时菜品</span>
+          <span class="muted small">菜单里没有的菜，手输名称与金额（不进厨房单）</span>
+        </div>
+        <div class="row">
+          <input ref="customNameInput" v-model="custom.name" class="grow" placeholder="菜名（F3）" />
+          <input v-model="custom.amount" class="amt ime-off" placeholder="金额" />
+          <input v-model.number="custom.qty" type="number" min="1" class="qty ime-off" />
+          <button class="btn primary" @click="addCustomDish">加入</button>
+        </div>
       </div>
 
       <div class="cats">
@@ -353,6 +547,9 @@ onUnmounted(() => {
         </span>
         <strong v-if="mode === 'edit'" class="mono">{{ activeOrder.order.order_no }}</strong>
         <span v-else class="muted">尚未开单</span>
+        <span v-if="mode === 'edit' && pendingChangeCount" class="tag orange">
+          有 {{ pendingChangeCount }} 条变更未送厨房
+        </span>
         <div class="grow"></div>
         <button v-if="mode === 'edit'" class="btn sm" @click="resetDraft">退出改单 (Esc)</button>
       </div>
@@ -369,12 +566,7 @@ onUnmounted(() => {
           >
             {{ t }}
           </button>
-          <input
-            v-model="tableNo"
-            class="tinput ime-off"
-            placeholder="或输入"
-            @keyup.enter="saveOrderMeta"
-          />
+          <input v-model="tableNo" class="tinput ime-off" placeholder="或输入" @keyup.enter="saveOrderMeta" />
           <button class="btn sm" :class="{ primary: tableNo === '' }" @click="tableNo = ''">打包带走</button>
         </div>
         <div class="row">
@@ -393,34 +585,78 @@ onUnmounted(() => {
               <th>菜品</th>
               <th style="width: 92px">数量</th>
               <th style="width: 80px">小计</th>
-              <th style="width: 40px"></th>
+              <th style="width: 96px">操作</th>
             </tr>
           </thead>
           <tbody>
-            <!-- 改单模式：已落库的明细 -->
+            <!-- ① 原始明细（含临时菜品，已置顶） -->
             <template v-if="mode === 'edit'">
-              <tr v-for="it in orderItems" :key="`db-${it.id}`" class="saved">
+              <tr v-for="it in normalItems" :key="`n-${it.id}`" class="saved">
                 <td>
+                  <span v-if="it.is_custom" class="tag orange">临时</span>
                   {{ it.dish_name }}
                   <span v-if="it.remark" class="muted">（{{ it.remark }}）</span>
-                  <span v-if="it.printed_qty > 0" class="tag green" title="已出厨房单">已打×{{ it.printed_qty }}</span>
+                  <span v-if="it.voided_qty > 0" class="tag red">已退 {{ it.voided_qty }}</span>
+                  <span v-else-if="it.printed_qty > 0" class="tag green">已出厨房</span>
+                  <input
+                    v-if="!it.is_custom"
+                    v-model="it.remark"
+                    class="remark"
+                    placeholder="备注：少辣 / 免葱"
+                    @blur="saveItemRemark(it)"
+                  />
                 </td>
-                <td>{{ it.qty }}</td>
-                <td class="mono">{{ yuan(it.amount_cent) }}</td>
                 <td>
-                  <button class="btn sm danger" @click="removeItem(it)">×</button>
+                  {{ it.qty }}
+                  <span v-if="it.voided_qty > 0" class="muted small">→ 有效 {{ it.effective_qty }}</span>
+                </td>
+                <td class="mono">{{ yuan(it.effective_amount_cent) }}</td>
+                <td>
+                  <button class="btn sm danger" :disabled="it.effective_qty <= 0" @click="voidItem(it)">退菜</button>
+                </td>
+              </tr>
+
+              <!-- ② 加菜（订单下方额外列出） -->
+              <tr v-for="it in addedItems" :key="`a-${it.id}`" class="added">
+                <td>
+                  <span class="tag orange">加菜</span>
+                  <span v-if="it.is_custom" class="tag orange">临时</span>
+                  {{ it.dish_name }}
+                  <span v-if="it.remark" class="muted">（{{ it.remark }}）</span>
+                  <span v-if="it.change_printed" class="tag green">已送厨房</span>
+                  <span v-else class="tag red">未送厨房</span>
+                </td>
+                <td>+{{ it.change_qty }}</td>
+                <td class="mono">{{ yuan(it.effective_amount_cent) }}</td>
+                <td>
+                  <button class="btn sm danger" @click="voidItem(it)">退菜</button>
+                </td>
+              </tr>
+
+              <!-- ③ 退菜留痕（不删除原行，额外标明） -->
+              <tr v-for="it in voidedItems" :key="`v-${it.id}`" class="voided">
+                <td>
+                  <span class="tag red">退菜</span>
+                  <span class="strike">{{ it.dish_name }}</span>
+                  <span v-if="it.remark" class="muted">（{{ it.remark }}）</span>
+                  <span v-if="it.change_printed" class="tag green">已送厨房</span>
+                  <span v-else class="tag red">未送厨房</span>
+                </td>
+                <td class="red">-{{ it.change_qty }}</td>
+                <td class="mono muted">-{{ yuan(it.amount_cent) }}</td>
+                <td>
+                  <button class="btn sm" @click="unvoidItem(it)">撤销退菜</button>
                 </td>
               </tr>
             </template>
 
-            <!-- 新增（未落库）明细 -->
-            <tr v-for="row in pendingAdds" :key="`new-${row.dishId}`" :class="{ draft: mode === 'edit' }">
+            <!-- 待落库的新增（含临时菜品，置顶显示） -->
+            <tr v-for="row in pendingAdds" :key="`p-${row.name}-${row.price_cent}-${row.qty}`" class="draft">
               <td>
-                <div>
-                  {{ row.name }}
-                  <span v-if="mode === 'edit'" class="tag orange">待加</span>
-                </div>
-                <input v-model="row.remark" class="remark" placeholder="备注：少辣 / 免葱" />
+                <span v-if="row.isCustom" class="tag orange">临时</span>
+                <span v-if="mode === 'edit'" class="tag blue">待加</span>
+                {{ row.name }}
+                <input v-if="!row.isCustom" v-model="row.remark" class="remark" placeholder="备注：少辣 / 免葱" />
               </td>
               <td>
                 <div class="qty">
@@ -430,12 +666,12 @@ onUnmounted(() => {
                 </div>
               </td>
               <td class="mono">{{ yuan(row.price_cent * row.qty) }}</td>
-              <td><button class="btn sm danger" @click="changeQty(row, -row.qty)">×</button></td>
+              <td><button class="btn sm" @click="removePending(row)">移除</button></td>
             </tr>
 
             <tr v-if="!orderItems.length && !pendingAdds.length">
               <td colspan="4" class="muted" style="text-align: center; padding: 24px">
-                点击左侧菜品或使用扫码枪添加
+                点击左侧菜品、临时菜品或用扫码枪添加
               </td>
             </tr>
           </tbody>
@@ -454,19 +690,25 @@ onUnmounted(() => {
           <strong class="total">¥{{ yuan(editingTotal) }}</strong>
         </div>
 
-        <div class="row">
+        <div class="row wrap">
           <template v-if="mode === 'edit'">
             <button class="btn" :disabled="busy || !pendingAdds.length" @click="saveAdditions">
               保存加菜（{{ pendingAdds.length }}）
             </button>
-            <button class="btn" @click="autoPrintKitchen(activeOrder.order.id, true)">补打厨房单</button>
+            <button class="btn" :disabled="printing === '加菜单' || !pendingChangeCount" @click="sendKitchen({ types: ['ADD'], label: '加菜单' })">
+              打加菜单
+            </button>
+            <button class="btn" :disabled="printing === '退菜单' || !pendingChangeCount" @click="sendKitchen({ types: ['VOID'], label: '退菜单' })">
+              打退菜单
+            </button>
+            <button class="btn" :disabled="!!printing" @click="reprintKitchen">补打厨房单</button>
             <button class="btn danger" @click="cancelOrder">作废整单</button>
             <div class="grow"></div>
             <button class="btn primary" @click="goCashier">去收银 →</button>
           </template>
           <template v-else>
             <button class="btn primary block" :disabled="busy || !pendingAdds.length" @click="createOrder">
-              {{ busy ? '开单中…' : '确认开单（挂单）' }}
+              {{ busy ? '开单中…' : '确认开单（挂单并送厨房）' }}
             </button>
           </template>
         </div>
@@ -497,6 +739,8 @@ onUnmounted(() => {
           <div class="muted small ellipsis">{{ o.items_summary || '—' }}</div>
           <div class="muted tiny">
             {{ o.qty_total }} 件 · {{ o.operator_name || '—' }} · {{ (o.created_at || '').slice(11, 16) }}
+            <span v-if="o.add_count" class="tag orange">加{{ o.add_count }}</span>
+            <span v-if="o.void_count" class="tag red">退{{ o.void_count }}</span>
           </div>
         </button>
         <div v-if="!openOrders.length" class="muted small" style="padding: 16px; text-align: center">
@@ -510,7 +754,7 @@ onUnmounted(() => {
 <style scoped>
 .order-page {
   display: grid;
-  grid-template-columns: 1fr 460px 280px;
+  grid-template-columns: 1fr 480px 270px;
   gap: 12px;
   height: 100%;
 }
@@ -526,17 +770,33 @@ onUnmounted(() => {
   gap: 10px;
   align-items: center;
 }
-.scan-bar input {
+.scan-bar input,
+.custom input {
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
   padding: 8px 10px;
   outline: none;
 }
-.scan-bar input:focus {
+.scan-bar input:focus,
+.custom input:focus {
   border-color: var(--c-primary);
 }
 .search {
   width: 150px;
+}
+.custom {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #fffdf7;
+  border-color: #f3d9a8;
+}
+.custom .amt {
+  width: 90px;
+}
+.custom .qty {
+  width: 62px;
 }
 .cats {
   display: flex;
@@ -595,6 +855,7 @@ onUnmounted(() => {
 .head {
   padding-bottom: 8px;
   border-bottom: 1px solid var(--c-border);
+  flex-wrap: wrap;
 }
 .table-picker {
   display: flex;
@@ -632,8 +893,21 @@ onUnmounted(() => {
 .cart tr.saved td {
   background: #fbfdff;
 }
+.cart tr.added td {
+  background: #fff8ef;
+}
+.cart tr.voided td {
+  background: #fdf4f3;
+  color: var(--c-text-dim);
+}
 .cart tr.draft td {
-  background: #fffdf7;
+  background: #f4f8ff;
+}
+.strike {
+  text-decoration: line-through;
+}
+.red {
+  color: var(--c-danger);
 }
 .remark {
   border: 1px dashed var(--c-border);
@@ -654,6 +928,9 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.foot .wrap {
+  flex-wrap: wrap;
 }
 .total {
   font-size: 24px;
@@ -713,5 +990,8 @@ h3 {
 }
 .tiny {
   font-size: 11px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
 }
 </style>

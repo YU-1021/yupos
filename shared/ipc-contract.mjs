@@ -46,12 +46,15 @@ export const IPC = {
   ORDER_CANCEL: 'order:cancel',
   ORDER_SET_STATUS: 'order:setStatus',
   ORDER_ADD_ITEMS: 'order:addItems',
-  ORDER_REMOVE_ITEM: 'order:removeItem',
+  ORDER_VOID_ITEM: 'order:voidItem',
+  ORDER_UNVOID_ITEM: 'order:unvoidItem',
+  ORDER_SET_ITEM_REMARK: 'order:setItemRemark',
   ORDER_DAILY_SUMMARY: 'order:dailySummary',
 
   // 打印
   PRINT_RECEIPT: 'print:receipt',
   PRINT_KITCHEN: 'print:kitchen',
+  PRINT_KITCHEN_CHANGE: 'print:kitchenChange',
   PRINT_REPRINT_RECEIPT: 'print:reprintReceipt',
   PRINT_LOGS: 'print:logs',
 

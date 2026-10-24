@@ -13,6 +13,7 @@
 const PROBE = `(() => {
   const app = document.getElementById('app')
   const bridge = window.yupos || window.electronAPI || null
+  const txt = app ? (app.innerText || '') : ''
   return {
     title: document.title,
     hash: location.hash,
@@ -20,23 +21,108 @@ const PROBE = `(() => {
     bridgeKeys: bridge ? Object.keys(bridge) : [],
     mounted: !!app && app.children.length > 0,
     childCount: app ? app.children.length : 0,
-    textLength: app ? (app.innerText || '').length : 0,
-    textSample: (app ? app.innerText : '').replace(/\\s+/g, ' ').slice(0, 120),
+    textLength: txt.length,
+    textSample: txt.replace(/\\s+/g, ' ').slice(0, 120),
     navItems: document.querySelectorAll('.nav-item').length,
-    isLoginGate: !!document.querySelector('.gate')
+    isLoginGate: !!document.querySelector('.gate'),
+    // 各页面的关键元素（用于确认功能真的挂上了，而不只是页面非空）
+    marks: {
+      customDishBox: !!document.querySelector('.custom'),          // 点单：临时菜品
+      tablePresets: document.querySelectorAll('.tbtn').length,     // 桌号快选
+      cartRows: document.querySelectorAll('.cart tbody tr').length,// 点单：明细行
+      payTabs: document.querySelectorAll('.right .tabs button').length, // 收银：收款方式
+      authCodeInput: !!document.querySelector('input.ime-off.big'),// 收银：付款码输入
+      qrBox: !!document.querySelector('.qr-box'),                  // 收银：静态码区
+      openList: document.querySelectorAll('.open-item, .order-item').length, // 挂单/待收款列表
+      quickBtn: txt.includes('快捷收款')
+    },
+    features: ['临时菜品', '退菜', '打加菜单', '打退菜单', '补打厨房单'].filter((f) => txt.includes(f))
   }
 })()`
 
 /** 需要逐页渲染检查的路由（登录后会显示真实内容） */
 const ROUTES = [
   { hash: '#/dashboard', name: '自检面板', expect: '自检' },
-  { hash: '#/order', name: '点单', expect: '点单' },
-  { hash: '#/cashier', name: '收银', expect: '收款' },
+  {
+    hash: '#/order',
+    name: '点单',
+    expect: '点单',
+    // 取一张待处理单进改单态，这样加菜/退菜按钮才会渲染，能一并验证新功能
+    setup: 'prepareOrderPage',
+    require: (p) =>
+      p.marks.customDishBox &&
+      p.marks.tablePresets >= 12 &&
+      p.features.includes('临时菜品') &&
+      p.features.includes('退菜') &&
+      p.features.includes('打加菜单') &&
+      p.features.includes('打退菜单')
+  },
+  {
+    hash: '#/cashier',
+    name: '收银',
+    expect: '收款',
+    // 收款方式区只在"有单"时渲染，因此先经 IPC 开一张单再带 orderId 进页面
+    setup: 'prepareCashierOrder',
+    require: (p) => p.marks.payTabs >= 2 && p.marks.qrBox
+  },
   { hash: '#/orders', name: '订单管理', expect: '订单' },
   { hash: '#/menu', name: '菜单管理', expect: '菜品' },
   { hash: '#/printers', name: '打印机设置', expect: '打印机' },
   { hash: '#/settings', name: '系统设置', expect: '门店' }
 ]
+
+/**
+ * 点单页准备：确保库里有待处理单，并带 orderId 进入改单态。
+ * 改单态才会渲染"退菜/打加菜单/打退菜单"等按钮，因此必须先备好数据。
+ * 注意：点单页在收银页之前检查，此时库里可能还没有单，所以要自己建。
+ */
+async function prepareOrderPage(ctx) {
+  const existing = ctx.db.get("SELECT id FROM \"order\" WHERE status = 'PENDING' ORDER BY id DESC LIMIT 1")
+  if (existing) return { hash: `#/order?orderId=${existing.id}`, orderId: existing.id }
+  const created = await createPendingOrder(ctx)
+  if (!created) return null
+  return { hash: `#/order?orderId=${created.orderId}`, orderId: created.orderId }
+}
+
+/**
+ * 收银页准备：确保有可收款的单，并带 orderId 进入结算态。
+ * 收款方式区只在"有单"时渲染，因此必须先备好数据。
+ */
+async function prepareCashierOrder(ctx) {
+  const existing = ctx.db.get("SELECT id FROM \"order\" WHERE status = 'PENDING' ORDER BY id DESC LIMIT 1")
+  if (existing) return { hash: `#/cashier?orderId=${existing.id}`, orderId: existing.id }
+  const created = await createPendingOrder(ctx)
+  if (!created) return null
+  return { hash: `#/cashier?orderId=${created.orderId}`, orderId: created.orderId }
+}
+
+/**
+ * 经真实 IPC 开一张待支付单（含临时菜品）。
+ * 顺带验证了 order:create + isCustom 临时菜品链路。
+ */
+async function createPendingOrder(ctx) {
+  const category = ctx.db.get('SELECT id FROM category ORDER BY id LIMIT 1')
+  if (!category) return null
+  let dish = ctx.db.get('SELECT id FROM dish WHERE category_id = ? AND is_enabled = 1 LIMIT 1', [category.id])
+  if (!dish) {
+    const created = ctx.store.insert('dish', {
+      category_id: category.id,
+      name: `自检菜${Date.now().toString().slice(-5)}`,
+      price_cent: 2800,
+      print_kitchen: 1
+    })
+    dish = { id: created.id }
+  }
+  const res = await ctx.ipc.invoke('order:create', {
+    tableNo: '3',
+    items: [
+      { isCustom: true, name: '临时加料', priceCent: 500, qty: 1 },
+      { dishId: dish.id, qty: 2 }
+    ]
+  })
+  if (!res?.ok) return null
+  return { orderId: res.data.order.id }
+}
 
 export async function checkRenderer(ctx, win) {
   const errors = []
@@ -88,20 +174,34 @@ export async function checkRenderer(ctx, win) {
   const loggedIn = await autoLogin(win)
   if (loggedIn) await new Promise((r) => setTimeout(r, 800))
 
+  // 准备函数表：路由声明 setup 名字即可，便于新增页面复用
+  const SETUPS = { prepareCashierOrder, prepareOrderPage }
+
   for (const route of ROUTES) {
-    const probe = await navigateAndProbe(win, route.hash)
-    const ok =
-      !!probe &&
-      probe.mounted &&
-      probe.textLength > 20 &&
-      !probe.isLoginGate
+    let hash = route.hash
+    if (route.setup && SETUPS[route.setup]) {
+      const prepared = await SETUPS[route.setup](ctx).catch((err) => {
+        errors.push(`${route.name}页准备失败: ${err?.message}`)
+        return null
+      })
+      if (prepared) hash = prepared.hash
+    }
+    const probe = await navigateAndProbe(win, hash)
+    const baseOk = !!probe && probe.mounted && probe.textLength > 20 && !probe.isLoginGate
+    const extraOk = route.require ? route.require(probe) : true
     pages.push({
       ...route,
-      ok,
+      hash,
+      setup: undefined,
+      require: undefined,
+      ok: baseOk && extraOk,
       mounted: probe?.mounted ?? false,
       textLength: probe?.textLength ?? 0,
       title: probe?.title ?? '',
-      textSample: probe?.textSample ?? ''
+      textSample: probe?.textSample ?? '',
+      marks: probe?.marks ?? null,
+      features: probe?.features ?? [],
+      failReason: !baseOk ? '页面未渲染出内容' : !extraOk ? '关键元素缺失' : ''
     })
   }
 

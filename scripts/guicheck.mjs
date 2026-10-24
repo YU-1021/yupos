@@ -94,8 +94,16 @@ child.on('exit', (code) => {
   console.log('  逐页渲染：')
   for (const p of report.pages || []) {
     console.log(
-      `    ${p.ok ? 'PASS' : 'FAIL'}  ${String(p.name).padEnd(6)} ${String(p.title || '').padEnd(22)} 文案 ${p.textLength} 字  ${p.ok ? '' : p.textSample}`
+      `    ${p.ok ? 'PASS' : 'FAIL'}  ${String(p.name).padEnd(6)} ${String(p.title || '').padEnd(22)} 文案 ${String(p.textLength).padStart(4)} 字` +
+        (p.ok ? '' : `  ← ${p.failReason}  ${p.textSample}`)
     )
+  }
+  const orderPage = (report.pages || []).find((p) => p.name === '点单')
+  if (orderPage?.marks) {
+    console.log(
+      `  点单页元素    : 临时菜品=${orderPage.marks.customDishBox} 桌号按钮=${orderPage.marks.tablePresets} 明细行=${orderPage.marks.cartRows}`
+    )
+    console.log(`  点单页功能区  : ${(orderPage.features || []).join(' / ') || '（无）'}`)
   }
   console.log(`  渲染错误      : ${report.errors.length}`)
   console.log(`  控制台错误    : ${report.consoleErrors.length}`)

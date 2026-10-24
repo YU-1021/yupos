@@ -116,6 +116,15 @@ export const TABLES = {
       print_kitchen: { type: T.BOOL, default: 1 },
       kitchen_printer_id: { type: T.INT },
       printed_qty: { type: T.INT, default: 0, min: 0 },
+      // ── 变更留痕（迁移 002）──
+      change_type: { type: T.ENUM(['NORMAL', 'ADD', 'VOID']), default: 'NORMAL' },
+      change_qty: { type: T.INT, default: 0, min: 0 },
+      seq: { type: T.INT, default: 0 },
+      is_custom: { type: T.BOOL, default: 0 },
+      ref_item_id: { type: T.INT },
+      change_printed: { type: T.BOOL, default: 0 },
+      changed_by: { type: T.INT },
+      changed_at: { type: T.TEXT, readonly: true },
       created_at: { type: T.TEXT, readonly: true }
     }
   },
