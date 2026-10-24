@@ -401,26 +401,36 @@ check('有效金额汇总正确', chgDetail.summary.total_cent === chgTotal, `to
 check('明细带中文变更标记', chgDetail.items[0].change_text === '原始')
 
 // 加菜：追加 ADD 行
+// 加菜：追加 ADD 行（用一个**会参与厨房打印**的菜，
+// 否则按"不打印就不进厨房单"的规则它不会出现在厨房单里，
+// 后面的认领断言就无从验证）
+const addDishRow = store.insert('dish', {
+  category_id: hotCat.id,
+  name: '加菜用的拍黄瓜',
+  price_cent: 1200,
+  print_kitchen: 1
+})
 store.insert('order_item', {
   order_id: chgOrder.id,
-  dish_id: dish2.id,
-  dish_name: '冰镇啤酒',
-  category_id: drinkCat.id,
-  category_name: '酒水饮料',
-  price_cent: 600,
-  qty: 3,
-  amount_cent: 1800,
-  print_kitchen: 0,
+  dish_id: addDishRow.id,
+  dish_name: '加菜用的拍黄瓜',
+  category_id: hotCat.id,
+  category_name: '热菜',
+  price_cent: 1200,
+  qty: 1,
+  amount_cent: 1200,
+  print_kitchen: 1,
   change_type: 'ADD',
-  change_qty: 3,
+  change_qty: 1,
   change_printed: 0,
   changed_by: operatorId,
   changed_at: '2026-10-24 12:00:00'
 })
-db.run('UPDATE "order" SET total_cent = ? WHERE id = ?', [chgTotal + 1800, chgOrder.id])
+const chgAddTotal = 1200
+db.run('UPDATE "order" SET total_cent = ? WHERE id = ?', [chgTotal + chgAddTotal, chgOrder.id])
 chgDetail = repos.orders.detail(chgOrder.id)
 check('加菜行单独成行（不与原始行合并）', chgDetail.groups.added.length === 1 && chgDetail.groups.normal.length === 2)
-check('加菜计入应收', chgDetail.summary.total_cent === chgTotal + 1800, `total=${chgDetail.summary.total_cent}`)
+check('加菜计入应收', chgDetail.summary.total_cent === chgTotal + chgAddTotal, `total=${chgDetail.summary.total_cent}`)
 
 // 退菜：不删原行，追加 VOID 留痕
 const normalRow = chgDetail.groups.normal.find((r) => r.dish_id === dish1.id)
@@ -447,7 +457,7 @@ check('原行有效数量 = 原数量 - 已退', refRow.effective_qty === 1, `ef
 check('退菜行有效数量为 0（仅留痕）', chgDetail.groups.voided[0].effective_qty === 0)
 check(
   '退菜后应收扣减',
-  chgDetail.summary.total_cent === chgTotal + 1800 - 4200,
+  chgDetail.summary.total_cent === chgTotal + chgAddTotal - 4200,
   `total=${chgDetail.summary.total_cent}`
 )
 check('变更计数可用于界面标注', chgDetail.summary.add_count === 1 && chgDetail.summary.void_count === 1)
@@ -462,7 +472,7 @@ check('挂单列表带加菜/退菜标记', chgOpenRow.add_count === 1 && chgOpe
 db.run('DELETE FROM order_item WHERE order_id = ? AND change_type = ?', [chgOrder.id, 'VOID'])
 chgDetail = repos.orders.detail(chgOrder.id)
 check('撤销退菜后数量恢复', chgDetail.items.find((r) => r.id === normalRow.id).effective_qty === 2)
-check('撤销退菜后应收恢复', chgDetail.summary.total_cent === chgTotal + 1800)
+check('撤销退菜后应收恢复', chgDetail.summary.total_cent === chgTotal + chgAddTotal)
 
 // ─────────────────────────── 7d. 打印排版（顾客小票整合版 / 厨房小票无价格） ───────────────────────────
 section('打印排版')
@@ -492,7 +502,7 @@ const receiptText = renderReceiptText({
 check('小票含门店与标题', receiptText.includes(config.app.shopName) || receiptText.includes('小票'))
 check('小票含桌号', receiptText.includes('6 号桌'))
 // 该单：临时菜品 99.99 + 小炒肉 原 2 份退 1 份 → 有效 1 份 42.00，应收 141.99
-const expectedFinal = (chgTotal + 1800 - 4200) / 100
+const expectedFinal = (chgTotal + chgAddTotal - 4200) / 100
 check('小票金额为整合后应收', receiptText.includes(expectedFinal.toFixed(2)), `期望 ${expectedFinal.toFixed(2)}`)
 check('小票按有效数量列出菜品', receiptText.includes('小炒肉') && receiptText.includes('老板特调'))
 check('小票不显示已退份数', !receiptText.includes('已退'))
@@ -557,13 +567,27 @@ check(
 )
 check(
   'RAW 失败仍认领已派发（避免无限重出）',
-  afterPrint.groups.added.every((r) => !!r.printed_ticket_id) &&
-    afterPrint.groups.voided.every((r) => !!r.printed_ticket_id) &&
-    // 临时菜品不进厨房单，因此不该有派发标记
-    afterPrint.groups.normal
-      .filter((r) => !r.is_custom)
-      .every((r) => Number(r.printed_qty) === Number(r.qty)) &&
-    afterPrint.groups.normal.filter((r) => r.is_custom).every((r) => !r.printed_qty)
+  (() => {
+    const a = afterPrint.groups.added.every((r) => !!r.printed_ticket_id)
+    const v = afterPrint.groups.voided.every((r) => !!r.printed_ticket_id)
+    const n1 = afterPrint.groups.normal.filter((r) => !r.is_custom && r.print_kitchen).every((r) => Number(r.printed_qty) === Number(r.qty))
+    const n2 = afterPrint.groups.normal.filter((r) => r.is_custom || !r.print_kitchen).every((r) => !r.printed_qty)
+    if (!(a && v && n1 && n2)) {
+      console.log(
+        'DEBUG claim',
+        JSON.stringify({
+          a,
+          v,
+          n1,
+          n2,
+          normal: afterPrint.groups.normal.map((r) => [r.dish_name, r.printed_qty, r.qty, r.print_kitchen, r.is_custom]),
+          added: afterPrint.groups.added.map((r) => [r.dish_name, r.printed_ticket_id]),
+          voided: afterPrint.groups.voided.map((r) => [r.dish_name, r.printed_ticket_id])
+        })
+      )
+    }
+    return a && v && n1 && n2
+  })()
 )
 check('工单带 fallback 标记供渲染层兜底', kres.tickets.every((t) => t.fallback === true))
 check('打印日志已落库', repos.printJobs.listByOrder(chgOrder.id).length >= 1)
@@ -608,12 +632,34 @@ const sampleAddTried = { ...sampleAdd, id: 9002, printed_ticket_id: 77 }
 const sampleVoid = { id: 9003, change_type: 'VOID', dish_name: '测试退菜', qty: 1, change_qty: 1, print_kitchen: 1, is_custom: 0, printed_ticket_id: null, changed_at: '2026-10-24 12:00:00' }
 const sampleNormal = { id: 9004, change_type: 'NORMAL', dish_name: '测试首单', qty: 2, printed_qty: 0, print_kitchen: 1, is_custom: 0 }
 const sampleCustom = { id: 9005, change_type: 'NORMAL', dish_name: '临时菜', qty: 1, printed_qty: 0, print_kitchen: 0, is_custom: 1 }
-const samplePlan = planKitchenTickets([sampleAdd, sampleAddTried, sampleVoid, sampleNormal, sampleCustom])
+// 菜单里勾了「不参与厨房打印」的菜（如酒水）——绝不能进厨房单
+const sampleNoPrint = { id: 9006, change_type: 'NORMAL', dish_name: '不进厨房的酒水', qty: 2, printed_qty: 0, print_kitchen: 0, is_custom: 0 }
+const sampleNoPrintAdd = { id: 9007, change_type: 'ADD', dish_name: '加菜的酒水', qty: 1, change_qty: 1, printed_qty: 0, print_kitchen: 0, is_custom: 0, printed_ticket_id: null, changed_at: '2026-10-24 12:00:00' }
+const samplePlan = planKitchenTickets([
+  sampleAdd,
+  sampleAddTried,
+  sampleVoid,
+  sampleNormal,
+  sampleCustom,
+  sampleNoPrint,
+  sampleNoPrintAdd
+])
 check('规划：从未出单的加菜会出单', samplePlan.ADD.length === 1 && samplePlan.ADD[0].id === 9001)
 check('规划：已出过工单的变更不再出单', !samplePlan.ADD.some((r) => r.id === 9002))
 check('规划：退菜会出单', samplePlan.VOID.length === 1)
 check('规划：首单只取未打部分', samplePlan.NORMAL.length === 1 && samplePlan.NORMAL[0].id === 9004)
 check('规划：临时菜品不进厨房单', !samplePlan.NORMAL.some((r) => r.id === 9005))
+// 用户反馈过的 bug：菜单里选了"不打印"，出单到厨房还是打出来了
+check(
+  '规划：「不参与厨房打印」的菜不进厨房单',
+  !samplePlan.NORMAL.some((r) => r.id === 9006),
+  JSON.stringify(samplePlan.NORMAL.map((r) => r.dish_name))
+)
+check(
+  '规划：「不参与厨房打印」的加菜也不进厨房单',
+  !samplePlan.ADD.some((r) => r.id === 9007),
+  JSON.stringify(samplePlan.ADD.map((r) => r.dish_name))
+)
 const planAllTried = planKitchenTickets([
   { ...sampleAdd, printed_ticket_id: 1 },
   { ...sampleVoid, printed_ticket_id: 2 },
@@ -629,7 +675,7 @@ db.run('DELETE FROM printer WHERE id = ?', [kp.id])
 // 顾客小票经打印服务（无前台打印机 → 回退 content）
 const rres = await print.printReceipt({ orderId: chgOrder.id })
 check('无打印机时回退并给出文本', rres.fallback === true && typeof rres.content === 'string' && rres.content.length > 20)
-check('回退文本为整合版金额', rres.content.includes(((chgTotal + 1800 - 4200) / 100).toFixed(2)))
+check('回退文本为整合版金额', rres.content.includes(((chgTotal + chgAddTotal - 4200) / 100).toFixed(2)))
 
 // ─────────────────────────── 7e. 模拟打印机（把小票写成本地 txt） ───────────────────────────
 section('模拟打印机')
@@ -654,7 +700,7 @@ check('同时给出原始字节文件', !!simReceipt.binPath && fs.existsSync(si
 const receiptTxt = fs.readFileSync(simReceipt.filePath, 'utf8')
 check('txt 带模拟打印抬头', receiptTxt.includes('yupos 模拟打印'))
 check('txt 含单据类型与打印时间', receiptTxt.includes('单据类型') && receiptTxt.includes('打印时间'))
-check('txt 含整合版应收金额', receiptTxt.includes(((chgTotal + 1800 - 4200) / 100).toFixed(2)))
+check('txt 含整合版应收金额', receiptTxt.includes(((chgTotal + chgAddTotal - 4200) / 100).toFixed(2)))
 check(
   'txt 含 ESC/POS 指令清单',
   receiptTxt.includes('ESC/POS 指令清单') && receiptTxt.includes('初始化打印机')
@@ -700,6 +746,46 @@ if (simTicket?.filePath) {
 const simTest = await print.testPrint({ printerName: '（模拟）', paperCols: 32 })
 check('测试页也走模拟通道', simTest.simulated === true && fs.existsSync(simTest.filePath))
 check('模拟目录内可枚举出多份文件', fs.readdirSync(print.simulateStatus().dir).length >= 4)
+
+// 端到端复现用户反馈的 bug：菜单里选「不打印」的菜，出单到厨房仍被打出来
+const noPrintDish = store.insert('dish', {
+  category_id: drinkCat.id,
+  name: '不进厨房的汽水',
+  price_cent: 500,
+  print_kitchen: 0
+})
+const npOrderNo = store.nextOrderNo({ prefix: 'Y', date: '20261024' })
+const npOrder = store.insert('order', {
+  order_no: npOrderNo,
+  table_no: '11',
+  total_cent: 3300,
+  status: 'PENDING',
+  operator_id: operatorId
+})
+store.insert('order_item', {
+  order_id: npOrder.id,
+  dish_id: dish1.id,
+  dish_name: '小炒肉',
+  price_cent: 2800,
+  qty: 1,
+  amount_cent: 2800,
+  print_kitchen: 1,
+  change_type: 'NORMAL'
+})
+store.insert('order_item', {
+  order_id: npOrder.id,
+  dish_id: noPrintDish.id,
+  dish_name: '不进厨房的汽水',
+  price_cent: 500,
+  qty: 1,
+  amount_cent: 500,
+  print_kitchen: 0,
+  change_type: 'NORMAL'
+})
+const npKitchen = await print.printKitchenTickets({ orderId: npOrder.id })
+const npTxt = npKitchen.tickets?.[0]?.filePath ? fs.readFileSync(npKitchen.tickets[0].filePath, 'utf8') : ''
+check('不打印的菜不进厨房单（端到端）', !npTxt.includes('不进厨房的汽水'), npTxt.split('\n').slice(11, 16).join(' / '))
+check('同单里要打印的菜仍在厨房单', npTxt.includes('小炒肉'))
 
 // 关掉模拟后应回到真实通道语义
 config.printer.simulate = false

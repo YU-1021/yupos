@@ -141,7 +141,6 @@ npm run probe               # 运行时探针：Electron 内置 Node 与 node:sq
 静态码（NATIVE）出码后，第 2 次查询会自动转为已支付，便于验证"轮询提示 → 人工确认"。
 
 ### 5. 退出流程用控制流哨兵
-
 踩过的坑：**Electron 会把 `process.exit` 改写成延迟退出**
 （`e => { process.exitCode = e; app.exit(...) }`），它不会立即终止调用栈。
 自检/界面检查里调用它之后，代码会继续往下走到"创建窗口"，
@@ -150,6 +149,16 @@ npm run probe               # 运行时探针：Electron 内置 Node 与 node:sq
 因此 `src/main/index.js` 用 `exitNow()` 先清理、再 `process.exit()`、最后抛一个
 `EXIT_SENTINEL` 中断 bootstrap，外层 catch 识别哨兵后静默返回。
 清理函数 `teardown()` 幂等，并会摘掉 `activate` 等会重建窗口的监听器。
+
+### 6. 渲染进程里**不能用 `window.prompt`**
+
+Electron 渲染进程不支持 `prompt()`，调用会直接抛
+`prompt() is not supported.` —— 表现为"按钮点了没反应"（本项目真实踩过：
+退菜份数、作废原因都因此静默失败）。`confirm()` 可用，但为了统一体验也一并改成应用内弹窗。
+
+因此所有需要收银员输入的地方一律走 [InputDialog.vue](src/renderer/src/components/InputDialog.vue)，
+并且 `guicheck` 里加了**交互专项自检**：程序化点开「更多 → 作废整单」，
+断言必须弹出 `.dlg-mask` 且标题为「作废整单」。以后谁再引入 `prompt()`，这一步会直接拦住。
 
 ## 业务流程：点单与收银是两个模块
 
@@ -201,6 +210,16 @@ npm run probe               # 运行时探针：Electron 内置 Node 与 node:sq
 | `NORMAL` 原始行 | 开单时 | `qty - 已退份数` | 首单送厨房 |
 | `ADD` 加菜行 | 每次加菜追加一行 | `change_qty` | 单独出一张**加菜单** |
 | `VOID` 退菜行 | 每次退菜追加一行 | 恒为 0 | 单独出一张**退菜单** |
+
+**哪些菜会进厨房单**：只看出单时规划（`planKitchenTickets`），三类会被排除：
+
+1. 菜单里勾了「不参与厨房打印」的菜（酒水、预包装食品等）——开单与加菜都排除；
+2. 临时自定义菜品（菜单里没有，让厨房口头确认）；
+3. 已经出过工单的行（不重复出纸，要重出请按工单补打）。
+
+> 这里踩过坑：加菜路径曾漏判 `print_kitchen`，导致选了「不打印」的菜仍被送进厨房单，
+> 还被标记成"已出单"。现在规划统一过滤，并加了 `migration 004` 把历史误标清零。
+> 冒烟与自检都加了对应回归断言。
 
 为什么不直接删行：厨房可能已经按原单出过菜，物理删除会让"退了什么、退了几份、谁退的"
 彻底丢失，也没法通知厨房停做。

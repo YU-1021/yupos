@@ -133,7 +133,11 @@ export function planKitchenTickets(items = []) {
   const alreadyTried = (row) => !!row.printed_ticket_id
 
   for (const row of items) {
-    if (row.is_custom) continue // 临时菜品不进厨房单
+    // 两类明细不进厨房单：
+    //   临时菜品（菜单里没有，让厨房口头确认）
+    //   菜单里勾了「不参与厨房打印」的菜（如酒水、预包装食品）
+    if (row.is_custom) continue
+    if (!row.print_kitchen) continue
 
     if (row.change_type === CHANGE_TYPE.NORMAL) {
       if (Number(row.printed_qty || 0) < Number(row.qty || 0)) plan[CHANGE_TYPE.NORMAL].push(row)
@@ -146,16 +150,18 @@ export function planKitchenTickets(items = []) {
     }
   }
 
-  // 同批合并：同一次操作（changed_at 相同）里的变更合成一张单
+  // 同批合并：同一次操作（changed_at 相同）里的变更合成一张单，
+  // 避免"连着加了三个菜蹦三张纸"。
   for (const type of [CHANGE_TYPE.ADD, CHANGE_TYPE.VOID]) {
     const rows = plan[type]
     if (rows.length <= 1) continue
-    const batches = [...new Set(rows.map((r) => r.changed_at || ''))].sort()
-    if (batches.length > 1) {
-      // 多批混在一起时只保留最新一批，旧批交给操作员补打，避免历史变更重复送厨房
-      const latest = batches[batches.length - 1]
-      plan[type] = rows.filter((r) => (r.changed_at || '') === latest)
-    }
+    const batches = [...new Set(rows.map((r) => r.changed_at).filter(Boolean))].sort()
+    if (batches.length <= 1) continue
+    // 多批混在一起时只保留**最新一批**，旧批交给操作员补打，避免历史变更重复送厨房。
+    // 注意：没有时间戳的行（历史数据、外部手工写入）必须一并带上，
+    // 否则会因为排序最前而被静默丢掉——那是漏打。
+    const latest = batches[batches.length - 1]
+    plan[type] = rows.filter((r) => !r.changed_at || r.changed_at === latest)
   }
 
   return plan

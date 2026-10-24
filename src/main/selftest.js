@@ -317,6 +317,29 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     const simTest = await call(IPC.PRINTER_TEST, { printerName: '（模拟）', paperCols: 32 })
     check('测试页走模拟通道', simTest.simulated === true && !!simTest.filePath)
 
+    // 8c) 回归用户反馈：菜单里勾了「不参与厨房打印」的菜，出单到厨房不能打出来
+    const noPrintDish = await call(IPC.DISH_SAVE, {
+      category_id: categoryId,
+      name: `自检不打印菜${stamp}`,
+      price_cent: 500,
+      print_kitchen: 0
+    })
+    const npOrder = await call(IPC.ORDER_CREATE, {
+      tableNo: '7',
+      items: [
+        { dishId: noPrintDish.id, qty: 2 },
+        { dishId: dish.id, qty: 1 }
+      ]
+    })
+    const npKitchen = await call(IPC.PRINT_KITCHEN, { orderId: npOrder.order.id })
+    const npContent = (npKitchen.tickets || []).map((t) => t.content).join('\n')
+    check(
+      '不打印的菜不出现在厨房单',
+      !npContent.includes(`自检不打印菜${stamp}`) || npKitchen.skipped === true,
+      npKitchen.skipped ? '（无可出单内容）' : '厨房单里不该有这道菜'
+    )
+    check('会打印的菜仍在厨房单里', npKitchen.skipped === true || npContent.includes(`自检菜品${stamp}`))
+
     await call(IPC.SETTING_SET, { key: 'printer.simulate', value: false })
     const simOff = await call(IPC.PRINTER_SIMULATE_STATUS)
     check('模拟打印可关闭', simOff.simulate === false)

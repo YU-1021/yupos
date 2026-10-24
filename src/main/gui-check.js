@@ -74,8 +74,7 @@ const ROUTES = [
       p.legacyButtons.length === 0 &&
       p.actionButtonCount >= 1 &&
       p.actionButtonCount <= 5
-  },
-  {
+  },  {
     hash: '#/cashier',
     name: '收银',
     expect: '收款',
@@ -257,12 +256,105 @@ export async function checkRenderer(ctx, win) {
     consoleErrors.length === 0 &&
     allPagesOk
 
+  // 交互专项：先切回订单详情页，那里才有「更多」菜单
+  const detailRoute = ROUTES.find((r) => r.name === '订单详情')
+  if (detailRoute) {
+    const detailPage = pages.find((p) => p.name === '订单详情')
+    await navigateAndProbe(win, detailPage?.hash || detailRoute.hash)
+  }
+
+  // ── 交互专项 1：点开「更多」菜单，确认菜单项真的渲染并挂上了点击处理 ──
+  const moreProbe = await evalInPage(
+    win,
+    `(() => {
+      const btns = [...document.querySelectorAll('.actions button')]
+      const more = btns.find((b) => (b.innerText || '').includes('更多'))
+      if (!more) return { ok: false, reason: '未找到更多按钮', actionCount: btns.length }
+      more.click()
+      return { ok: true, actionCount: btns.length }
+    })()`
+  )
+  await new Promise((r) => setTimeout(r, 250))
+  const menuProbe = await evalInPage(
+    win,
+    `(() => {
+      const items = [...document.querySelectorAll('.more-menu button')]
+      return {
+        menuItemCount: items.length,
+        labels: items.map((b) => (b.innerText || '').replace(/\\s+/g, ' ').trim()),
+        hasCancel: items.some((b) => (b.innerText || '').includes('作废'))
+      }
+    })()`
+  )
+
+  // ── 交互专项 2：作废按钮必须真的弹出应用内对话框 ──
+  // 这条断言来自一个真实 bug：作废用工 window.prompt 取原因，
+  // 而 Electron 渲染进程不支持 prompt（抛 "prompt() is not supported."），
+  // 表现为"退单/作废按钮按了没反应"。现在必须弹出 .dlg-mask。
+  const cancelProbe = await evalInPage(
+    win,
+    `(() => {
+      const items = [...document.querySelectorAll('.more-menu button')]
+      const cancel = items.find((b) => (b.innerText || '').includes('作废'))
+      if (!cancel) return { found: false, reason: '更多菜单里没有作废项' }
+      cancel.click()
+      return { found: true }
+    })()`
+  )
+  await new Promise((r) => setTimeout(r, 300))
+  const dialogProbe = await evalInPage(
+    win,
+    `(() => {
+      const mask = document.querySelector('.dlg-mask')
+      const btns = [...document.querySelectorAll('.dlg button')]
+      return {
+        dialogOpened: !!mask,
+        dialogTitle: mask ? (mask.querySelector('h3')?.innerText || '') : '',
+        buttons: btns.map((b) => (b.innerText || '').replace(/\\s+/g, ' ').trim()).filter(Boolean)
+      }
+    })()`
+  )
+  // 关掉对话框，避免影响后续页面
+  await evalInPage(win, `(() => { const b=[...document.querySelectorAll('.dlg button')].find(x=>(x.innerText||'').includes('取消')); if(b) b.click(); return true })()`)
+
+  // ── 交互专项 3：window.prompt 在 Electron 渲染进程里到底可用吗 ──
+  // 保留这条探测作为"以后别再用 prompt"的护栏：一旦发现可用性变化也能立刻看到。
+  const promptProbe = await evalInPage(
+    win,
+    `(() => {
+      const r = { promptType: typeof window.prompt, threw: null }
+      try {
+        r.returned = window.prompt('接口自检：请随意输入', '默认值')
+      } catch (e) {
+        r.threw = String(e && e.message ? e.message : e)
+      }
+      return r
+    })()`
+  )
+  const promptUsable = promptProbe?.promptType === 'function' && promptProbe.returned !== null && !promptProbe.threw
+  const dialogOk = dialogProbe?.dialogOpened === true
+  if (!dialogOk) {
+    errors.push(
+      `作废按钮未弹出应用内对话框（found=${cancelProbe?.found} title=${dialogProbe?.dialogTitle}）`
+    )
+  }
+
   const report = {
-    ok,
+    ok: ok && dialogOk,
     loaded,
     loggedIn,
     probe: baseProbe,
     pages,
+    interactions: {
+      more: moreProbe,
+      menu: menuProbe,
+      cancel: cancelProbe,
+      dialog: dialogProbe,
+      prompt: promptProbe,
+      promptUsable,
+      /** 作废/退菜按钮能用 prompt 取参数吗——不能用就必须走应用内弹窗 */
+      verdict: promptUsable ? 'prompt 可用（但仍统一用应用内弹窗）' : 'prompt 不可用，输入一律走应用内弹窗'
+    },
     errors,
     consoleErrors
   }
@@ -287,6 +379,15 @@ async function evalProbe(win) {
     return await win.webContents.executeJavaScript(PROBE, true)
   } catch {
     return null
+  }
+}
+
+/** 在页面里执行一段脚本（用于交互专项自检） */
+async function evalInPage(win, script) {
+  try {
+    return await win.webContents.executeJavaScript(script, true)
+  } catch (err) {
+    return { ok: false, error: err?.message }
   }
 }
 

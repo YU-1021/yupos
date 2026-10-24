@@ -257,3 +257,21 @@ CREATE INDEX IF NOT EXISTS ix_ticket_status ON print_ticket(status);
 -- 变更行归属到具体工单：用于判断"这批变更是否已经出过单"
 ALTER TABLE order_item ADD COLUMN printed_ticket_id INTEGER;
 `
+
+/**
+ * 迁移 004：修正"不参与厨房打印"的菜品被误标为已出单。
+ *
+ * 起因：出单规划曾漏判 print_kitchen 字段，导致菜单里勾了
+ * 「不参与厨房打印」的菜（酒水、预包装食品等）也被算进厨房单，
+ * 且被标记 printed_qty = qty（看起来"已送到厨房"）。
+ * 现在规划已按 print_kitchen 过滤，这里把历史误标清回 0，
+ * 让"有没有送厨房"与实际一致。
+ */
+export const MIGRATION_004_FIX_NON_PRINT_FLAG = `
+UPDATE order_item
+   SET printed_qty = 0
+ WHERE printed_qty <> 0
+   AND change_type = 'NORMAL'
+   AND IFNULL(print_kitchen, 0) = 0
+   AND IFNULL(is_custom, 0) = 0;
+`

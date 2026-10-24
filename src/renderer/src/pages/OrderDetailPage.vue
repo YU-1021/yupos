@@ -7,13 +7,14 @@
  *
  * 明细展示、按钮收敛都在 OrderDetailPanel 里，本页只做数据与动作编排。
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api/index.js'
 import { useSessionStore, useToastStore } from '../stores/app.js'
 import { useKitchen } from '../composables/useKitchen.js'
 import OrderDetailPanel from '../components/order/OrderDetailPanel.vue'
 import MenuBrowser from '../components/order/MenuBrowser.vue'
+import InputDialog from '../components/InputDialog.vue'
 import { printTextDocuments } from '../utils/printWindow.js'
 
 const route = useRoute()
@@ -100,33 +101,65 @@ async function saveAdditions() {
 
 // ─────────────────────────── 退菜 / 撤销退菜 ───────────────────────────
 
-async function voidItem(row) {
+/**
+ * 退菜分两步：先选份数，再填原因。
+ * 注意：**不能用 window.prompt**——Electron 渲染进程不支持，会抛
+ * "prompt() is not supported."，表现为点了没反应。统一走 InputDialog。
+ * 两步各自独立的 open 标记，避免两个弹窗互相牵连。
+ */
+const voidDlg = reactive({
+  qtyOpen: false,
+  reasonOpen: false,
+  row: null,
+  remaining: 0,
+  qty: 1,
+  reason: '客人退菜'
+})
+
+function voidItem(row) {
   const remaining = Number(row.effective_qty ?? row.qty) || 0
   if (remaining <= 0) {
     toast.warn('该菜已全部退掉')
     return
   }
-  const input = prompt(`退「${row.dish_name}」几份？（最多 ${remaining} 份）`, String(remaining))
-  if (input === null) return
-  const qty = Number(input)
+  voidDlg.row = row
+  voidDlg.remaining = remaining
+  voidDlg.qty = remaining
+  voidDlg.reason = '客人退菜'
+  voidDlg.qtyOpen = true
+}
+
+function onVoidQty(qty) {
+  const remaining = voidDlg.remaining || 1
   if (!Number.isInteger(qty) || qty <= 0 || qty > remaining) {
     toast.warn(`退菜份数必须是 1~${remaining} 的整数`)
     return
   }
-  const reason = prompt('退菜原因（可留空）', '客人退菜')
-  if (reason === null) return
+  voidDlg.qty = qty
+  voidDlg.reasonOpen = true
+}
+
+async function onVoidReason(reason) {
+  const row = voidDlg.row
+  const qty = voidDlg.qty
+  if (!row) return
   busy.value = true
   try {
     detail.value = await api.order.voidItem({
       orderId: orderId.value,
       itemId: row.id,
       qty,
-      reason: reason.trim() || null,
+      reason: reason?.trim() || null,
       operatorId: session.operator?.id
     })
     toast.success(`已退菜 ${qty} 份，现合计 ¥${yuan(detail.value.summary.total_cent)}`)
     // 退菜要单独通知厨房停做
-    await kitchen.sendKitchen({ orderId: orderId.value, types: ['VOID'], label: '退菜单', operatorId: session.operator?.id })
+    await kitchen.sendKitchen({
+      orderId: orderId.value,
+      types: ['VOID'],
+      label: '退菜单',
+      operatorId: session.operator?.id
+    })
   } catch (err) {
     toast.fromError(err, '退菜失败：')
   } finally {
@@ -134,8 +167,17 @@ async function voidItem(row) {
   }
 }
 
-async function unvoidItem(row) {
-  if (!confirm(`撤销退菜「${row.dish_name}」${row.change_qty} 份？数量会恢复。`)) return
+/** 撤销退菜：也用应用内弹窗（confirm 在个别环境会被禁用） */
+const unvoidDlg = reactive({ open: false, row: null })
+
+function unvoidItem(row) {
+  unvoidDlg.row = row
+  unvoidDlg.open = true
+}
+
+async function doUnvoid() {
+  const row = unvoidDlg.row
+  if (!row) return
   busy.value = true
   try {
     detail.value = await api.order.unvoidItem({
@@ -143,7 +185,7 @@ async function unvoidItem(row) {
       voidItemId: row.id,
       operatorId: session.operator?.id
     })
-    toast.success('已撤销退菜')
+    toast.success(`已撤销退菜「${row.dish_name}」${row.change_qty} 份`)
   } catch (err) {
     toast.fromError(err, '撤销失败：')
   } finally {
@@ -190,19 +232,32 @@ async function updateMeta(payload) {
   }
 }
 
-async function cancelOrder() {
-  const reason = prompt('作废原因（必填）')
-  if (!reason || !reason.trim()) return
+/** 作废整单：原用 window.prompt 取原因，Electron 不支持 → 改应用内弹窗 */
+const cancelDlg = ref({ open: false })
+
+function cancelOrder() {
+  cancelDlg.value = { open: true }
+}
+
+async function doCancel(reason) {
+  const text = String(reason || '').trim()
+  if (!text) {
+    toast.warn('请填写作废原因')
+    return
+  }
+  busy.value = true
   try {
-    detail.value = await api.order.cancel({
+    await api.order.cancel({
       id: orderId.value,
       operatorId: session.operator?.id,
-      reason: reason.trim()
+      reason: text
     })
     toast.success('已作废')
     router.replace({ name: 'order' })
   } catch (err) {
     toast.fromError(err, '作废失败：')
+  } finally {
+    busy.value = false
   }
 }
 
@@ -296,6 +351,44 @@ onUnmounted(() => offOrderChanged?.())
         </button>
       </div>
     </div>
+
+    <!-- 应用内弹窗：Electron 不支持 window.prompt，输入一律走这里 -->
+    <InputDialog
+      v-model="voidDlg.qtyOpen"
+      title="退菜份数"
+      :label="voidDlg.row ? `「${voidDlg.row.dish_name}」最多可退 ${voidDlg.remaining} 份` : ''"
+      type="number"
+      :chips="Array.from({ length: Math.min(voidDlg.remaining || 1, 6) }, (_, i) => i + 1)"
+      :default-value="voidDlg.qty"
+      confirm-text="下一步"
+      @confirm="onVoidQty"
+    />
+    <InputDialog
+      v-model="voidDlg.reasonOpen"
+      title="退菜原因"
+      label="可留空；会记入退菜留痕，便于追溯"
+      placeholder="如：客人等太久 / 上错菜"
+      :default-value="voidDlg.reason"
+      :required="false"
+      confirm-text="确认退菜"
+      @confirm="onVoidReason"
+    />
+    <InputDialog
+      v-model="cancelDlg.open"
+      title="作废整单"
+      label="作废后本单不可恢复；原因会记入日志"
+      placeholder="如：客人走了 / 点错桌"
+      confirm-text="确认作废"
+      @confirm="doCancel"
+    />
+    <InputDialog
+      v-model="unvoidDlg.open"
+      title="撤销退菜"
+      :label="unvoidDlg.row ? `把「${unvoidDlg.row.dish_name}」的 ${unvoidDlg.row.change_qty} 份恢复回来` : ''"
+      default-value="确认撤销"
+      confirm-text="撤销退菜"
+      @confirm="doUnvoid"
+    />
   </div>
   <div v-else class="muted" style="padding: 40px; text-align: center">加载中…</div>
 </template>
