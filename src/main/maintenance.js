@@ -5,12 +5,15 @@
  *   · 收银机在店里，出问题时电话里说不清 —— 导出诊断包发过来就行
  *   · SQLite 开了 WAL，数据分散在 .db / -wal / -shm 三个文件里，
  *     只拷 .db 会丢最近的订单 —— 备份必须三件套一起
+ *
+ * 输出位置：统一收进 config.app.outputDir（默认 <桌面>/yupos-诊断），
+ * 不再往桌面根目录散落文件。
  */
 
 import fs from 'node:fs'
 import path from 'node:path'
-import os from 'node:os'
 import { formatDateTime } from './util/time.js'
+import { resolveOutputDir } from './output-paths.js'
 
 function stamp(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0')
@@ -20,18 +23,12 @@ function stamp(d = new Date()) {
   )
 }
 
-/** 桌面优先，拿不到就退回用户主目录 */
+/**
+ * 统一输出目录（会创建）。
+ * @param {string} [preferred] 显式指定优先（一般传 config.app.outputDir）
+ */
 export function outputDir(preferred) {
-  const home = os.homedir()
-  const candidates = [preferred, path.join(home, 'Desktop'), home].filter(Boolean)
-  for (const dir of candidates) {
-    try {
-      if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) return dir
-    } catch {
-      /* 忽略 */
-    }
-  }
-  return home
+  return resolveOutputDir({ outputDir: preferred, ensure: true })
 }
 
 const sizeOf = (p) => {

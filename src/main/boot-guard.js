@@ -4,25 +4,28 @@
  * 背景：打包后由桌面图标启动，**没有控制台**。若初始化抛异常，
  * 用户看到的是"程序一闪就没了"，无从下手。
  * 因此这里做两件事：
- *   1. 把失败详情写进 userData 下的 `启动失败-*.log`（不受日志初始化失败影响）
+ *   1. 把失败详情写进统一输出目录下的 `启动失败-*.log`
+ *      （默认 <桌面>/yupos-诊断，不受日志组件初始化失败影响）
  *   2. 弹一个系统对话框，明确告诉用户日志在哪里、该怎么办
  *
- * 注意：本模块不能依赖 logger / 数据库——它们可能正是失败原因。
+ * 注意：本模块不能依赖 logger / 数据库——它们可能正是失败原因；
+ * 目录解析走 output-paths（它同样不依赖这些）。
  */
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { resolveOutputDir } from './output-paths.js'
 
 /**
  * 把启动失败落盘
- * @param {string} userDataDir
+ * @param {string} userDataDir 仅用于写入到诊断文件里的"数据目录"信息
  * @param {Error|string} err
+ * @param {{ outputDir?: string }} [opts]
  * @returns {string|null} 写出的文件路径
  */
-export function writeBootFailure(userDataDir, err) {
+export function writeBootFailure(userDataDir, err, opts = {}) {
   try {
-    const dir = path.join(userDataDir, 'logs')
-    fs.mkdirSync(dir, { recursive: true })
+    const dir = resolveOutputDir({ outputDir: opts.outputDir, ensure: true })
     const now = new Date()
     const p = (n) => String(n).padStart(2, '0')
     const stamp =
@@ -52,14 +55,14 @@ export function writeBootFailure(userDataDir, err) {
 
 /**
  * 启动失败时提示用户（对话框不可用则忽略，不能因提示失败再抛一次）
- * @param {{ dialog: object, userDataDir: string, err: Error|string, silent?: boolean }} opts
+ * @param {{ dialog: object, userDataDir: string, err: Error|string, silent?: boolean, outputDir?: string }} opts
  */
-export function reportBootFailure({ dialog, userDataDir, err, silent = false }) {
-  const file = writeBootFailure(userDataDir, err)
+export function reportBootFailure({ dialog, userDataDir, err, silent = false, outputDir }) {
+  const file = writeBootFailure(userDataDir, err, { outputDir })
   const message = err instanceof Error ? err.message : String(err)
   const tail = file
     ? `\n\n日志文件：\n${file}\n\n请把该文件发给技术支持；也可先尝试重启程序。`
-    : '\n\n未能写出日志文件，请检查数据目录是否可写。'
+    : '\n\n未能写出日志文件，请检查输出目录是否可写。'
   console.error('[fatal] 启动失败:', err)
   if (silent) return file
   try {

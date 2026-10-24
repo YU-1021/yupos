@@ -13,15 +13,15 @@ import { Store } from '../src/main/db/store.js'
 import { createRepositories } from '../src/main/db/repositories.js'
 import { createLogger } from '../src/main/util/logger.js'
 import { createPrintService } from '../src/main/print/print.service.js'
-import { desktopDir } from '../src/main/print/simulate.js'
+import { resolveOutputDir } from '../src/main/output-paths.js'
 import { loadConfig } from '../shared/config.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 
 const logger = createLogger({ dir: null, name: 'demo', level: 'warn' })
 
-// 输出到桌面下的固定目录，便于你直接打开
-const outDir = path.join(desktopDir(), 'yupos-模拟打印示例')
+// 输出到统一输出目录下的 samples，避免在桌面根目录另建文件夹
+const outDir = path.join(resolveOutputDir({ ensure: true }), '样例')
 fs.rmSync(outDir, { recursive: true, force: true })
 fs.mkdirSync(outDir, { recursive: true })
 

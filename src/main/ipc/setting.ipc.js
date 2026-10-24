@@ -13,6 +13,8 @@ const WRITABLE = {
   'app.shopPhone': { type: 'string', max: 30 },
   'app.machineNo': { type: 'string', max: 8 },
   'app.orderNoPrefix': { type: 'string', max: 3 },
+  /** 诊断/备份/模拟打印的统一输出目录；留空 = <桌面>/yupos-诊断 */
+  'app.outputDir': { type: 'string', max: 260 },
   /**
    * 运行模式。正常走 setting:setMode（会连带派生打印/支付开关），
    * 这里也允许，但改动后需重启才生效——界面上只提供 setMode。

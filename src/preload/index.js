@@ -47,6 +47,7 @@ const api = {
   health: () => invoke(IPC.APP_HEALTH),
   exportDiagnostics: () => invoke(IPC.APP_EXPORT_DIAGNOSTICS),
   backupDatabase: () => invoke(IPC.APP_BACKUP_DATABASE),
+  outputDir: () => invoke(IPC.APP_OUTPUT_DIR),
 
   // 会话 / 操作员
   session: {

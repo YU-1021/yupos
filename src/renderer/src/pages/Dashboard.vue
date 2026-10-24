@@ -16,6 +16,8 @@ const busy = ref(false)
 const lastCheck = ref('')
 /** 技术细节默认折叠：平时不需要看，展开会淹没"能不能开工"的信息 */
 const showTech = ref(false)
+/** 统一输出目录（诊断/备份/模拟打印都放这里） */
+const outputDir = ref({ dir: '', configured: '', isDefault: true })
 
 const db = computed(() => health.value?.database || {})
 const data = computed(() => health.value?.data || {})
@@ -36,11 +38,21 @@ async function refresh() {
   try {
     health.value = await api.health()
     summary.value = await api.order.dailySummary()
+    outputDir.value = await api.app.outputDir().catch(() => outputDir.value)
     lastCheck.value = new Date().toLocaleTimeString('zh-CN')
   } catch (err) {
     toast.fromError(err, '自检失败：')
   } finally {
     busy.value = false
+  }
+}
+
+/** 打开统一输出目录（诊断/备份/模拟打印都在这里） */
+async function openOutputDir() {
+  try {
+    await api.printer.openSimulateDir()
+  } catch (err) {
+    toast.fromError(err, '打开目录失败：')
   }
 }
 
@@ -162,12 +174,15 @@ onMounted(refresh)
     <div class="panel">
       <h3>运维工具</h3>
       <div class="row wrap">
-        <span class="muted small">
-          出问题时先「导出诊断信息」，把生成的 txt 发过来即可定位；换机器前先「备份数据库」。
-        </span>
+        <span class="muted small">出问题时先「导出诊断信息」，把生成的文件发过来即可定位。换机器前先「备份数据库」。</span>
         <div class="grow"></div>
         <button class="btn sm" :disabled="busy" @click="exportDiagnostics">导出诊断信息</button>
         <button class="btn sm" :disabled="busy" @click="backupDatabase">备份数据库</button>
+      </div>
+      <div class="row out-dir">
+        <span class="muted small">输出目录</span>
+        <span class="mono tiny grow ellipsis" :title="outputDir.dir">{{ outputDir.dir || '-' }}</span>
+        <button class="btn sm" @click="openOutputDir">打开目录</button>
       </div>
     </div>
 
@@ -284,5 +299,15 @@ onMounted(refresh)
 }
 .note {
   margin-top: var(--sp-3);
+}
+.out-dir {
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px dashed var(--c-border);
+}
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

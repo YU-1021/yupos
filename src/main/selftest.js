@@ -351,8 +351,17 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     check('测试页走模拟通道', simTest.simulated === true && !!simTest.filePath)
 
     // 8d) 生产运维：一键导出诊断信息 / 一键备份数据库（含 WAL 三件套）
+    const outDirInfo = await call(IPC.APP_OUTPUT_DIR)
+    check('统一输出目录可查询', !!outDirInfo.dir, outDirInfo.dir)
+    check(
+      '默认输出目录是 yupos-诊断（不散落到桌面根目录）',
+      outDirInfo.isDefault ? outDirInfo.dir.endsWith('yupos-诊断') || outDirInfo.dir.includes('yupos-诊断') : true,
+      outDirInfo.dir
+    )
+
     const diag = await call(IPC.APP_EXPORT_DIAGNOSTICS)
     check('诊断信息已导出', fs.existsSync(diag.file), diag.file)
+    check('诊断导出到统一输出目录', diag.file.startsWith(outDirInfo.dir), diag.file)
     const diagTxt = fs.readFileSync(diag.file, 'utf8')
     check(
       '诊断含运行环境与数据文件尺寸',

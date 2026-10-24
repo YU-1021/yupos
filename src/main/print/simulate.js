@@ -5,7 +5,8 @@
  *   · 小票/厨房单的**内容**对不对（菜品、数量、金额、桌号、用词）
  *   · ESC/POS 字节流是否生成、编码是否为 GB18030、切纸/加粗指令有没有发
  *
- * 输出位置优先级：config.printer.simulateDir > 当前用户桌面 > 用户主目录。
+ * 输出位置：显式配置的 simulateDir（系统设置里可改）；
+ * 留空则落到统一输出目录 <桌面>/yupos-诊断 —— 不再往桌面根目录散落。
  * 每次打印写两个文件：
  *   .txt  人类可读内容（先看这个）
  *   .bin  ESC/POS 原始字节（供进阶排查：验证指令与编码）
@@ -13,39 +14,20 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import os from 'node:os'
 import { formatDateTime } from '../util/time.js'
 import { printError } from '../util/errors.js'
+import { resolveOutputDir } from '../output-paths.js'
 
-/** 取当前用户桌面；拿不到就退回主目录（打包后 process.env 可能不完整） */
-export function desktopDir() {
-  const home = os.homedir()
-  const candidates = [
-    process.env.YUPOS_SIM_DIR,
-    process.env.USERPROFILE && path.join(process.env.USERPROFILE, 'Desktop'),
-    path.join(home, 'Desktop'),
-    home
-  ].filter(Boolean)
-  for (const dir of candidates) {
-    try {
-      if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) return dir
-    } catch {
-      /* 忽略不可访问的候选 */
-    }
-  }
-  return home
-}
+/** 取当前用户桌面；拿不到就退回主目录（允许 YUPOS_DESKTOP 覆盖，便于测试） */
+export { desktopDir } from '../output-paths.js'
 
 /**
  * 解析模拟输出目录。
- * 显式配置了 simulateDir 就直接用它（不再套子目录），
- * 只有走默认桌面时才放进 `yupos-模拟打印` 子文件夹，避免糊一桌面。
+ * 显式配置了 simulateDir 就直接用它；留空则用统一输出目录。
  * @param {{ simulateDir?: string }} opts
  */
 export function resolveSimulateDir({ simulateDir } = {}) {
-  const dir = simulateDir ? path.resolve(simulateDir) : path.join(desktopDir(), 'yupos-模拟打印')
-  fs.mkdirSync(dir, { recursive: true })
-  return dir
+  return resolveOutputDir({ outputDir: simulateDir, ensure: true })
 }
 
 /** 文件名里的非法字符要清掉，否则 Windows 建不了文件 */

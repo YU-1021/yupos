@@ -81,6 +81,10 @@ fs.mkdirSync(userData, { recursive: true })
 const env = { ...process.env, YUPOS_SELFTEST: '1', YUPOS_USER_DATA: userData }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.ELECTRON_RENDERER_URL
+// 自检绝不碰真实桌面：把输出目录重定向到自检目录内
+const fakeDesktop = path.join(userData, 'desktop')
+fs.mkdirSync(fakeDesktop, { recursive: true })
+env.YUPOS_DESKTOP = fakeDesktop
 
 console.log(`运行目标：${target.label}`)
 console.log(`数据目录：${userData}\n`)

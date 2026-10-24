@@ -10,6 +10,7 @@ import { localIPv4 } from '../util/netinfo.js'
 import { encodingAvailable } from '../print/encoding.js'
 import { preflight } from '../boot-guard.js'
 import { exportDiagnostics, backupDatabase } from '../maintenance.js'
+import { resolveOutputDir } from '../output-paths.js'
 import { applyMode, APP_MODE_TEXT } from '@shared/config.mjs'
 
 export function registerAppHandlers(handle, ctx) {
@@ -93,14 +94,30 @@ export function registerAppHandlers(handle, ctx) {
       dbFile: ctx.paths.dbFile,
       health: healthSnapshot(),
       appInfo: appInfoSnapshot(),
+      outDir: config.app.outputDir,
       logger: ctx.logger
     })
   )
 
   /** 一键备份数据库（.db/-wal/-shm 三件套） */
   handle(IPC.APP_BACKUP_DATABASE, () =>
-    backupDatabase({ userDataDir: ctx.paths.userDataDir, dbFile: ctx.paths.dbFile, logger: ctx.logger })
+    backupDatabase({
+      userDataDir: ctx.paths.userDataDir,
+      dbFile: ctx.paths.dbFile,
+      outDir: config.app.outputDir,
+      logger: ctx.logger
+    })
   )
+
+  /** 统一输出目录（诊断/备份/模拟打印都放这里），界面用来显示"文件去哪了" */
+  handle(IPC.APP_OUTPUT_DIR, () => {
+    const dir = resolveOutputDir({ outputDir: config.app.outputDir, ensure: true })
+    return {
+      dir,
+      configured: config.app.outputDir || '',
+      isDefault: !config.app.outputDir
+    }
+  })
 
   handle(IPC.SESSION_SET_OPERATOR, ({ operatorId }) => {
     if (operatorId === null || operatorId === undefined) {

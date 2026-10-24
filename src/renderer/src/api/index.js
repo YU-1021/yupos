@@ -39,6 +39,7 @@ export const api = {
   health: () => call((b) => b.health()),
   exportDiagnostics: () => call((b) => b.exportDiagnostics()),
   backupDatabase: () => call((b) => b.backupDatabase()),
+  outputDir: () => call((b) => b.outputDir()),
 
   // 会话
   session: {

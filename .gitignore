@@ -9,6 +9,10 @@ data/
 .guitest/
 .guitest-packaged/
 .builder-cache/
+# 各类测试写出的临时目录（冒烟/运维测试）
+.opstest/
+.opstest2/
+.simtest/
 *.log
 probe-report.json
 

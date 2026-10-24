@@ -9,6 +9,16 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
+
+/**
+ * 冒烟测试绝不碰真实桌面：把"桌面"重定向到临时目录。
+ * output-paths 是在**调用时**才读这个变量，所以放在 import 之后设置也有效。
+ */
+const fakeDesktop = path.join(os.tmpdir(), `yupos-smoke-desktop-${Date.now()}`)
+fs.mkdirSync(fakeDesktop, { recursive: true })
+process.env.YUPOS_DESKTOP = fakeDesktop
+
 import { openDatabase } from '../src/main/db/db.js'
 import { migrate, MIGRATIONS } from '../src/main/db/migrate.js'
 import { seedInitialData } from '../src/main/db/index.js'
@@ -25,6 +35,8 @@ import { buildOrderNo, parseOrderNo } from '../src/main/util/ids.js'
 import { normalizeTableNo, tableSortKey } from '../src/main/util/order-input.js'
 import { planKitchenTickets, TICKET_TYPE_TEXT } from '../src/main/util/order-items.js'
 import { preflight } from '../src/main/boot-guard.js'
+import { resolveOutputDir } from '../src/main/output-paths.js'
+import { resolveSimulateDir } from '../src/main/print/simulate.js'
 import { exportDiagnostics, backupDatabase } from '../src/main/maintenance.js'
 import { createBuilder } from '../src/main/print/escpos.js'
 import { twoCols, threeCols, displayWidth } from '../src/main/print/escpos.js'
@@ -921,7 +933,50 @@ check(
 )
 fs.rmSync(opsDir, { recursive: true, force: true })
 
+// ─────────────────────────── 7g. 统一输出目录（不再散落到桌面根目录）───────────────────────────
+section('统一输出目录')
+
+// 用户反馈：诊断/备份/模拟小票原先各自散在桌面根目录，很快糊满一屏。
+// 现在统一收进 <桌面>/yupos-诊断（可用 app.outputDir 覆盖）。
+const opsDir2 = path.join(process.cwd(), '.opstest2')
+fs.rmSync(opsDir2, { recursive: true, force: true })
+fs.mkdirSync(opsDir2, { recursive: true })
+const devDir = resolveOutputDir({})
+check('默认输出目录在桌面的 yupos-诊断 下', devDir.startsWith(fakeDesktop) && devDir.endsWith('yupos-诊断'), devDir)
+
+const customDir = path.join(fakeDesktop, '自定义输出')
+const customOut = resolveOutputDir({ outputDir: customDir, ensure: true })
+check('可自定义输出目录', customOut === path.resolve(customDir) && fs.existsSync(customOut), customOut)
+
+// 诊断与备份都落在同一个目录里（不再各写各的桌面）
+const opsDiagFile = exportDiagnostics({
+  userDataDir: opsDir2,
+  dbFile: db.file,
+  health: { database: {}, migrations: {}, data: {}, runtime: {}, problems: [] },
+  appInfo: { shopName: 'x', net: {} },
+  outDir: customDir
+})
+check('诊断信息落在指定输出目录', path.dirname(opsDiagFile.file) === customOut, opsDiagFile.file)
+
+const opsBakInput = path.join(opsDir2, 'b.db')
+fs.writeFileSync(opsBakInput, 'X')
+const opsBak = backupDatabase({ dbFile: opsBakInput, outDir: customDir })
+check('数据备份也落在同一目录', path.dirname(opsBak.folder) === customOut, opsBak.folder)
+
+// 模拟打印留空时用统一目录（而不是 <桌面>/yupos-模拟打印）
+const simDefault = resolveSimulateDir({})
+check('模拟打印默认也进统一目录', simDefault === devDir, simDefault)
+const simCustom = resolveSimulateDir({ simulateDir: customDir })
+check('模拟打印可单独指定目录', simCustom === customOut, simCustom)
+check(
+  '桌面根目录不再出现 yupos-模拟打印',
+  !fs.existsSync(path.join(fakeDesktop, 'yupos-模拟打印')),
+  fakeDesktop
+)
+fs.rmSync(opsDir2, { recursive: true, force: true })
+
 // ─────────────────────────── 8. 收款编排（模拟模式） ───────────────────────────
+
 section('收款编排（模拟模式）')
 // 用"切到模拟模式"来开支付模拟通道——这正是应用里的真实路径：
 // 模式派生 pay.wxpay.mock，而不是各处单独改字段。

@@ -366,7 +366,7 @@ onMounted(loadAll)
 
           <div class="row wrap">
             <span class="muted small">输出目录</span>
-            <input v-model="sim.configuredDir" class="dir-input" :placeholder="`留空则用桌面：${sim.desktop}`" />
+            <input v-model="sim.configuredDir" class="dir-input" :placeholder="`留空则用统一输出目录：${sim.dir}`" />
             <button class="btn sm" @click="saveSimulateDir">保存</button>
             <button class="btn sm" @click="openSimulateDir">打开目录</button>
             <button class="btn sm primary" :disabled="busy" @click="simulateTestPrint">打一份测试页</button>

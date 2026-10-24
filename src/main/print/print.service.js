@@ -22,6 +22,7 @@
 
 import { printRaw, openCashDrawer, listSystemPrinters } from './raw.windows.js'
 import { resolveSimulateDir, writeSimulatedPrint, desktopDir } from './simulate.js'
+import { resolveOutputDir } from '../output-paths.js'
 import { buildReceiptBuffer, renderReceiptText } from './templates/receipt.js'
 import { buildKitchenBuffer, renderKitchenText } from './templates/kitchen.js'
 import { badRequest, notFound } from '../util/errors.js'
@@ -486,6 +487,8 @@ export function createPrintService(ctx) {
       simulate: simulateOn(),
       dir: simulateDirPath(),
       desktop: desktopDir(),
+      /** 统一输出目录（诊断/备份/模拟打印都往这里放） */
+      outputDir: resolveOutputDir({ outputDir: config.app?.outputDir, ensure: true }),
       configuredDir: config.printer?.simulateDir || ''
     }),
     testPrint: async ({ printerName, paperCols } = {}) => {

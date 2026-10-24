@@ -3,7 +3,7 @@
  * 系统设置：门店信息、小票样式、微信支付参数、操作员。
  * 密钥类字段只写不读（回显为空，留空表示不修改）。
  */
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import api from '../api/index.js'
 import { useSessionStore, useToastStore } from '../stores/app.js'
 
@@ -15,6 +15,7 @@ const form = reactive({
   'app.shopPhone': '',
   'app.machineNo': '',
   'app.orderNoPrefix': '',
+  'app.outputDir': '',
   'receipt.title': '',
   'receipt.footer': '',
   'receipt.paperCols': 32,
@@ -48,6 +49,7 @@ async function load() {
   form['app.shopPhone'] = cfg.app.shopPhone
   form['app.machineNo'] = cfg.app.machineNo
   form['app.orderNoPrefix'] = cfg.app.orderNoPrefix
+  form['app.outputDir'] = cfg.app.outputDir || ''
   form['receipt.title'] = cfg.receipt.title
   form['receipt.footer'] = cfg.receipt.footer
   form['receipt.paperCols'] = cfg.receipt.paperCols
@@ -81,6 +83,8 @@ async function saveAll() {
     toast.success(`已保存 ${res.changed.length} 项配置`)
     await session.bootstrap()
     await load()
+    await loadOutputDir()
+    await loadMode()
   } catch (err) {
     toast.fromError(err, '保存失败：')
   } finally {
@@ -102,12 +106,31 @@ async function resetAll() {
 
 /** 运行模式（生产/模拟）—— 单一开关，派生打印与支付的真实性 */
 const appMode = ref({ mode: 'prod', modeText: '生产模式', mock: false, simulate: false })
+/** 统一输出目录（诊断/备份/模拟打印），由主进程解析，界面只显示 */
+const outputDir = ref({ dir: '', configured: '', isDefault: true })
+const outputDirHint = computed(() => outputDir.value.dir || '桌面\\yupos-诊断')
+
+async function openOutputDir() {
+  try {
+    await api.printer.openSimulateDir()
+  } catch (err) {
+    toast.fromError(err, '打开目录失败：')
+  }
+}
 
 async function loadMode() {
   try {
     appMode.value = await api.setting.mode()
   } catch {
     /* 读不到就按生产模式显示，安全默认 */
+  }
+}
+
+async function loadOutputDir() {
+  try {
+    outputDir.value = await api.app.outputDir()
+  } catch {
+    /* 读不到就不显示，不影响使用 */
   }
 }
 
@@ -193,6 +216,7 @@ async function removeOperator(row) {
 onMounted(async () => {
   await load()
   await loadMode()
+  await loadOutputDir()
 })
 </script>
 
@@ -217,6 +241,16 @@ onMounted(async () => {
           <div class="field">
             <label>单号前缀</label>
             <input v-model="form['app.orderNoPrefix']" maxlength="3" />
+          </div>
+          <div class="field span-2">
+            <label>诊断/备份输出目录</label>
+            <div class="row">
+              <input v-model="form['app.outputDir']" class="grow" :placeholder="outputDirHint" />
+              <button class="btn sm" type="button" @click="openOutputDir">打开目录</button>
+            </div>
+            <span class="faint tiny">
+              诊断信息、数据备份、模拟打印的小票都放这里；留空 = {{ outputDirHint }}
+            </span>
           </div>
         </div>
 

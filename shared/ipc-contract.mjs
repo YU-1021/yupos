@@ -11,6 +11,8 @@ export const IPC = {
   APP_HEALTH: 'app:health',
   APP_EXPORT_DIAGNOSTICS: 'app:exportDiagnostics',
   APP_BACKUP_DATABASE: 'app:backupDatabase',
+  /** 统一输出目录（诊断/备份/模拟打印） */
+  APP_OUTPUT_DIR: 'app:outputDir',
 
   // 设置
   SETTING_ALL: 'setting:all',
