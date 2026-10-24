@@ -124,6 +124,8 @@ export const TABLES = {
       ref_item_id: { type: T.INT },
       change_printed: { type: T.BOOL, default: 0 },
       printed_ticket_id: { type: T.INT },
+      /** 加菜单是否已打给顾客（迁移 005；与厨房单的 printed_ticket_id 是两条流程） */
+      slip_printed: { type: T.BOOL, default: 0 },
       changed_by: { type: T.INT },
       changed_at: { type: T.TEXT, readonly: true },
       created_at: { type: T.TEXT, readonly: true }

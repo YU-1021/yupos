@@ -43,6 +43,7 @@ import { twoCols, threeCols, displayWidth } from '../src/main/print/escpos.js'
 import { renderReceiptText, buildReceiptBuffer } from '../src/main/print/templates/receipt.js'
 import { renderKitchenText, buildKitchenBuffer } from '../src/main/print/templates/kitchen.js'
 import { encodeText } from '../src/main/print/encoding.js'
+import { renderOrderSlipText, buildOrderSlipBuffer } from '../src/main/print/templates/order-slip.js'
 
 const logger = createLogger({ dir: null, name: 'smoke', level: 'warn' })
 
@@ -534,6 +535,43 @@ chgDetail = repos.orders.detail(chgOrder.id)
 check('撤销退菜后数量恢复', chgDetail.items.find((r) => r.id === normalRow.id).effective_qty === 2)
 check('撤销退菜后应收恢复', chgDetail.summary.total_cent === chgTotal + chgAddTotal)
 
+// 加菜行也必須能退（真实反馈：加了菜退不掉）
+// 早期 decorateItems 只把退菜数算给原始行，加菜行的有效数量不扣减，
+// 于是"退了加菜金额却不变"，看着像退不了。
+const addRowForVoid = chgDetail.groups.added[0]
+store.insert('order_item', {
+  order_id: chgOrder.id,
+  dish_id: addRowForVoid.dish_id,
+  dish_name: addRowForVoid.dish_name,
+  price_cent: addRowForVoid.price_cent,
+  qty: 1,
+  amount_cent: addRowForVoid.price_cent,
+  print_kitchen: addRowForVoid.print_kitchen,
+  change_type: 'VOID',
+  change_qty: 1,
+  change_printed: 0,
+  ref_item_id: addRowForVoid.id,
+  changed_by: operatorId
+})
+const afterAddVoid = repos.orders.detail(chgOrder.id)
+const addRowAfterVoid = afterAddVoid.groups.added[0]
+check(
+  '加菜行被退后有效数量扣减',
+  addRowAfterVoid.voided_qty === 1 && addRowAfterVoid.effective_qty === Number(addRowForVoid.effective_qty) - 1,
+  `已退=${addRowAfterVoid.voided_qty} 有效=${addRowAfterVoid.effective_qty}`
+)
+check(
+  '退加菜后应收扣减',
+  afterAddVoid.summary.total_cent === chgTotal + chgAddTotal - addRowForVoid.price_cent,
+  `${afterAddVoid.summary.total_cent} vs ${chgTotal + chgAddTotal - addRowForVoid.price_cent}`
+)
+check(
+  '退光的加菜不再进厨房单',
+  !planKitchenTickets(afterAddVoid.items).ADD.some((r) => r.id === addRowForVoid.id)
+)
+// 清掉这次测试用的退菜行，后面章节按原样继续
+db.run('DELETE FROM order_item WHERE order_id = ? AND change_type = ?', [chgOrder.id, 'VOID'])
+
 // ─────────────────────────── 7d. 打印排版（顾客小票整合版 / 厨房小票无价格） ───────────────────────────
 section('打印排版')
 // 再退一次，制造"整合版"场景：客人看到的是扣减退菜后的数量与金额
@@ -602,6 +640,51 @@ const kitchenVoid = renderKitchenText({
 check('退菜单有独立抬头', kitchenVoid.includes('退 菜 单') || kitchenVoid.includes('退菜单'))
 check('退菜单数量带 - 前缀', kitchenVoid.includes('-1'))
 check('退菜单提示厨房停做', kitchenVoid.includes('停做'))
+
+// ── 出菜单 / 加菜单：给顾客与服务员核对，与厨房单一样**不含价格** ──
+const slipItems = [
+  { dish_name: '小炒肉', qty: 2, remark: '少辣', is_addition: false },
+  { dish_name: '拍黄瓜', qty: 1, remark: null, is_addition: true }
+]
+const slipOrderText = renderOrderSlipText({
+  shopName: config.app.shopName,
+  order: finalDetail.order,
+  items: slipItems,
+  slipType: 'ORDER',
+  cols: 32
+})
+check('出菜单有独立抬头', slipOrderText.includes('出 菜 单'), slipOrderText.slice(0, 40))
+check('出菜单含菜名与数量', slipOrderText.includes('小炒肉') && slipOrderText.includes('拍黄瓜'))
+check('出菜单含备注', slipOrderText.includes('少辣'))
+check(
+  '出菜单不含任何价格',
+  !/￥|\d+\.\d{2}/.test(slipOrderText.replace(/[0-9]{4}-[0-9]{2}-[0-9]{2}/g, '')),
+  slipOrderText
+)
+check('出菜单合计件数', slipOrderText.includes('3 件'), slipOrderText.split('\n').slice(-4).join(' / '))
+
+const slipAddText = renderOrderSlipText({
+  shopName: config.app.shopName,
+  order: finalDetail.order,
+  items: [{ dish_name: '拍黄瓜', qty: 1, is_addition: true }],
+  slipType: 'ADD',
+  cols: 32
+})
+check('加菜单有独立抬头', slipAddText.includes('加 菜 单'), slipAddText.slice(0, 40))
+check('加菜单不含价格', !/￥|\d+\.\d{2}/.test(slipAddText.replace(/[0-9]{4}-[0-9]{2}-[0-9]{2}/g, '')))
+
+const slipBuf = buildOrderSlipBuffer({
+  shopName: config.app.shopName,
+  order: finalDetail.order,
+  items: slipItems,
+  slipType: 'ORDER',
+  cols: 32
+})
+check('出菜单 ESC/POS 字节可生成', slipBuf.length > 100, `bytes=${slipBuf.length}`)
+check(
+  '出菜单字节流里没有货币符号',
+  !slipBuf.includes(encodeText('￥'))
+)
 
 // 菜品备注是否上厨房单：由 kitchen.printRemark 决定（原先这个开关没接上）
 const remarkOff = renderKitchenText({
@@ -755,9 +838,22 @@ check(
 )
 db.run('DELETE FROM printer WHERE id = ?', [kp.id])
 
-// 顾客小票经打印服务（无前台打印机 → 回退 content）
+// 顾客小票只在**结算后**才能打；未结算必须拒绝（顾客小票带价格，是带走凭证）
+let pendingReceiptErr = null
+try {
+  await print.printReceipt({ orderId: chgOrder.id })
+} catch (err) {
+  pendingReceiptErr = err
+}
+check('未结算时拒绝打顾客小票', pendingReceiptErr?.code === 'BAD_REQUEST', pendingReceiptErr?.message)
+
+// 结算后正常出小票（无前台打印机 → 回退 content）
+db.run(`UPDATE "order" SET status='PAID', pay_method='CASH', paid_cent=?, paid_at='2026-10-24 12:30:00' WHERE id=?`, [
+  chgTotal + chgAddTotal - 4200,
+  chgOrder.id
+])
 const rres = await print.printReceipt({ orderId: chgOrder.id })
-check('无打印机时回退并给出文本', rres.fallback === true && typeof rres.content === 'string' && rres.content.length > 20)
+check('结算后可打顾客小票', rres.fallback === true && typeof rres.content === 'string' && rres.content.length > 20)
 check('回退文本为整合版金额', rres.content.includes(((chgTotal + chgAddTotal - 4200) / 100).toFixed(2)))
 
 // ─────────────────────────── 7e. 模拟打印机（把小票写成本地 txt） ───────────────────────────

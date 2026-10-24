@@ -7,14 +7,16 @@ import {
   MIGRATION_001_INIT,
   MIGRATION_002_ITEM_CHANGE,
   MIGRATION_003_PRINT_TICKET,
-  MIGRATION_004_FIX_NON_PRINT_FLAG
+  MIGRATION_004_FIX_NON_PRINT_FLAG,
+  MIGRATION_005_SLIP_PRINTED
 } from './migrations.js'
 
 export const MIGRATIONS = [
   { version: 1, name: 'init', sql: MIGRATION_001_INIT },
   { version: 2, name: 'item-change-tracking', sql: MIGRATION_002_ITEM_CHANGE },
   { version: 3, name: 'print-ticket', sql: MIGRATION_003_PRINT_TICKET },
-  { version: 4, name: 'fix-non-print-flag', sql: MIGRATION_004_FIX_NON_PRINT_FLAG }
+  { version: 4, name: 'fix-non-print-flag', sql: MIGRATION_004_FIX_NON_PRINT_FLAG },
+  { version: 5, name: 'slip-printed', sql: MIGRATION_005_SLIP_PRINTED }
 ]
 
 export function currentVersion(db) {

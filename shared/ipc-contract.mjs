@@ -64,6 +64,8 @@ export const IPC = {
 
   // 打印
   PRINT_RECEIPT: 'print:receipt',
+  /** 出菜单/加菜单（给顾客核对，无价格） */
+  PRINT_ORDER_SLIP: 'print:orderSlip',
   PRINT_KITCHEN: 'print:kitchen',
   PRINT_KITCHEN_CHANGE: 'print:kitchenChange',
   PRINT_TICKET_LIST: 'print:ticketList',

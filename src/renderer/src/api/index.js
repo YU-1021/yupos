@@ -120,6 +120,7 @@ export const api = {
   // 打印
   print: {
     receipt: (payload) => call((b) => b.print.receipt(payload)),
+    orderSlip: (payload) => call((b) => b.print.orderSlip(payload)),
     reprintReceipt: (payload) => call((b) => b.print.reprintReceipt(payload)),
     kitchen: (payload) => call((b) => b.print.kitchen(payload)),
     kitchenChange: (payload) => call((b) => b.print.kitchenChange(payload)),

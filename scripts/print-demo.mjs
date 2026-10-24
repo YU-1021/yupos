@@ -181,6 +181,10 @@ const voidKitchen = await print.printKitchenTickets({
   operatorId: operator.id
 })
 
+// 出菜单 / 加菜单（给顾客与服务员核对，无价格）
+const orderSlip = await print.printOrderSlip({ orderId, slipType: 'ORDER', operatorId: operator.id })
+const addSlip = await print.printOrderSlip({ orderId, slipType: 'ADD', operatorId: operator.id })
+
 // 结算：现金收款 + 打顾客小票（整合版）
 const detail = repos.orders.detail(orderId)
 db.run(`UPDATE "order" SET status='PAID', pay_method='CASH', paid_cent=?, paid_at=?, confirmed_by=? WHERE id=?`, [
@@ -201,8 +205,9 @@ console.log('')
 console.log('说明：')
 console.log('  · .txt 是实际送打印机的内容（人类可读），先看这个')
 console.log('  · .bin 是 ESC/POS 原始字节，用于排查指令与 GB18030 编码')
-console.log('  · 客户小票 = 整合版：加菜已并入、退菜已扣除，只显示有效数量与最终金额')
-console.log('  · 厨房单不含任何价格；加菜单/退菜单各自独立抬头')
+console.log('  · 出菜单 / 加菜单 = 给顾客与服务员核对，**不含任何价格**')
+console.log('  · 顾客小票 = 结算后才打，整合版：加菜已并入、退菜已扣除，带价格与支付方式')
+console.log('  · 厨房单不含任何价格；首单/加菜单/退菜单各自独立抬头')
 console.log('')
 console.log('就近查看：', path.join(outDir, path.basename(receipt.filePath || '') || ''))
 console.log(`本次生成：首单 ${firstKitchen.tickets.length} 张、加菜单 ${addKitchen.tickets.length} 张、退菜单 ${voidKitchen.tickets.length} 张、顾客小票 1 张`)

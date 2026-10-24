@@ -275,3 +275,15 @@ UPDATE order_item
    AND IFNULL(print_kitchen, 0) = 0
    AND IFNULL(is_custom, 0) = 0;
 `
+
+/**
+ * 迁移 005：记录"加菜单是否已打给顾客"。
+ *
+ * 出菜单/加菜单是**给顾客与服务员核对**用的（不含价格），
+ * 与厨房单是两条独立的纸张流程：厨房单送后厨，出菜单/加菜单给前台。
+ * 所以不能共用 printed_ticket_id（那是"厨房单是否已出"的标记），
+ * 单独记一个 slip_printed，避免同一批加菜反复打加菜单。
+ */
+export const MIGRATION_005_SLIP_PRINTED = `
+ALTER TABLE order_item ADD COLUMN slip_printed INTEGER NOT NULL DEFAULT 0;
+`

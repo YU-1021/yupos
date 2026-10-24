@@ -321,6 +321,36 @@ async function printReceipt(orderId) {
   }
 }
 
+/** 打出菜单（不含价格，给顾客核对）；加菜单只在点单页打 */
+async function printSlip(slipType) {
+  if (!order.value) return
+  if (slipType === 'ADD') {
+    toast.info('加菜单请到点单页打印（收银台只打出菜单与顾客小票）')
+    return
+  }
+  try {
+    const res = await api.print.orderSlip({
+      orderId: order.value.id,
+      slipType: 'ORDER',
+      operatorId: session.operator?.id
+    })
+    if (res?.skipped) {
+      toast.info(res.message || '本单暂无有效菜品')
+      return
+    }
+    if (res?.content && res?.fallback) {
+      await printTextDocuments([{ content: res.content, title: '出菜单' }])
+      toast.warn(res.message || '已改用系统打印')
+    } else if (res?.printed) {
+      toast.success(`出菜单已打印（${res.itemCount || 0} 件，不含价格）`)
+    } else {
+      toast.warn(res?.message || '出菜单打印未完成')
+    }
+  } catch (err) {
+    toast.fromError(err, '出菜单打印失败：')
+  }
+}
+
 async function sendKitchen() {
   if (!order.value) return
   busy.value = true
@@ -436,6 +466,7 @@ onUnmounted(() => {
         @add-dish="() => toast.info('加菜请到点单页：收银台只负责收款')"
         @go-cashier="() => scanInput?.focus()"
         @print-receipt="() => printReceipt()"
+        @print-slip="printSlip"
       />
 
       <div v-else class="muted empty">

@@ -97,6 +97,28 @@ async function cancelOrder() {
   }
 }
 
+/** 出菜单（未结算时用，不含价格） */
+async function printSlip() {
+  if (!detail.value) return
+  try {
+    const res = await api.print.orderSlip({ orderId: detail.value.order.id, slipType: 'ORDER' })
+    if (res?.skipped) {
+      toast.info(res.message || '本单暂无有效菜品')
+      return
+    }
+    if (res?.content && res?.fallback) {
+      await printTextDocument({ content: res.content, title: '出菜单' })
+      toast.warn(res.message || '已改用系统打印')
+    } else if (res?.printed) {
+      toast.success('出菜单已打印（不含价格）')
+    } else {
+      toast.warn(res?.message || '打印未完成')
+    }
+  } catch (err) {
+    toast.fromError(err, '打印失败：')
+  }
+}
+
 async function reprint() {
   if (!detail.value) return
   try {
@@ -270,7 +292,9 @@ onMounted(search)
           >
             去收银台收款 →
           </button>
-          <button class="btn" @click="reprint">重打小票</button>
+          <!-- 顾客小票只在结算后能打；未结算显示"出菜单"（不含价格） -->
+          <button v-if="detail.order.status === 'PAID'" class="btn" @click="reprint">重打小票</button>
+          <button v-else class="btn" @click="printSlip">打出菜单</button>
           <div class="grow"></div>
           <template v-if="detail.order.status === 'PENDING'">
             <input v-model="cancelReason" class="reason" placeholder="作废原因（必填）" />

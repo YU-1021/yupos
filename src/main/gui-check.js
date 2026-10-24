@@ -154,7 +154,12 @@ const PROBE = `(() => {
     actionButtonCount: document.querySelectorAll('.actions button').length,
     features: ['临时菜品', '退菜', '出单到厨房', '加菜', '已退'].filter((f) => txt.includes(f)),
     /** 旧版平铺的打印按钮，重构后不应再出现 */
-    legacyButtons: ['打加菜单', '打退菜单', '送未出过的单', '补打厨房单'].filter((t) => txt.includes(t))
+    /**
+     * 旧版"把厨房单拆成多个按钮"的痕迹。
+     * 注意：**「打加菜单」不在此列** —— 现在它是打给顾客核对的加菜单（无价格），
+     * 是需求要保留的功能；旧的厨房加菜单已并入「出单到厨房」。
+     */
+    legacyButtons: ['打退菜单', '送未出过的单', '补打厨房单'].filter((t) => txt.includes(t))
   }
 })()`
 
@@ -174,6 +179,7 @@ const ROUTES = [
     name: '订单详情',
     setup: 'prepareOrderDetail',
     // 必须：明细有行 + 出现新的合并按钮 + 旧版平铺的打印按钮已消失 + 按钮数收敛
+    // 另外：待支付单打的是「出菜单」（无价格），不能再出现「打顾客小票」
     require: (p) =>
       p.marks.cartPanel &&
       p.marks.cartRows >= 1 &&
@@ -181,7 +187,9 @@ const ROUTES = [
       p.features.includes('出单到厨房') &&
       p.legacyButtons.length === 0 &&
       p.actionButtonCount >= 1 &&
-      p.actionButtonCount <= 5
+      p.actionButtonCount <= 5 &&
+      !p.actionButtons.some((l) => l.includes('顾客小票')) &&
+      p.actionButtons.some((l) => l.includes('出菜单'))
   },  {
     hash: '#/cashier',
     name: '收银',

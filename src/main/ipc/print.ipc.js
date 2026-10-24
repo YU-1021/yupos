@@ -29,8 +29,22 @@ export function registerPrintHandlers(handle, ctx) {
     return { ...payload, orderId }
   }
 
-  /** 顾客小票（整合版）：结算后自动打印 */
+  /** 顾客小票（整合版）：**仅结算后**，带价格，给顾客带走 */
   handle(IPC.PRINT_RECEIPT, (payload) => print.printReceipt(withOperator(requireOrderId(payload))))
+
+  /**
+   * 出菜单 / 加菜单：给顾客与服务员核对用，**不含任何价格**。
+   *   slipType='ORDER' 出菜单（整单有效菜品）
+   *   slipType='ADD'   加菜单（只列还没打过加菜单的加菜）
+   */
+  handle(IPC.PRINT_ORDER_SLIP, (payload) => {
+    const body = requireOrderId(payload)
+    const slipType = String(payload.slipType || 'ORDER').toUpperCase()
+    if (!['ORDER', 'ADD'].includes(slipType)) {
+      throw badRequest('slipType 只能是 ORDER（出菜单）或 ADD（加菜单）')
+    }
+    return print.printOrderSlip(withOperator({ ...body, slipType }))
+  })
 
   /** 重打小票（小票上会标注"补打"） */
   handle(IPC.PRINT_REPRINT_RECEIPT, (payload) =>

@@ -32,7 +32,12 @@ export function effectiveQty(row) {
   if (!row) return 0
   if (row.change_type === CHANGE_TYPE.VOID) return 0
   if (row.change_type === CHANGE_TYPE.ADD) {
-    return Math.max(0, Number(row.change_qty ?? row.qty) || 0)
+    // 加菜行同样可以被退（客人后加的菜也可能不要），
+    // 所以 effective_amount 必须扣掉针对这一行的退菜数。
+    // 早期这里没扣，导致"退了加菜但金额不变"，看着像退不掉。
+    const qty = Math.max(0, Number(row.change_qty ?? row.qty) || 0)
+    const voided = Math.max(0, Number(row.voided_qty) || 0)
+    return Math.max(0, qty - voided)
   }
   const qty = Math.max(0, Number(row.qty) || 0)
   const voided = Math.max(0, Number(row.voided_qty) || 0)
@@ -60,7 +65,9 @@ export function decorateItems(items = []) {
   const decorated = items.map((row) => {
     const withVoided = {
       ...row,
-      voided_qty: row.change_type === CHANGE_TYPE.NORMAL ? voidedByRef.get(row.id) || 0 : 0
+      // 原始行与加菜行都可能被退，退菜数都要算上；
+      // 退菜行自身是留痕，不参与"被退"统计。
+      voided_qty: row.change_type === CHANGE_TYPE.VOID ? 0 : voidedByRef.get(row.id) || 0
     }
     const qty = effectiveQty(withVoided)
     return {
@@ -146,6 +153,8 @@ export function planKitchenTickets(items = []) {
 
     if (row.change_type === CHANGE_TYPE.ADD || row.change_type === CHANGE_TYPE.VOID) {
       if (alreadyTried(row)) continue
+      // 加菜行被退光了就不必再通知厨房加菜（否则厨房会做一道已经取消的菜）
+      if (row.change_type === CHANGE_TYPE.ADD && Number(row.effective_qty ?? row.change_qty ?? 0) <= 0) continue
       plan[row.change_type].push(row)
     }
   }

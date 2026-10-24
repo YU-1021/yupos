@@ -213,6 +213,22 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
       `total=${customAdded.summary.total_cent}`
     )
 
+    // 加菜单（给顾客核对，无价格）：打过一次后不该重复打
+    const addSlip = await call(IPC.PRINT_ORDER_SLIP, { orderId, slipType: 'ADD' })
+    check(
+      '加菜单只列加菜行（不含原始行）',
+      (addSlip.items || []).length >= 1 && (addSlip.items || []).every((i) => i.is_addition === true),
+      JSON.stringify(addSlip.items)
+    )
+    check('加菜单带上加菜的备注', (addSlip.content || '').includes('少辣'), addSlip.content)
+    check('加菜单不含价格', !/￥|\d+\.\d{2}/.test((addSlip.content || '').replace(/[0-9]{4}-[0-9]{2}-[0-9]{2}/g, '')))
+    const addSlipAgain = await call(IPC.PRINT_ORDER_SLIP, { orderId, slipType: 'ADD' })
+    check(
+      '同一批加菜不重复打加菜单',
+      addSlipAgain.skipped === true && (addSlipAgain.items || []).length === 0,
+      addSlipAgain.message
+    )
+
     // 退菜：不物理删除原行，追加 VOID 留痕
     const targetNormal = customAdded.groups.normal[0]
     const voided = await call(IPC.ORDER_VOID_ITEM, {
@@ -301,29 +317,46 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
         JSON.stringify(beforeReprint.groups.normal.map((r) => r.printed_qty))
     )
 
-    const receipt = await call(IPC.PRINT_RECEIPT, { orderId })
-    check('小票回退时带可打印文本', receipt.fallback === true && typeof receipt.content === 'string')
-    // 顺带在此（仍是生产模式）验证"未配置打印机 → 回退系统打印"的语义
-    const fallbackReceipt = await call(IPC.PRINT_RECEIPT, { orderId: packOrder.order.id })
+    // 待支付单打的是「出菜单」（不含价格）；顾客小票只在结算后打。
+    const slip = await call(IPC.PRINT_ORDER_SLIP, { orderId, slipType: 'ORDER' })
+    check('出菜单回退时带可打印文本', slip.fallback === true && typeof slip.content === 'string')
+    check('出菜单不含任何价格', !/￥|\d+\.\d{2}/.test((slip.content || '').replace(/[0-9]{4}-[0-9]{2}-[0-9]{2}/g, '')), slip.content)
+    check('出菜单含桌号与单号', (slip.content || '').includes('号桌') && (slip.content || '').includes('Y2026'))
+
+    // 顾客小票必须结算后才能打（这是业务硬约定，不是技术限制）
+    let receiptGuard = null
+    try {
+      await call(IPC.PRINT_RECEIPT, { orderId })
+    } catch (err) {
+      receiptGuard = err
+    }
     check(
-      '未配置打印机时回退并带文本',
-      fallbackReceipt.fallback === true &&
-        typeof fallbackReceipt.content === 'string' &&
-        fallbackReceipt.content.length > 20,
-      fallbackReceipt.message
+      '未结算拒绝打顾客小票',
+      receiptGuard?.code === 'BAD_REQUEST' && String(receiptGuard.message).includes('结算'),
+      receiptGuard?.message
+    )
+
+    // 顺手验证"未配置打印机 → 回退系统打印"的语义（同样是待支付单 → 用出菜单）
+    const fallbackSlip = await call(IPC.PRINT_ORDER_SLIP, { orderId: packOrder.order.id, slipType: 'ORDER' })
+    check(
+      '未配置打印机时出菜单回退并带文本',
+      fallbackSlip.fallback === true &&
+        typeof fallbackSlip.content === 'string' &&
+        fallbackSlip.content.length > 20,
+      fallbackSlip.message
     )
     check(
       '回退时明确说明已改用系统打印',
-      typeof fallbackReceipt.message === 'string' && fallbackReceipt.message.length > 0,
-      fallbackReceipt.message
+      typeof fallbackSlip.message === 'string' && fallbackSlip.message.length > 0,
+      fallbackSlip.message
     )
     // 打印失败路径验证完毕，切回模拟模式供后面的模拟打印断言使用
     await call(IPC.SETTING_SET_MODE, { mode: 'dev' })
     check('打印失败路径验证完毕，切回模拟模式', (await call(IPC.SETTING_MODE)).mode === 'dev')
     check(
-      '小票为整合后金额',
-      receipt.content.includes(((2800 * 3 + 8888) / 100).toFixed(2)),
-      `期望 ${((2800 * 3 + 8888) / 100).toFixed(2)}`
+      '出菜单为整单件数',
+      typeof slip.itemCount === 'number' && slip.itemCount > 0,
+      `items=${slip.itemCount}`
     )
     const printLogs = await call(IPC.PRINT_LOGS, { orderId })
     check('打印日志已落库', printLogs.length >= 2, `logs=${printLogs.length}`)
@@ -336,16 +369,18 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     check('模拟打印状态可查', simStatus.simulate === true && !!simStatus.dir)
     check('模拟目录可自定义（自检不污染桌面）', String(simStatus.dir).startsWith(simDir), simStatus.dir)
 
-    const simReceipt = await call(IPC.PRINT_RECEIPT, { orderId })
-    check('模拟打印被判定为已打印', simReceipt.printed === true && simReceipt.simulated === true)
-    check('模拟打印给出 txt 路径', !!simReceipt.filePath)
-    const simExists = await import('node:fs').then((fs) => fs.existsSync(simReceipt.filePath))
-    check('模拟打印 txt 真实落盘', simExists === true, simReceipt.filePath)
+    // 模拟通道用「出菜单」验证（待支付单；顾客小票要求已结算）
+    const simSlip = await call(IPC.PRINT_ORDER_SLIP, { orderId, slipType: 'ORDER' })
+    check('模拟打印被判定为已打印', simSlip.printed === true && simSlip.simulated === true)
+    check('模拟打印给出 txt 路径', !!simSlip.filePath)
+    const simExists = await import('node:fs').then((fs) => fs.existsSync(simSlip.filePath))
+    check('模拟打印 txt 真实落盘', simExists === true, simSlip.filePath)
     if (simExists) {
       const fs = await import('node:fs')
-      const txt = fs.readFileSync(simReceipt.filePath, 'utf8')
+      const txt = fs.readFileSync(simSlip.filePath, 'utf8')
       check('模拟 txt 含抬头与指令清单', txt.includes('yupos 模拟打印') && txt.includes('ESC/POS 指令清单'))
       check('模拟 txt 含中文正文', /[\u4e00-\u9fa5]/.test(txt))
+      check('出菜单 txt 正文不含价格', !/￥|\d+\.\d{2}/.test(txt.split('以下为实际要送到打印机的内容')[1] || ''))
     }
     const simTest = await call(IPC.PRINTER_TEST, { printerName: '（模拟）', paperCols: 32 })
     check('测试页走模拟通道', simTest.simulated === true && !!simTest.filePath)

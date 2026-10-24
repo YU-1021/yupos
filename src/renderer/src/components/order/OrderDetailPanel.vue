@@ -43,7 +43,9 @@ const emit = defineEmits([
   /** 展开加菜用的菜单面板（由父组件决定怎么展示） */
   'add-dish',
   'go-cashier',
-  'print-receipt'
+  'print-receipt',
+  /** 打出菜单/加菜单（待支付时用，不含价格） */
+  'print-slip'
 ])
 
 const tableNo = ref('')
@@ -72,6 +74,13 @@ const pendingKitchenCount = computed(() => {
 })
 
 const additionCount = computed(() => (props.additions || []).length)
+
+/** 还没打过「加菜单」的加菜项数（打给顾客核对的加菜单，与厨房加菜单是两条流程） */
+const pendingAddSlipCount = computed(() =>
+  (props.detail?.items || []).filter(
+    (i) => i.change_type === 'ADD' && !i.slip_printed && Number(i.effective_qty) > 0
+  ).length
+)
 
 function yuan(cent) {
   return (Number(cent || 0) / 100).toFixed(2)
@@ -195,16 +204,28 @@ defineExpose({ saveMeta, syncMeta })
           去收款 ¥{{ yuan(summary.total_cent) }}
         </button>
 
-        <template v-if="view === 'order'">
-          <div class="grow"></div>
-          <button class="btn" :disabled="busy" @click="emit('print-receipt')">打顾客小票</button>
-          <button class="btn primary" :disabled="busy" @click="emit('go-cashier')">去收银 →</button>
-        </template>
+        <div class="grow"></div>
+        <!-- 未结算：打的是"出菜单/加菜单"（不含价格），顾客小票留到结算后 -->
+        <button class="btn" :disabled="busy" @click="emit('print-slip', 'ORDER')">打出菜单</button>
+        <button
+          v-if="view === 'order' && pendingAddSlipCount > 0"
+          class="btn"
+          :disabled="busy"
+          @click="emit('print-slip', 'ADD')"
+        >
+          打加菜单（{{ pendingAddSlipCount }}）
+        </button>
+        <button v-if="view === 'order'" class="btn primary" :disabled="busy" @click="emit('go-cashier')">
+          去收银 →
+        </button>
       </template>
 
       <template v-else>
         <div class="grow"></div>
-        <button class="btn" :disabled="busy" @click="emit('print-receipt')">打顾客小票</button>
+        <!-- 已结算：这才是给顾客带走的顾客小票（带价格与支付方式） -->
+        <button class="btn" :class="{ primary: true }" :disabled="busy" @click="emit('print-receipt')">
+          打顾客小票
+        </button>
         <button class="btn" :disabled="busy" @click="emit('go-cashier')">查看收款 →</button>
       </template>
     </div>

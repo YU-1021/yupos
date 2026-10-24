@@ -128,6 +128,7 @@ const api = {
   // 打印
   print: {
     receipt: (payload) => invoke(IPC.PRINT_RECEIPT, payload),
+    orderSlip: (payload) => invoke(IPC.PRINT_ORDER_SLIP, payload),
     reprintReceipt: (payload) => invoke(IPC.PRINT_REPRINT_RECEIPT, payload),
     kitchen: (payload) => invoke(IPC.PRINT_KITCHEN, payload),
     kitchenChange: (payload) => invoke(IPC.PRINT_KITCHEN_CHANGE, payload),

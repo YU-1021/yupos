@@ -240,6 +240,37 @@ async function updateMeta(payload) {
  * 因此统一放在「订单管理」页（带原因输入），由店长/老板处理。
  */
 
+/**
+ * 打出菜单 / 加菜单：给顾客与服务员核对，**不含任何价格**。
+ * 与「顾客小票」分开：小票只在结算后打（带价格与支付方式）。
+ */
+async function printSlip(slipType) {
+  const label = slipType === 'ADD' ? '加菜单' : '出菜单'
+  try {
+    const res = await api.print.orderSlip({
+      orderId: orderId.value,
+      slipType,
+      operatorId: session.operator?.id
+    })
+    if (res?.skipped) {
+      toast.info(res.message || `没有需要打印的${label}`)
+      return
+    }
+    if (res?.content && res?.fallback) {
+      await printTextDocuments([{ content: res.content, title: label }])
+      toast.warn(res.message || '已改用系统打印')
+    } else if (res?.printed) {
+      toast.success(`${label}已打印（${res.itemCount || 0} 件，不含价格）`)
+    } else {
+      toast.warn(res?.message || `${label}打印未完成`)
+    }
+    // 加菜单打完后 slip_printed 会变，刷新一下让角标消失
+    if (slipType === 'ADD') await load()
+  } catch (err) {
+    toast.fromError(err, `${label}打印失败：`)
+  }
+}
+
 async function printReceipt() {
   try {
     const res = await api.print.receipt({ orderId: orderId.value })
@@ -247,7 +278,7 @@ async function printReceipt() {
       await printTextDocuments([{ content: res.content, title: '顾客小票' }])
       toast.warn(res.message || '已改用系统打印')
     } else if (res?.printed) {
-      toast.success('小票已打印')
+      toast.success('顾客小票已打印')
     } else {
       toast.warn(res?.message || '打印未完成')
     }
@@ -305,6 +336,7 @@ onUnmounted(() => offOrderChanged?.())
         @add-dish="openAddDish"
         @go-cashier="goCashier"
         @print-receipt="printReceipt"
+        @print-slip="printSlip"
       />
     </div>
 

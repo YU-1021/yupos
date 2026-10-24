@@ -25,6 +25,7 @@ import { resolveSimulateDir, writeSimulatedPrint, desktopDir } from './simulate.
 import { resolveOutputDir } from '../output-paths.js'
 import { buildReceiptBuffer, renderReceiptText } from './templates/receipt.js'
 import { buildKitchenBuffer, renderKitchenText } from './templates/kitchen.js'
+import { buildOrderSlipBuffer, renderOrderSlipText, SLIP_TYPE } from './templates/order-slip.js'
 import { badRequest, notFound } from '../util/errors.js'
 import { formatDateTime } from '../util/time.js'
 import { encodingAvailable, DEFAULT_ENCODING } from './encoding.js'
@@ -158,14 +159,126 @@ export function createPrintService(ctx) {
     return deliver({ printerName, buffer, content })
   }
 
+  // ───────────────────────── 出菜单 / 加菜单（前台给顾客核对，无价格）─────────────────────────
+
+  /**
+   * 出菜单 / 加菜单。
+   *
+   * 与「顾客小票」的分工（这是业务上的硬约定）：
+   *   出菜单   ：开单后就能打，**不含任何价格**，给服务员上菜核对 / 顾客确认点了什么
+   *   加菜单   ：加菜后单独打一张，只列本次新增的菜，同样不含价格
+   *   顾客小票 ：**只有结算完成后**才打，带单价、合计与支付方式，给顾客带走
+   *
+   * @param {{ orderId:number, slipType?:'ORDER'|'ADD', printerName?:string, operatorId?:number }} payload
+   */
+  async function printOrderSlip(payload = {}) {
+    const detail = loadOrder(payload.orderId)
+    const slipType = payload.slipType === SLIP_TYPE.ADD ? SLIP_TYPE.ADD : SLIP_TYPE.ORDER
+
+    const printer = payload.printerName
+      ? repos.printers.listAll().find((p) => p.name === payload.printerName)
+      : repos.printers.defaultReceipt()
+    const printerName = printer?.name || payload.printerName || ''
+    const cols = printer?.paper_cols || config.receipt.paperCols || 32
+
+    // 出菜单：整单有效菜品（原始行 + 加菜行，已退的自动扣除）
+    // 加菜单：只列还没打过加菜单的加菜行
+    const liveRows = detail.items.filter((r) => r.change_type !== CHANGE_TYPE.VOID)
+    const picked =
+      slipType === SLIP_TYPE.ADD
+        ? liveRows.filter((r) => r.change_type === CHANGE_TYPE.ADD && !r.slip_printed)
+        : liveRows
+
+    const items = picked
+      .map((r) => ({
+        dish_name: r.dish_name,
+        qty: Number(r.effective_qty) || 0,
+        remark: r.remark,
+        is_addition: r.change_type === CHANGE_TYPE.ADD,
+        id: r.id
+      }))
+      .filter((i) => i.qty > 0)
+
+    if (!items.length) {
+      const why =
+        slipType === SLIP_TYPE.ADD ? '没有需要打印的加菜（可能已经打过加菜单）' : '本单暂无有效菜品'
+      return { printed: false, skipped: true, message: why, tickets: [], slipType }
+    }
+
+    const data = {
+      shopName: config.app.shopName,
+      order: detail.order,
+      items,
+      slipType,
+      cols,
+      printTime: formatDateTime(),
+      printRemark: config.kitchen?.printRemark !== false
+    }
+    const content = renderOrderSlipText(data)
+    const buffer = buildOrderSlipBuffer(data, { cutMode: printer?.cut_mode ?? 0 })
+
+    const result = await dispatch({
+      printerName,
+      buffer,
+      content,
+      kind: slipType === SLIP_TYPE.ADD ? 'slip-add' : 'slip-order',
+      label: slipType === SLIP_TYPE.ADD ? '加菜单' : '出菜单',
+      paperCols: cols
+    })
+
+    // 投递成功才标记：失败时数量还留着，操作员可以再点一次
+    const delivered = result.printed || result.simulated || result.fallback
+    if (delivered && slipType === SLIP_TYPE.ADD) {
+      const ids = picked.map((r) => r.id)
+      db.tx(() => {
+        for (const id of ids) db.run('UPDATE order_item SET slip_printed = 1 WHERE id = ?', [id])
+      })
+    }
+
+    recordPrint({
+      order_id: detail.order.id,
+      job_type: slipType === SLIP_TYPE.ADD ? 'slip_add' : 'slip_order',
+      printer_id: printer?.id ?? null,
+      printer_name: printerName,
+      paper_cols: cols,
+      item_count: items.reduce((n, i) => n + i.qty, 0),
+      status: delivered ? 'SUCCESS' : 'FAIL',
+      err_msg: delivered ? null : result.message,
+      operator_id: payload.operatorId ?? null
+    })
+
+    logger.info(
+      `${slipType === SLIP_TYPE.ADD ? '加菜单' : '出菜单'}：${detail.order.order_no} ${items.length} 项 ` +
+        `→ ${printerName || '(未配置打印机)'}${result.simulated ? '（模拟）' : ''}`
+    )
+
+    return {
+      ...result,
+      kind: slipType,
+      slipType,
+      cols,
+      /** 始终带回可打印文本：RAW 失败或模拟模式下，渲染层都要靠它兜底 */
+      content: result.content || content,
+      itemCount: items.reduce((n, i) => n + i.qty, 0),
+      items,
+      message: delivered
+        ? `${slipType === SLIP_TYPE.ADD ? '加菜单' : '出菜单'}已打印（无价格清单）`
+        : result.message
+    }
+  }
+
   // ───────────────────────── 顾客小票 ─────────────────────────
 
   /**
-   * 顾客小票（整合版）。结算后调用；重打时标记 reprint。
+   * 顾客小票（整合版）。**只有结算完成后才能打**——它带单价、合计与支付方式，
+   * 是给顾客带走的凭证。未结算的单请用 printOrderSlip（出菜单，不含价格）。
    * @param {{ orderId:number, printerName?:string, operatorId?:number, reprint?:boolean }} payload
    */
   async function printReceipt(payload = {}) {
     const detail = loadOrder(payload.orderId)
+    if (detail.order.status !== 'PAID') {
+      throw badRequest('顾客小票只在结算后打印；未结算可打「出菜单」（不含价格）')
+    }
     const printer = payload.printerName
       ? repos.printers.listAll().find((p) => p.name === payload.printerName)
       : repos.printers.defaultReceipt()
@@ -270,7 +383,13 @@ export function createPrintService(ctx) {
       for (const [type, rows] of sections.entries()) {
         const items = rows.map((r) => ({
           dish_name: r.dish_name,
-          qty: type === CHANGE_TYPE.NORMAL ? Number(r.qty || 0) : Number(r.change_qty || r.qty || 0),
+          // 加菜用**有效数量**：加菜行也可能被部分退掉，厨房应只做剩下的份数
+          qty:
+            type === CHANGE_TYPE.NORMAL
+              ? Number(r.qty || 0)
+              : type === CHANGE_TYPE.ADD
+                ? Number(r.effective_qty ?? r.change_qty ?? r.qty ?? 0)
+                : Number(r.change_qty || r.qty || 0),
           remark: r.remark,
           price_cent: r.price_cent
         }))
@@ -527,6 +646,7 @@ export function createPrintService(ctx) {
       return res
     },
     printReceipt,
+    printOrderSlip,
     printKitchenTickets,
     reprintTicket,
     listTickets,
