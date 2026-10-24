@@ -32,6 +32,10 @@ import { encodingAvailable, DEFAULT_ENCODING } from './encoding.js'
 import { createBuilder, ALIGN, money } from './escpos.js'
 import { CHANGE_TYPE, planKitchenTickets, TICKET_TYPE_TEXT } from '../util/order-items.js'
 
+/** 连续投递多台打印机之间的间隔（毫秒）：防止热敏机丢单 */
+const PRINT_GAP_MS = 400
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
 /** 多张单合并到一台打印机时，纸间留一句提示，方便撕纸分拣 */
 const PRINTER_SEP = '\n\n---------- 换纸 ----------\n\n'
 
@@ -183,17 +187,27 @@ export function createPrintService(ctx) {
 
     // 出菜单：整单有效菜品（原始行 + 加菜行，已退的自动扣除）
     // 加菜单：只列还没打过加菜单的加菜行
+    //
+    // 注意：**不按 print_kitchen 过滤**。那个开关只管"送不送厨房"，
+    // 而出菜单是给服务员划菜核对的 —— 酒水、纸巾这些不送厨房的东西
+    // 同样是服务员要上的，漏掉反而会出错。
     const liveRows = detail.items.filter((r) => r.change_type !== CHANGE_TYPE.VOID)
     const picked =
       slipType === SLIP_TYPE.ADD
         ? liveRows.filter((r) => r.change_type === CHANGE_TYPE.ADD && !r.slip_printed)
         : liveRows
 
+    // 分类排序：按菜单里的分类顺序分组，服务员能一个档口一个档口核对
+    const categoryOrder = Object.fromEntries(
+      repos.categories.listAll().map((c) => [c.name, Number(c.sort_no ?? 999)])
+    )
+
     const items = picked
       .map((r) => ({
         dish_name: r.dish_name,
         qty: Number(r.effective_qty) || 0,
         remark: r.remark,
+        category_name: r.category_name,
         is_addition: r.change_type === CHANGE_TYPE.ADD,
         id: r.id
       }))
@@ -210,6 +224,7 @@ export function createPrintService(ctx) {
       order: detail.order,
       items,
       slipType,
+      categoryOrder,
       cols,
       printTime: formatDateTime(),
       printRemark: config.kitchen?.printRemark !== false
@@ -367,11 +382,17 @@ export function createPrintService(ctx) {
 
     const tickets = []
     let anyPrinted = false
+    let dispatched = 0
 
     for (const { printer, sections } of groups.values()) {
       const cols = printer?.paper_cols || config.kitchen.paperCols || 32
       const printerName = printer?.name || ''
       const printTime = formatDateTime()
+
+      // 多台打印机时，每投递一台之间留一点间隔。
+      // 便宜的 58mm 热敏机连续收任务容易丢单/串纸（参考项目也是这么处理的）。
+      if (dispatched > 0) await sleep(PRINT_GAP_MS)
+      dispatched++
 
       // 该台机器的所有工单一次性投递（减少走纸等待）
       const buffers = []

@@ -101,7 +101,9 @@ const { id: orderId } = store.insert('order', {
 const rows = [
   { dish: dishes[0], qty: 1, remark: '多放辣' },
   { dish: dishes[1], qty: 1, remark: null },
-  { dish: dishes[4], qty: 3, remark: null }
+  { dish: dishes[4], qty: 3, remark: null },
+  // 酒水：print_kitchen=0（不送厨房），但出菜单里必须有 —— 服务员也要上
+  { dish: dishes[3], qty: 2, remark: null }
 ]
 let seq = 0
 for (const r of rows) {

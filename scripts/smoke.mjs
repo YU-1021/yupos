@@ -642,26 +642,44 @@ check('退菜单数量带 - 前缀', kitchenVoid.includes('-1'))
 check('退菜单提示厨房停做', kitchenVoid.includes('停做'))
 
 // ── 出菜单 / 加菜单：给顾客与服务员核对，与厨房单一样**不含价格** ──
+// 格式要点（参考 example/xueyuan-web-h5 的 orderTicket.js）：
+//   桌号超大字、按分类分组、多份按份拆行（第1份/第2份）
 const slipItems = [
-  { dish_name: '小炒肉', qty: 2, remark: '少辣', is_addition: false },
-  { dish_name: '拍黄瓜', qty: 1, remark: null, is_addition: true }
+  { dish_name: '小炒肉', qty: 2, remark: '少辣', category_name: '热菜', is_addition: false },
+  { dish_name: '拍黄瓜', qty: 1, remark: null, category_name: '凉菜', is_addition: true },
+  { dish_name: '冰镇啤酒', qty: 3, remark: null, category_name: '酒水', is_addition: false }
 ]
 const slipOrderText = renderOrderSlipText({
   shopName: config.app.shopName,
   order: finalDetail.order,
   items: slipItems,
   slipType: 'ORDER',
+  categoryOrder: { 热菜: 1, 凉菜: 2, 酒水: 3 },
   cols: 32
 })
 check('出菜单有独立抬头', slipOrderText.includes('出 菜 单'), slipOrderText.slice(0, 40))
-check('出菜单含菜名与数量', slipOrderText.includes('小炒肉') && slipOrderText.includes('拍黄瓜'))
+check('出菜单含菜名', slipOrderText.includes('小炒肉') && slipOrderText.includes('拍黄瓜'))
 check('出菜单含备注', slipOrderText.includes('少辣'))
 check(
   '出菜单不含任何价格',
-  !/￥|\d+\.\d{2}/.test(slipOrderText.replace(/[0-9]{4}-[0-9]{2}-[0-9]{2}/g, '')),
+  !/￥|\d+\.\d{2}/.test(slipOrderText.replace(/[0-9]{4}-[0-9]{2}-\d{2}/g, '')),
   slipOrderText
 )
-check('出菜单合计件数', slipOrderText.includes('3 件'), slipOrderText.split('\n').slice(-4).join(' / '))
+check('出菜单按分类分组', slipOrderText.includes('【热菜】') && slipOrderText.includes('【酒水】'))
+check(
+  '出菜单分类按 sort_no 排序',
+  slipOrderText.indexOf('【热菜】') < slipOrderText.indexOf('【凉菜】') &&
+    slipOrderText.indexOf('【凉菜】') < slipOrderText.indexOf('【酒水】'),
+  slipOrderText
+)
+// 多份拆行：3 份啤酒就是 3 行，分别标第1/2/3份
+check(
+  '多份按份拆行（第1/2/3份）',
+  ['第1份', '第2份', '第3份'].every((t) => slipOrderText.includes(t)),
+  slipOrderText
+)
+check('单份菜不标份号（只有多份才拆）', !/拍黄瓜\s+第\d份/.test(slipOrderText), slipOrderText)
+check('出菜单合计按份数', slipOrderText.includes('6 份'), slipOrderText.split('\n').slice(-4).join(' / '))
 
 const slipAddText = renderOrderSlipText({
   shopName: config.app.shopName,
