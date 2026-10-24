@@ -25,6 +25,88 @@ const PROBE = `(() => {
     textSample: txt.replace(/\\s+/g, ' ').slice(0, 120),
     navItems: document.querySelectorAll('.nav-item').length,
     isLoginGate: !!document.querySelector('.gate'),
+    /**
+     * 布局体检：兄弟面板之间是否互相重叠。
+     *
+     * 加这条的原因：上一轮把 .cols 做成"填满视口 + 子列各自滚动"后，
+     * 长表单页（设置、打印机设置）的面板被流量高度裁掉、叠在了一起，
+     * 表现为"后面的设置被挡住了"——而当时的断言只看元素是否存在，
+     * 完全抓不到这种问题。
+     */
+    layout: (() => {
+      // 同一父容器下的 .panel 视为兄弟，两两比较是否相交
+      const panels = [...document.querySelectorAll('.panel')]
+      const overlaps = []
+      for (let i = 0; i < panels.length; i++) {
+        for (let j = i + 1; j < panels.length; j++) {
+          const a = panels[i]
+          const b = panels[j]
+          if (a.parentElement !== b.parentElement) continue
+          const ra = a.getBoundingClientRect()
+          const rb = b.getBoundingClientRect()
+          const ox = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left)
+          const oy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top)
+          // 允许 1px 取整误差；只有真正相交才算重叠
+          if (ox > 1 && oy > 1) overlaps.push(Math.round(Math.min(ox, oy)))
+        }
+      }
+
+      /**
+       * 找到真正的滚动容器：从 .page 往上找到第一个可滚动的祖先
+       * （本应用里是外壳的 .content，它有 overflow:auto）。
+       */
+      const scrollerOf = (el) => {
+        let cur = el
+        while (cur && cur !== document.documentElement) {
+          const cs = getComputedStyle(cur)
+          if (cs.overflowY === 'auto' || cs.overflowY === 'scroll') {
+            if (cur.scrollHeight > cur.clientHeight + 2) return cur
+          }
+          cur = cur.parentElement
+        }
+        return null
+      }
+      const page = document.querySelector('.page') || document.querySelector('.content') || document.body
+      const scroller = scrollerOf(page)
+      const reachable = !scroller || scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
+
+      /**
+       * 被裁掉的内容：元素内容比自身高，但 overflow 是 hidden/clip
+       * —— 用户再怎么滚也看不到，这就是"后面的设置被挡住了"的根因。
+       */
+      const clipped = []
+      for (const el of [page, ...page.querySelectorAll('*')]) {
+        const cs = getComputedStyle(el)
+        if (cs.overflowY !== 'hidden' && cs.overflowY !== 'clip') continue
+        if (el.scrollHeight > el.clientHeight + 4 && el.clientHeight > 0) {
+          const cls = el.className ? String(el.className).split(' ').filter(Boolean).join('.') : ''
+          clipped.push({
+            sel: cls ? '.' + cls : el.tagName,
+            lost: el.scrollHeight - el.clientHeight
+          })
+        }
+      }
+
+      return {
+        panelCount: panels.length,
+        overlaps,
+        maxOverlap: overlaps.length ? Math.max(...overlaps) : 0,
+        pageScrollable: !!page && page.classList.contains('page-scroll'),
+        /** 外层滚动容器能否滚到底（一开始应停在顶部，所以这里只看"有没有滚动条"） */
+        scroller: scroller
+          ? {
+              sel: scroller.className ? '.' + String(scroller.className).split(' ').filter(Boolean).join('.') : scroller.tagName,
+              contentH: scroller.scrollHeight,
+              viewH: scroller.clientHeight,
+              atTop: scroller.scrollTop < 2
+            }
+          : null,
+        pageContentH: page.scrollHeight,
+        pageViewH: page.clientHeight,
+        clipped,
+        clippedCount: clipped.length
+      }
+    })(),
     // 各页面的关键元素（确认功能真的挂上了，而不只是页面非空）
     marks: {
       menuBrowser: !!document.querySelector('.dish-grid'),         // 选菜区
@@ -247,14 +329,73 @@ export async function checkRenderer(ctx, win) {
       if (prepared) hash = prepared.hash
     }
     const probe = await navigateAndProbe(win, hash)
+
+    /**
+     * 硬断言：如果这页需要滚动，就**真的滚到底**，
+     * 确认最后一个面板能进入视口 —— 这才等价于"用户能看到最后一项设置"。
+     * 前面只测"有没有被裁掉"，这条测"够不够得着"。
+     */
+    let reachProbe = null
+    if (probe?.layout?.scroller) {
+      reachProbe = await evalInPage(
+        win,
+        `(() => {
+          const el = document.querySelector('.content') || document.scrollingElement
+          if (!el) return { ok: false, reason: '找不到滚动容器' }
+          el.scrollTop = el.scrollHeight
+          return { ok: true, scrollTop: el.scrollTop, scrollH: el.scrollHeight, clientH: el.clientHeight }
+        })()`
+      )
+      await new Promise((r) => setTimeout(r, 250))
+      const bottomProbe = await evalInPage(
+        win,
+        `(() => {
+          const panels = [...document.querySelectorAll('.panel')]
+          const last = panels[panels.length - 1]
+          if (!last) return { ok: false, reason: '没有面板' }
+          const r = last.getBoundingClientRect()
+          const vh = window.innerHeight
+          return {
+            ok: true,
+            lastPanelTop: Math.round(r.top),
+            lastPanelBottom: Math.round(r.bottom),
+            viewportH: vh,
+            /** 最后一个面板的底部必须落在视口内 */
+            lastPanelVisible: r.bottom <= vh + 2 && r.top >= -2
+          }
+        })()`
+      )
+      reachProbe = { ...reachProbe, ...bottomProbe }
+    }
+    const reachableOk = !probe?.layout?.scroller || reachProbe?.lastPanelVisible === true
+    if (!reachableOk) {
+      errors.push(
+        `${route.name}页滚到底后仍有内容看不到（最后面板底 ${reachProbe?.lastPanelBottom} > 视口 ${reachProbe?.viewportH}）`
+      )
+    }
+
     const baseOk = !!probe && probe.mounted && probe.textLength > 20 && !probe.isLoginGate
     const extraOk = route.require ? route.require(probe) : true
+    // 布局体检：兄弟面板不得重叠；不得有"内容被 overflow 裁掉"的容器
+    const layout = probe?.layout || {}
+    const noOverlap = (layout.maxOverlap || 0) <= 1
+    const notClipped = (layout.clippedCount || 0) === 0
+    const layoutOk = noOverlap && notClipped && reachableOk
+    if (!noOverlap) {
+      errors.push(`${route.name}页布局重叠：最大重叠 ${layout.maxOverlap}px（后面的设置会被挡住）`)
+    }
+    if (!notClipped) {
+      const worst = (layout.clipped || []).sort((a, b) => b.lost - a.lost)[0]
+      errors.push(
+        `${route.name}页有内容被裁掉：${worst?.sel || '?'} 隐藏了 ${worst?.lost || 0}px（滚动也看不到）`
+      )
+    }
     pages.push({
       ...route,
       hash,
       setup: undefined,
       require: undefined,
-      ok: baseOk && extraOk,
+      ok: baseOk && extraOk && layoutOk,
       mounted: probe?.mounted ?? false,
       textLength: probe?.textLength ?? 0,
       title: probe?.title ?? '',
@@ -263,7 +404,29 @@ export async function checkRenderer(ctx, win) {
       features: probe?.features ?? [],
       legacyButtons: probe?.legacyButtons ?? [],
       actionButtonCount: probe?.actionButtonCount ?? 0,
-      failReason: !baseOk ? '页面未渲染出内容' : !extraOk ? '关键元素缺失' : ''
+      layout: {
+        panelCount: layout.panelCount ?? 0,
+        maxOverlap: layout.maxOverlap ?? 0,
+        pageScrollable: !!layout.pageScrollable,
+        pageContentH: layout.pageContentH ?? 0,
+        pageViewH: layout.pageViewH ?? 0,
+        scroller: layout.scroller || null,
+        clippedCount: layout.clippedCount ?? 0,
+        reachable: reachableOk,
+        lastPanelBottom: reachProbe?.lastPanelBottom ?? null,
+        viewportH: reachProbe?.viewportH ?? null
+      },
+      failReason: !baseOk
+        ? '页面未渲染出内容'
+        : !extraOk
+          ? '关键元素缺失'
+          : !noOverlap
+            ? `布局重叠 ${layout.maxOverlap}px`
+            : !notClipped
+              ? `内容被裁掉 ${(layout.clipped || [])[0]?.lost || 0}px`
+              : !reachableOk
+                ? '滚到底仍有内容看不到'
+                : ''
     })
   }
 

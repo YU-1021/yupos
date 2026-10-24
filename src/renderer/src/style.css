@@ -289,7 +289,25 @@ textarea::placeholder {
   flex-direction: column;
   gap: var(--sp-3);
 }
-/* 多列布局：列数固定，每列内部自行滚动 */
+
+/**
+ * 长表单页：**按内容自然撑高**，滚动交给外层 .content（它已经是 overflow:auto）。
+ *
+ * 为什么不复用默认的"填满视口 + 子列各自滚动"：
+ * 设置页、打印机设置这类页面是一条很长的表单，内容比视口高。
+ * 若各列独立滚动，列会被视口高度裁掉、看起来"后面的设置被挡住了"。
+ * 这里只解除高度限制，**不要**再加 overflow（会造成嵌套滚动条）。
+ *
+ * 判断标准：
+ *   列表/工作台类页面（点单、收银、订单）→ 用默认 .page，列内滚动更顺手
+ *   表单/配置类页面（设置、打印机）      → 加 .page-scroll，整页滚动
+ */
+.page-scroll {
+  height: auto;
+  min-height: 100%;
+}
+
+/* 多列布局：列数固定，每列自身不滚动（由外层决定滚动方式） */
 .cols {
   flex: 1;
   min-height: 0;
@@ -299,8 +317,16 @@ textarea::placeholder {
 }
 .cols > * {
   min-width: 0;
+}
+/* 列表型多列（内容本身可滚动）才让每列独立滚动 */
+.cols.scroll > * {
   min-height: 0;
   overflow: auto;
+}
+/* 滚动页里的多列按内容自然撑高，不参与"填满剩余高度"的计算 */
+.page-scroll > .cols,
+.page-scroll > .page-body > .cols {
+  flex: 0 0 auto;
 }
 
 /* ══════════════════ 结构与文本 ══════════════════ */

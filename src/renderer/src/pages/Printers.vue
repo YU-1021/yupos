@@ -197,7 +197,7 @@ onMounted(loadAll)
 </script>
 
 <template>
-  <div class="page">
+  <div class="page page-scroll">
     <div class="panel">
       <div class="row">
         <h3>本机已配置打印机</h3>

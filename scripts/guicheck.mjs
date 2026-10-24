@@ -129,6 +129,19 @@ child.on('exit', (code) => {
     console.log(`  退菜弹窗      : ${it.dialog.dialogOpened ? '正常弹出' : '未弹出'}  标题=${it.dialog.dialogTitle || '-'}`)
   }
   console.log(`  prompt 可用性 : ${it.promptUsable}  ${it.verdict || ''}`)
+  console.log('  布局体检（面板是否互相遮挡 / 内容是否被裁掉）：')
+  for (const p of report.pages || []) {
+    const L = p.layout || {}
+    const S = L.scroller
+    const bad = (L.maxOverlap || 0) > 1 || (L.clippedCount || 0) > 0
+    const scrollText = S
+      ? `滚动 ${S.sel} ${S.contentH}/${S.viewH}px · 滚到底可见 ${L.reachable ? '是' : '否'}`
+      : `无需滚动(${L.pageViewH}px)`
+    console.log(
+      `    ${bad ? '✗' : '✓'}  ${String(p.name).padEnd(6)} 面板 ${String(L.panelCount).padStart(2)} 个 · ` +
+        `最大重叠 ${String(L.maxOverlap ?? 0).padStart(3)}px · ${scrollText} · 被裁容器 ${L.clippedCount ?? 0}`
+    )
+  }
   console.log(`  渲染错误      : ${report.errors.length}`)
   console.log(`  控制台错误    : ${report.consoleErrors.length}`)
   for (const e of report.consoleErrors || []) console.log(`    - ${e}`)

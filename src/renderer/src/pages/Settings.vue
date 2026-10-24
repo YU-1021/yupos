@@ -197,7 +197,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page page-scroll">
     <div class="cols">
       <div class="panel">
         <h3>门店信息</h3>
