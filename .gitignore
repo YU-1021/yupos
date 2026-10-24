@@ -5,7 +5,10 @@ release/
 logs/
 data/
 .selftest/
+.selftest-packaged/
 .guitest/
+.guitest-packaged/
+.builder-cache/
 *.log
 probe-report.json
 

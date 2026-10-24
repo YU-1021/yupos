@@ -15,7 +15,9 @@
     "probe": "node scripts/probe.mjs",
     "smoke": "node scripts/run-smoke.mjs",
     "selftest": "node scripts/selftest.mjs",
-    "guicheck": "node scripts/guicheck.mjs",    "pack:dir": "npm run build && electron-builder --dir",
+    "selftest:packaged": "node scripts/selftest.mjs --packaged",
+    "guicheck": "node scripts/guicheck.mjs",
+    "guicheck:packaged": "node scripts/guicheck.mjs --packaged",    "pack:dir": "npm run build && electron-builder --dir",
     "pack:win": "npm run build && electron-builder --win",
     "postinstall": "electron-builder install-app-deps"
   },
