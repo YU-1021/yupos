@@ -9,6 +9,8 @@ export const IPC = {
   // 应用
   APP_INFO: 'app:info',
   APP_HEALTH: 'app:health',
+  APP_EXPORT_DIAGNOSTICS: 'app:exportDiagnostics',
+  APP_BACKUP_DATABASE: 'app:backupDatabase',
 
   // 设置
   SETTING_ALL: 'setting:all',

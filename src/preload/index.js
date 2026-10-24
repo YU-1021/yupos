@@ -45,6 +45,8 @@ const api = {
   // 系统
   appInfo: () => invoke(IPC.APP_INFO),
   health: () => invoke(IPC.APP_HEALTH),
+  exportDiagnostics: () => invoke(IPC.APP_EXPORT_DIAGNOSTICS),
+  backupDatabase: () => invoke(IPC.APP_BACKUP_DATABASE),
 
   // 会话 / 操作员
   session: {

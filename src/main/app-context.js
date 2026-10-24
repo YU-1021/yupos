@@ -43,6 +43,8 @@ export async function createAppContext({ dev = false, configDir, env = process.e
 
   const ctx = {
     dev,
+    /** 版本号由构建期从 package.json 注入，见 electron.vite.config.mjs */
+    appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0',
     env,
     logger,
     config,

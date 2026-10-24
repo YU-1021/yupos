@@ -17,6 +17,7 @@ const lastCheck = ref('')
 
 const db = computed(() => health.value?.database || {})
 const data = computed(() => health.value?.data || {})
+const runtime = computed(() => health.value?.runtime || {})
 const problems = computed(() => health.value?.problems || [])
 
 const stats = computed(() => [
@@ -36,6 +37,38 @@ async function refresh() {
     lastCheck.value = new Date().toLocaleTimeString('zh-CN')
   } catch (err) {
     toast.fromError(err, '自检失败：')
+  } finally {
+    busy.value = false
+  }
+}
+
+/** 一键导出诊断信息：出问题时把这个文件发给技术支持 */
+async function exportDiagnostics() {
+  busy.value = true
+  try {
+    const res = await api.exportDiagnostics()
+    toast.success('诊断信息已导出')
+    await api.printer.revealPath(res.file)
+  } catch (err) {
+    toast.fromError(err, '导出失败：')
+  } finally {
+    busy.value = false
+  }
+}
+
+/** 一键备份数据库（含 WAL，三个文件一起拷） */
+async function backupDatabase() {
+  const ok = confirm(
+    '备份会把数据库文件复制到桌面。\n\n建议停止营业、退出程序后执行，避免备份到不完整的快照。\n\n现在执行吗？'
+  )
+  if (!ok) return
+  busy.value = true
+  try {
+    const res = await api.backupDatabase()
+    toast.success(`已备份 ${res.files.length} 个文件`)
+    await api.printer.revealPath(`${res.folder}\\备份说明.txt`)
+  } catch (err) {
+    toast.fromError(err, '备份失败：')
   } finally {
     busy.value = false
   }
@@ -89,6 +122,44 @@ onMounted(refresh)
             {{ session.appInfo?.platform?.node }} / {{ session.appInfo?.platform?.electron || '-' }}
           </strong>
         </div>
+        <div class="kv">
+          <span class="muted">磁盘剩余</span>
+          <strong :class="{ danger: runtime.diskFreeMB != null && runtime.diskFreeMB < 200 }">
+            {{ runtime.diskFreeMB != null ? `${runtime.diskFreeMB} MB` : '-' }}
+          </strong>
+        </div>
+        <div class="kv">
+          <span class="muted">打印机</span>
+          <strong>
+            {{ runtime.printersConfigured ?? 0 }} 台
+            <span v-if="runtime.printSimulate" class="tag orange">模拟打印中</span>
+          </strong>
+        </div>
+        <div class="kv">
+          <span class="muted">微信支付</span>
+          <strong>
+            <span v-if="runtime.payMock" class="tag orange">模拟模式</span>
+            <span v-else-if="runtime.payReady" class="tag green">真实商户</span>
+            <span v-else class="tag red">未配置</span>
+          </strong>
+        </div>
+        <div class="kv">
+          <span class="muted">最近打印</span>
+          <strong class="small">{{ runtime.lastPrintAt || '无记录' }}</strong>
+        </div>
+        <div class="kv">
+          <span class="muted">最近收款</span>
+          <strong class="small">{{ runtime.lastPayAt || '无记录' }}</strong>
+        </div>
+      </div>
+
+      <div class="row ops">
+        <span class="muted small">
+          现场出问题时：先点「导出诊断信息」，把生成的 txt 发过来即可定位
+        </span>
+        <div class="grow"></div>
+        <button class="btn sm" :disabled="busy" @click="exportDiagnostics">导出诊断信息</button>
+        <button class="btn sm" :disabled="busy" @click="backupDatabase">备份数据库</button>
       </div>
 
       <div v-if="problems.length" class="alert">
@@ -202,5 +273,13 @@ h3 {
 }
 .small {
   font-size: 12px;
+}
+.ops {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--c-border);
+}
+.danger {
+  color: var(--c-danger);
 }
 </style>

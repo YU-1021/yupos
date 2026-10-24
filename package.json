@@ -24,8 +24,7 @@
     "postinstall": "electron-builder install-app-deps"
   },
   "dependencies": {
-    "iconv-lite": "^0.6.3",
-    "qrcode": "^1.5.4"
+    "iconv-lite": "^0.6.3"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.10",
@@ -33,6 +32,7 @@
     "electron-builder": "^26.0.12",
     "electron-vite": "^6.0.0",
     "pinia": "^4.1.0",
+    "qrcode": "^1.5.4",
     "vite": "^7.2.6",
     "vue": "^3.5.44",
     "vue-router": "^4.5.1"

@@ -1,10 +1,17 @@
 import { resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import vue from '@vitejs/plugin-vue'
+
+// 版本号唯一来源：package.json。
+// 构建期注入，避免主进程/预加载/界面各写一个版本号而互相走样。
+const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8'))
+const APP_VERSION = JSON.stringify(pkg.version || '0.0.0')
 
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
+    define: { __APP_VERSION__: APP_VERSION },
     resolve: {
       alias: { '@shared': resolve(__dirname, 'shared') }
     },

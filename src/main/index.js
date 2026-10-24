@@ -12,13 +12,14 @@
  * 后两种均可用 YUPOS_USER_DATA 指向独立数据目录，避免污染现场数据。
  */
 
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
 import path from 'node:path'
 import { createAppContext } from './app-context.js'
 import { createMainWindow, createTray } from './windows.js'
 import { createIpcRegistry } from './ipc/registry.js'
 import { registerAllIpc } from './ipc/index.js'
 import { describePaths, paths } from './resolve.js'
+import { preflight, reportBootFailure } from './boot-guard.js'
 
 const MODE =
   process.env.YUPOS_SELFTEST === '1' ? 'selftest' : process.env.YUPOS_GUI_CHECK === '1' ? 'guicheck' : 'normal'
@@ -104,8 +105,18 @@ function teardown() {
 }
 
 async function bootstrap() {
+  // 启动前体检：数据目录可写、磁盘空间够用。
+  // 打包后由桌面图标启动、没有控制台，这类问题必须在这里拦住并讲清楚。
+  const guard = preflight({ userDataDir: app.getPath('userData') })
+  if (!guard.ok) {
+    const err = new Error(guard.problems.join('\n'))
+    err.name = 'PreflightError'
+    throw err
+  }
+
   ctx = await createAppContext({ dev: isDev, configDir: paths.configDir() })
   ctx.logger.info(`启动模式=${MODE} | 路径解析: ${JSON.stringify(describePaths())}`)
+  if (guard.freeMB !== null) ctx.logger.info(`磁盘剩余：${guard.freeMB} MB`)
 
   const ipc = createIpcRegistry(ctx)
   ctx.ipc = ipc
@@ -139,6 +150,12 @@ async function bootstrap() {
   })
 
   ctx.logger.info(`资料自检: ${JSON.stringify(ctx.store.summary())}`)
+  // 关键运行信息一次性写进日志，现场排障先看这一行
+  ctx.logger.info(
+    `运行环境：平台=${ctx.platform.platform}-${ctx.platform.arch} 主机=${ctx.platform.hostname} ` +
+      `本机IP=${ctx.net.localIPv4} 打印模拟=${ctx.config.printer?.simulate ? '开' : '关'} ` +
+      `支付模拟=${ctx.config.pay.wxpay.mock ? '开' : '关'}`
+  )
 }
 
 app
@@ -146,9 +163,15 @@ app
   .then(bootstrap)
   .catch((err) => {
     if (err === EXIT_SENTINEL) return // 自检/界面检查的正常退出路径，不是错误
-    const message = err?.stack || err?.message || String(err)
-    console.error('[fatal] 启动失败:', message)
-    ctx?.logger?.error('启动失败:', message)
+    ctx?.logger?.error('启动失败:', err?.stack || err?.message)
+    // 打包后没有控制台：必须落盘 + 弹窗，否则用户只看到"程序一闪就没了"。
+    // 自检/界面检查模式保持静默（它们由脚本读取退出码与报告）。
+    reportBootFailure({
+      dialog,
+      userDataDir: app.getPath('userData'),
+      err,
+      silent: MODE !== 'normal'
+    })
     app.quit()
   })
 

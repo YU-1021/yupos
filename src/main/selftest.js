@@ -317,6 +317,33 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     const simTest = await call(IPC.PRINTER_TEST, { printerName: '（模拟）', paperCols: 32 })
     check('测试页走模拟通道', simTest.simulated === true && !!simTest.filePath)
 
+    // 8d) 生产运维：一键导出诊断信息 / 一键备份数据库（含 WAL 三件套）
+    const diag = await call(IPC.APP_EXPORT_DIAGNOSTICS)
+    check('诊断信息已导出', fs.existsSync(diag.file), diag.file)
+    const diagTxt = fs.readFileSync(diag.file, 'utf8')
+    check(
+      '诊断含运行环境与数据文件尺寸',
+      diagTxt.includes('运行环境') && diagTxt.includes('WAL:') && diagTxt.includes('问题清单')
+    )
+    check('诊断含最近日志片段', diagTxt.includes('最近日志'))
+
+    const backup = await call(IPC.APP_BACKUP_DATABASE)
+    check('数据库备份目录已创建', fs.existsSync(backup.folder), backup.folder)
+    const backed = fs.readdirSync(backup.folder).sort()
+    check('备份含主库与说明文件', backed.includes('yupos.db') && backed.includes('备份说明.txt'), backed.join(','))
+    check('备份文件非空', (backup.totalBytes || 0) > 0, `${backup.totalBytes} 字节`)
+
+    // 健康自检要能反映"磁盘/打印机/支付"这三件生产最关心的事
+    const healthFull = await call(IPC.APP_HEALTH)
+    check(
+      '健康自检含运行时信息',
+      typeof healthFull.runtime?.diskFreeMB === 'number' &&
+        typeof healthFull.runtime?.printersConfigured === 'number' &&
+        typeof healthFull.runtime?.payReady === 'boolean',
+      JSON.stringify(healthFull.runtime)
+    )
+    check('健康自检能标出模拟模式风险', (healthFull.problems || []).some((p) => p.includes('模拟')))
+
     // 8c) 回归用户反馈：菜单里勾了「不参与厨房打印」的菜，出单到厨房不能打出来
     const noPrintDish = await call(IPC.DISH_SAVE, {
       category_id: categoryId,

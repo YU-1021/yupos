@@ -24,6 +24,8 @@ import { signV2, buildSignSource } from '../src/main/pay/sign.js'
 import { buildOrderNo, parseOrderNo } from '../src/main/util/ids.js'
 import { normalizeTableNo, tableSortKey } from '../src/main/util/order-input.js'
 import { planKitchenTickets, TICKET_TYPE_TEXT } from '../src/main/util/order-items.js'
+import { preflight } from '../src/main/boot-guard.js'
+import { exportDiagnostics, backupDatabase } from '../src/main/maintenance.js'
 import { createBuilder } from '../src/main/print/escpos.js'
 import { twoCols, threeCols, displayWidth } from '../src/main/print/escpos.js'
 import { renderReceiptText, buildReceiptBuffer } from '../src/main/print/templates/receipt.js'
@@ -795,6 +797,84 @@ check(
   backToReal.simulated === undefined && backToReal.fallback === true
 )
 fs.rmSync(simDir, { recursive: true, force: true })
+
+// ─────────────────────────── 7f. 生产运维：体检 / 诊断导出 / 数据备份 ───────────────────────────
+section('生产运维（体检 / 诊断 / 备份）')
+
+const opsDir = path.join(process.cwd(), '.opstest')
+fs.rmSync(opsDir, { recursive: true, force: true })
+fs.mkdirSync(opsDir, { recursive: true })
+
+// 启动前体检：可写目录应通过，并能报出磁盘剩余
+const guardOk = preflight({ userDataDir: opsDir })
+check('体检：可写目录通过', guardOk.ok === true, JSON.stringify(guardOk.problems))
+check('体检：能报出磁盘剩余空间', typeof guardOk.freeMB === 'number' && guardOk.freeMB > 0, `${guardOk.freeMB} MB`)
+
+// 诊断导出：内容要够技术支持直接定位问题
+const diag = exportDiagnostics({
+  userDataDir: opsDir,
+  dbFile: db.file,
+  health: {
+    database: { driver: 'node:sqlite', version: '3.x', journal: 'wal', foreignKeys: true, tables: ['order'] },
+    migrations: { current: 4 },
+    data: { categories: 4, dishes: 3 },
+    runtime: {
+      diskFreeMB: 1234,
+      printersConfigured: 1,
+      printSimulate: true,
+      payMock: true,
+      lastPayAt: '2026-10-24 12:00:00'
+    },
+    problems: ['当前为打印模拟模式：小票不会送到真实打印机']
+  },
+  appInfo: {
+    shopName: '冒烟测试大排档',
+    machineNo: '01',
+    version: '0.1.0',
+    dev: false,
+    platform: { platform: 'win32', arch: 'x64', node: '24' },
+    net: { localIPv4: '127.0.0.1' }
+  },
+  outDir: opsDir
+})
+check('诊断信息已导出', fs.existsSync(diag.file), diag.file)
+const diagTxt = fs.readFileSync(diag.file, 'utf8')
+for (const [label, needle] of [
+  ['门店与机器号', '冒烟测试大排档'],
+  ['数据文件体积（含 WAL 提示）', 'WAL:'],
+  ['数据库信息', 'node:sqlite'],
+  ['业务数据量', 'categories'],
+  ['运行状态', '磁盘剩余'],
+  ['问题清单', '问题清单'],
+  ['日志片段', '最近日志']
+]) {
+  check(`诊断含${label}`, diagTxt.includes(needle), needle)
+}
+check('诊断会标出模拟模式风险', diagTxt.includes('打印模拟模式'))
+
+// 数据备份：.db/-wal/-shm 三件套一起拷
+const bakInput = path.join(opsDir, 'src.db')
+fs.writeFileSync(bakInput, 'MAIN')
+fs.writeFileSync(`${bakInput}-wal`, 'WAL-DATA')
+fs.writeFileSync(`${bakInput}-shm`, 'SHM')
+const bak = backupDatabase({ dbFile: bakInput, outDir: opsDir })
+check('备份目录已创建', fs.existsSync(bak.folder))
+check('备份含三个文件', bak.files.length === 3, JSON.stringify(bak.files.map((f) => f.name)))
+check('WAL 数据被一起备份', fs.readFileSync(path.join(bak.folder, 'src.db-wal'), 'utf8') === 'WAL-DATA')
+check('备份附说明文件', fs.existsSync(path.join(bak.folder, '备份说明.txt')))
+check('备份给出风险提示', typeof bak.warning === 'string' && bak.warning.length > 0)
+check(
+  '数据库不存在时备份明确报错',
+  (() => {
+    try {
+      backupDatabase({ dbFile: path.join(opsDir, 'not-exist.db'), outDir: opsDir })
+      return false
+    } catch {
+      return true
+    }
+  })()
+)
+fs.rmSync(opsDir, { recursive: true, force: true })
 
 // ─────────────────────────── 8. 收款编排（mock） ───────────────────────────
 section('收款编排（mock 模式）')

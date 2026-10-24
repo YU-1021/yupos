@@ -8,41 +8,89 @@ import { hashPassword, verifyPassword, hasPassword } from '../util/password.js'
 import { formatDateTime } from '../util/time.js'
 import { localIPv4 } from '../util/netinfo.js'
 import { encodingAvailable } from '../print/encoding.js'
+import { preflight } from '../boot-guard.js'
+import { exportDiagnostics, backupDatabase } from '../maintenance.js'
 
 export function registerAppHandlers(handle, ctx) {
   const { repos, store, db, config, session } = ctx
 
-  handle(IPC.APP_INFO, () => ({
-    name: 'yupos',
-    version: '0.1.0',
-    shopName: config.app.shopName,
-    machineNo: config.app.machineNo,
-    dev: !!ctx.dev,
-    platform: ctx.platform,
-    net: { localIPv4: localIPv4(), hostname: ctx.net.hostname },
-    paths: { userDataDir: ctx.paths.userDataDir, dbFile: ctx.paths.dbFile, logsDir: ctx.paths.logsDir },
-    pay: ctx.pay.availability(),
-    payMethods: ctx.pay.methodOptions(),
-    printerEncoding: { encoding: 'GB18030', available: encodingAvailable() }
-  }))
+  handle(IPC.APP_INFO, () => appInfoSnapshot())
 
-  handle(IPC.APP_HEALTH, () => {
+  /**
+   * 健康/自检数据。抽成函数，避免"界面看到的"和"诊断导出的"两处各写一遍而走样。
+   */
+  function healthSnapshot() {
     const dbHealth = db.health()
+    const guard = preflight({ userDataDir: ctx.paths.userDataDir })
+    const pay = ctx.pay.availability()
+    const simulate = ctx.print.simulateStatus()
     return {
       ok: dbHealth.ok,
       database: dbHealth,
       migrations: { current: ctx.migrations.to, applied: ctx.migrations.applied },
       data: store.summary(),
+      /** 生产运维真正要看的几件事：磁盘、打印机、真实支付 */
+      runtime: {
+        diskFreeMB: guard.freeMB,
+        dataDir: ctx.paths.userDataDir,
+        printSimulate: !!simulate.simulate,
+        printTargetDir: simulate.dir,
+        payMock: !!pay.mock,
+        payReady: !!pay.ready,
+        printersConfigured: Number(db.scalar('SELECT COUNT(*) FROM printer') || 0),
+        lastPrintAt: db.scalar('SELECT MAX(created_at) FROM print_log'),
+        lastPayAt: db.scalar('SELECT MAX(created_at) FROM pay_transaction')
+      },
       problems: [
         ...(dbHealth.ok ? [] : [`数据库异常: ${dbHealth.message}`]),
-        ...ctx.pay.availability().problems,
-        ...(encodingAvailable() ? [] : ['缺少 GB18030 编码器，中文小票可能乱码'])
+        ...guard.problems,
+        ...pay.problems,
+        ...(encodingAvailable() ? [] : ['缺少 GB18030 编码器，中文小票可能乱码']),
+        ...(simulate.simulate ? ['当前为打印模拟模式：小票不会送到真实打印机'] : []),
+        ...(pay.mock ? ['当前为支付模拟模式：不会产生真实扣款'] : [])
       ],
       checkedAt: formatDateTime()
     }
-  })
+  }
+
+  function appInfoSnapshot() {
+    return {
+      name: 'yupos',
+      version: ctx.appVersion || '0.0.0',
+      shopName: config.app.shopName,
+      machineNo: config.app.machineNo,
+      dev: !!ctx.dev,
+      platform: ctx.platform,
+      net: { localIPv4: localIPv4(), hostname: ctx.net.hostname },
+      paths: { userDataDir: ctx.paths.userDataDir, dbFile: ctx.paths.dbFile, logsDir: ctx.paths.logsDir },
+      pay: ctx.pay.availability(),
+      payMethods: ctx.pay.methodOptions(),
+      printerEncoding: { encoding: 'GB18030', available: encodingAvailable() }
+    }
+  }
+
+  handle(IPC.APP_HEALTH, () => healthSnapshot())
 
   handle(IPC.SESSION_GET, () => ({ operator: session.operator }))
+
+  /**
+   * 一键导出诊断信息：运行环境 + 数据文件 + 业务量 + 问题清单 + 最近 200 行日志。
+   * 现场出问题时不靠嘴描述，直接把这个文件发过来。
+   */
+  handle(IPC.APP_EXPORT_DIAGNOSTICS, () =>
+    exportDiagnostics({
+      userDataDir: ctx.paths.userDataDir,
+      dbFile: ctx.paths.dbFile,
+      health: healthSnapshot(),
+      appInfo: appInfoSnapshot(),
+      logger: ctx.logger
+    })
+  )
+
+  /** 一键备份数据库（.db/-wal/-shm 三件套） */
+  handle(IPC.APP_BACKUP_DATABASE, () =>
+    backupDatabase({ userDataDir: ctx.paths.userDataDir, dbFile: ctx.paths.dbFile, logger: ctx.logger })
+  )
 
   handle(IPC.SESSION_SET_OPERATOR, ({ operatorId }) => {
     if (operatorId === null || operatorId === undefined) {

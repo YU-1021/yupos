@@ -37,6 +37,8 @@ export const api = {
   // 系统
   appInfo: () => call((b) => b.appInfo()),
   health: () => call((b) => b.health()),
+  exportDiagnostics: () => call((b) => b.exportDiagnostics()),
+  backupDatabase: () => call((b) => b.backupDatabase()),
 
   // 会话
   session: {

@@ -18,6 +18,16 @@ const error = ref('')
 
 const selected = computed(() => operators.value.find((o) => o.id === selectedId.value) || null)
 
+/**
+ * 仍在用默认口令的提醒。
+ * 首次运行会创建"收银员/1234"，店里不改正等于谁都能开钱箱、作废订单。
+ * 作用域是全局的（只要有未改口令且从未登录过的在用操作员就提示），
+ * 因此不能只在选中该操作员时才提醒。
+ */
+const defaultPwdHint = computed(() =>
+  operators.value.some((o) => o.is_enabled && o.has_password && !o.last_login_at)
+)
+
 onMounted(async () => {
   try {
     operators.value = await api.session.list()
@@ -71,6 +81,10 @@ async function submit() {
 
       <p v-if="error" class="err">{{ error }}</p>
 
+      <p v-if="defaultPwdHint" class="warn">
+        仍有操作员使用初始口令 <strong>1234</strong>，建议登录后到「系统设置 → 操作员」立即修改
+      </p>
+
       <button class="btn primary block" :disabled="busy" @click="submit">
         {{ busy ? '登录中…' : '登录' }}
       </button>
@@ -109,6 +123,15 @@ h2 {
 }
 .small {
   font-size: 12px;
+  margin: 0;
+}
+.warn {
+  background: #fdf3e3;
+  color: var(--c-warn);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.6;
   margin: 0;
 }
 </style>
