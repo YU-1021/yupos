@@ -14,10 +14,12 @@
     "build": "electron-vite build",
     "probe": "node scripts/probe.mjs",
     "smoke": "node scripts/run-smoke.mjs",
+    "print:demo": "node scripts/run-print-demo.mjs",
     "selftest": "node scripts/selftest.mjs",
     "selftest:packaged": "node scripts/selftest.mjs --packaged",
     "guicheck": "node scripts/guicheck.mjs",
-    "guicheck:packaged": "node scripts/guicheck.mjs --packaged",    "pack:dir": "npm run build && electron-builder --dir",
+    "guicheck:packaged": "node scripts/guicheck.mjs --packaged",
+    "pack:dir": "npm run build && electron-builder --dir",
     "pack:win": "npm run build && electron-builder --win",
     "postinstall": "electron-builder install-app-deps"
   },

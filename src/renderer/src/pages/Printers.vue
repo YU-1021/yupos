@@ -1,6 +1,7 @@
 <script setup>
 /**
  * 打印机设置：绑定 Windows 打印机、测试页、分类兜底映射、钱箱。
+ * 另含**模拟打印机**：把要打印的内容写成本地 txt，无需接真机即可验证。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import api from '../api/index.js'
@@ -13,6 +14,9 @@ const systemPrinters = ref([])
 const categories = ref([])
 const categoryMap = ref([])
 const busy = ref(false)
+
+/** 模拟打印 */
+const sim = reactive({ on: false, dir: '', desktop: '', configuredDir: '' })
 
 const form = reactive({
   id: null,
@@ -31,18 +35,67 @@ const kitchenPrinters = computed(() => configured.value.filter((p) => p.usage ==
 const receiptPrinters = computed(() => configured.value.filter((p) => p.usage === 'receipt'))
 
 async function loadAll() {
-  const [c, sys, cats, map] = await Promise.all([
+  const [c, sys, cats, map, simStatus] = await Promise.all([
     api.printer.list(),
     api.printer.systemList().catch(() => []),
     api.menu.categories(),
-    api.printer.categoryMap()
+    api.printer.categoryMap(),
+    api.printer.simulateStatus().catch(() => null)
   ])
   configured.value = c.rows
   systemPrinters.value = Array.isArray(sys) ? sys : []
   categories.value = cats.rows
   categoryMap.value = map.rows
+  if (simStatus) Object.assign(sim, simStatus)
   for (const cat of categories.value) {
     mapSelection[cat.id] = categoryMap.value.filter((m) => m.category_id === cat.id).map((m) => m.printer_id)
+  }
+}
+
+/** 切换模拟打印开关（立即持久化，不用整页保存） */
+async function toggleSimulate(value) {
+  try {
+    await api.setting.set('printer.simulate', value)
+    sim.on = value
+    toast.success(value ? '已开启模拟打印：所有小票/厨房单将写成本地 txt 文件' : '已关闭模拟打印')
+  } catch (err) {
+    toast.fromError(err, '切换失败：')
+    sim.on = !value
+  }
+}
+
+async function saveSimulateDir() {
+  try {
+    await api.setting.set('printer.simulateDir', sim.configuredDir || '')
+    const st = await api.printer.simulateStatus()
+    Object.assign(sim, st)
+    toast.success(`模拟打印目录已保存：${st.dir}`)
+  } catch (err) {
+    toast.fromError(err, '保存失败：')
+  }
+}
+
+async function openSimulateDir() {
+  try {
+    const res = await api.printer.openSimulateDir()
+    if (res.opened) toast.success(`已打开：${res.dir}`)
+    else toast.warn(`打开失败，路径：${res.dir}`)
+  } catch (err) {
+    toast.fromError(err, '打开目录失败：')
+  }
+}
+
+/** 模拟模式下打一份测试页，直接落到文件夹 */
+async function simulateTestPrint() {
+  busy.value = true
+  try {
+    const res = await api.printer.test({ printerName: '（模拟打印机）', paperCols: form.paper_cols })
+    if (res.simulated) toast.success(`测试页已写出：${res.filePath}`)
+    else toast.success('测试页已发送')
+  } catch (err) {
+    toast.fromError(err, '测试打印失败：')
+  } finally {
+    busy.value = false
   }
 }
 
@@ -143,6 +196,36 @@ onMounted(loadAll)
 
 <template>
   <div class="page">
+    <!-- 模拟打印机：不接真机也能验证内容 -->
+    <div class="panel sim" :class="{ on: sim.on }">
+      <div class="row">
+        <h3>模拟打印机（调试用）</h3>
+        <span v-if="sim.on" class="tag green">已开启</span>
+        <span v-else class="tag">已关闭</span>
+        <span class="muted small">
+          开启后所有小票 / 厨房单不送打印机，而是写成 txt 文件——
+          没有打印机时也能核对内容与 ESC/POS 编码
+        </span>
+        <div class="grow"></div>
+        <button class="btn" :class="{ primary: !sim.on }" :disabled="busy" @click="toggleSimulate(!sim.on)">
+          {{ sim.on ? '关闭模拟打印' : '开启模拟打印' }}
+        </button>
+      </div>
+
+      <div class="row wrap">
+        <span class="muted small">输出目录</span>
+        <input v-model="sim.configuredDir" class="dir-input" :placeholder="`留空则用桌面：${sim.desktop}`" />
+        <button class="btn sm" @click="saveSimulateDir">保存</button>
+        <button class="btn sm" @click="openSimulateDir">打开目录</button>
+        <button class="btn sm primary" :disabled="busy" @click="simulateTestPrint">打一份测试页</button>
+      </div>
+      <div class="muted tiny mono">当前输出：{{ sim.dir || '-' }}</div>
+      <div class="muted tiny">
+        每次打印生成两个文件：<code>.txt</code> 人类可读内容（先看这个）与
+        <code>.bin</code> ESC/POS 原始字节（排查指令与编码用）
+      </div>
+    </div>
+
     <div class="panel">
       <div class="row">
         <h3>本机已配置打印机</h3>
@@ -347,5 +430,37 @@ h3 {
 }
 .small {
   font-size: 12px;
+}
+/* 模拟打印机区域 */
+.sim {
+  border-color: #f3d9a8;
+  background: #fffdf7;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sim.on {
+  border-color: #a5d6a7;
+  background: #f6fbf7;
+}
+.wrap {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dir-input {
+  flex: 1;
+  min-width: 220px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  padding: 6px 10px;
+}
+.tiny {
+  font-size: 11px;
+}
+code {
+  background: #eef1f5;
+  border-radius: 3px;
+  padding: 0 4px;
+  font-size: 11px;
 }
 </style>

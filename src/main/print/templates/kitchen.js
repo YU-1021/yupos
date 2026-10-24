@@ -9,7 +9,7 @@
  * 硬性要求：厨房单**不出现任何价格**，只有菜品、数量、桌号/单号、备注。
  */
 
-import { createBuilder, ALIGN, twoCols, threeCols, displayWidth } from '../escpos.js'
+import { createBuilder, ALIGN, twoCols, displayWidth } from '../escpos.js'
 import { formatDateTime } from '../../util/time.js'
 
 /** 工单类型 → 标题 */
@@ -48,15 +48,15 @@ export function renderKitchenText({ shopName, order, printerName, section, cols 
   if (order.people_count) push(twoCols('人数', `${order.people_count} 人`, cols))
   if (printerName) push(twoCols('出品口', printerName, cols))
   push('='.repeat(cols))
-  push(threeCols('菜品', '数量', '', cols))
-  push('-'.repeat(cols))
 
+  // 菜品**不做三列排版**：厨房单没有金额列，硬套列宽会把长菜名截断
+  //（例如「蒜蓉小龙虾（大份）」会被切掉尾字）。菜名独占一行更适合厨房看。
   for (const it of section.items) {
     const qty = Number(it.qty) || 0
     if (qty <= 0) continue
     // 退菜用减号前缀，一眼能看出是取消
     const qtyText = section.type === 'VOID' ? `-${qty}` : section.type === 'ADD' ? `+${qty}` : String(qty)
-    push(threeCols(it.dish_name, qtyText, '', cols))
+    push(`${it.dish_name}  ×${qtyText}`)
     if (it.remark) push(`  ▶ ${it.remark}`)
   }
 
@@ -91,9 +91,9 @@ export function buildKitchenBuffer(data, { cutMode = 0 } = {}) {
     const qty = Number(it.qty) || 0
     if (qty <= 0) continue
     const qtyText = data.section.type === 'VOID' ? `-${qty}` : data.section.type === 'ADD' ? `+${qty}` : String(qty)
-    // 菜品名放大一行、数量单独一行放大，厨房在嘈杂环境下也能看清
-    b.text(it.dish_name, { size: 0x01, boldOn: true })
-    b.text(`  数量：${qtyText}${it.remark ? `   备注：${it.remark}` : ''}`)
+    // 菜名独占一行放大：厨房在嘈杂环境下也能看清，长菜名不会被列宽截断
+    b.text(`${it.dish_name}`, { size: 0x01, boldOn: true })
+    b.text(`  ×${qtyText}${it.remark ? `   备注：${it.remark}` : ''}`)
     b.blank(1)
   }
 

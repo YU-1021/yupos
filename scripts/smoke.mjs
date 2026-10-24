@@ -7,6 +7,8 @@
  * 用法：node scripts/smoke.mjs
  */
 
+import fs from 'node:fs'
+import path from 'node:path'
 import { openDatabase } from '../src/main/db/db.js'
 import { migrate, MIGRATIONS } from '../src/main/db/migrate.js'
 import { seedInitialData } from '../src/main/db/index.js'
@@ -628,6 +630,85 @@ db.run('DELETE FROM printer WHERE id = ?', [kp.id])
 const rres = await print.printReceipt({ orderId: chgOrder.id })
 check('无打印机时回退并给出文本', rres.fallback === true && typeof rres.content === 'string' && rres.content.length > 20)
 check('回退文本为整合版金额', rres.content.includes(((chgTotal + 1800 - 4200) / 100).toFixed(2)))
+
+// ─────────────────────────── 7e. 模拟打印机（把小票写成本地 txt） ───────────────────────────
+section('模拟打印机')
+
+// 输出到项目内临时目录，避免污染真实桌面
+const simDir = path.join(process.cwd(), '.simtest')
+fs.rmSync(simDir, { recursive: true, force: true })
+config.printer.simulate = true
+config.printer.simulateDir = simDir
+
+check('模拟开关状态可查', print.simulateStatus().simulate === true)
+check('模拟目录解析正确', print.simulateStatus().dir.startsWith(simDir))
+
+const simReceipt = await print.printReceipt({ orderId: chgOrder.id })
+check(
+  '模拟打印算作已打印（不是回退）',
+  simReceipt.printed === true && simReceipt.simulated === true && simReceipt.fallback === false
+)
+check('小票 txt 已生成', !!simReceipt.filePath && fs.existsSync(simReceipt.filePath), simReceipt.filePath)
+check('同时给出原始字节文件', !!simReceipt.binPath && fs.existsSync(simReceipt.binPath))
+
+const receiptTxt = fs.readFileSync(simReceipt.filePath, 'utf8')
+check('txt 带模拟打印抬头', receiptTxt.includes('yupos 模拟打印'))
+check('txt 含单据类型与打印时间', receiptTxt.includes('单据类型') && receiptTxt.includes('打印时间'))
+check('txt 含整合版应收金额', receiptTxt.includes(((chgTotal + 1800 - 4200) / 100).toFixed(2)))
+check(
+  'txt 含 ESC/POS 指令清单',
+  receiptTxt.includes('ESC/POS 指令清单') && receiptTxt.includes('初始化打印机')
+)
+check('指令清单按 GB18030 解出中文', /\[文本\].*[\u4e00-\u9fa5]/.test(receiptTxt))
+
+// 厨房单也走模拟通道。注意要用"还没出过单"的明细，
+// 否则会被"不重复出单"规则挡掉——那正是我们要的行为，不该被测试误判。
+const simOrderNo = store.nextOrderNo({ prefix: 'Y', date: '20261024' })
+const simOrder = store.insert('order', {
+  order_no: simOrderNo,
+  table_no: '9',
+  total_cent: 2800,
+  status: 'PENDING',
+  operator_id: operatorId
+})
+store.insert('order_item', {
+  order_id: simOrder.id,
+  dish_id: dish1.id,
+  dish_name: '小炒肉',
+  price_cent: 2800,
+  qty: 1,
+  amount_cent: 2800,
+  print_kitchen: 1,
+  change_type: 'NORMAL'
+})
+const simKitchen = await print.printKitchenTickets({ orderId: simOrder.id })
+check('厨房单走模拟通道', simKitchen.printed === true, `tickets=${simKitchen.tickets?.length}`)
+const simTicket = (simKitchen.tickets || [])[0]
+check('厨房单 txt 已生成', !!simTicket?.filePath && fs.existsSync(simTicket.filePath), simTicket?.filePath)
+if (simTicket?.filePath) {
+  const kTxt = fs.readFileSync(simTicket.filePath, 'utf8')
+  const body = kTxt.split('以下为实际要送到打印机的内容')[1] || ''
+  check(
+    '厨房单正文不含价格',
+    !/￥|\d+\.\d{2}/.test(body.replace(/[0-9]{4}-[0-9]{2}-[0-9]{2}/g, '')),
+    body.split('\n').slice(1, 3).join(' / ')
+  )
+  check('厨房单 txt 含桌号', kTxt.includes('9 号桌'), kTxt.match(/桌号.*/)?.[0])
+  check('厨房单 txt 含单号', kTxt.includes(simOrderNo))
+}
+
+const simTest = await print.testPrint({ printerName: '（模拟）', paperCols: 32 })
+check('测试页也走模拟通道', simTest.simulated === true && fs.existsSync(simTest.filePath))
+check('模拟目录内可枚举出多份文件', fs.readdirSync(print.simulateStatus().dir).length >= 4)
+
+// 关掉模拟后应回到真实通道语义
+config.printer.simulate = false
+const backToReal = await print.printReceipt({ orderId: chgOrder.id })
+check(
+  '关闭模拟后回到真实通道（无打印机则回退）',
+  backToReal.simulated === undefined && backToReal.fallback === true
+)
+fs.rmSync(simDir, { recursive: true, force: true })
 
 // ─────────────────────────── 8. 收款编排（mock） ───────────────────────────
 section('收款编排（mock 模式）')

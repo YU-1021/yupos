@@ -20,6 +20,8 @@ const WRITABLE = {
   'kitchen.paperCols': { type: 'enum', values: [32, 48] },
   'kitchen.autoPrintOnOrder': { type: 'boolean' },
   'kitchen.printRemark': { type: 'boolean' },
+  'printer.simulate': { type: 'boolean' },
+  'printer.simulateDir': { type: 'string', max: 260 },
   'pay.defaultMode': { type: 'enum', values: ['micropay', 'static'] },
   'pay.enableQrPolling': { type: 'boolean' },
   'pay.allowReverseFallback': { type: 'boolean' },

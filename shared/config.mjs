@@ -48,6 +48,15 @@ export const DEFAULT_CONFIG = {
     /** 厨房单是否打印菜品备注 */
     printRemark: true
   },
+  printer: {
+    /**
+     * 模拟打印：不送真实打印机，而是把内容写成本地 txt 文件，
+     * 用于没接打印机时验证小票内容与 ESC/POS 字节是否正确。
+     * 输出到 simulateDir（留空=当前用户桌面）下的 yupos-模拟打印 文件夹。
+     */
+    simulate: false,
+    simulateDir: ''
+  },
   pay: {
     /** 全局收款模式：micropay=付款码被扫 / static=静态码主扫人工确认 */
     defaultMode: 'static',

@@ -25,6 +25,25 @@ export function registerPrinterHandlers(handle, ctx) {
     print.testPrint({ printerName, paperCols })
   )
 
+  /** 模拟打印状态：开关 + 输出目录（界面用它显示"会落到哪个文件夹"） */
+  handle(IPC.PRINTER_SIMULATE_STATUS, () => print.simulateStatus())
+
+  /** 用资源管理器打开模拟打印目录，便于当场核对文件 */
+  handle(IPC.PRINTER_OPEN_SIMULATE_DIR, async () => {
+    const dir = print.simulateDirPath()
+    const { shell } = await import('electron')
+    const err = await shell.openPath(dir)
+    return { dir, opened: !err, message: err || '已打开' }
+  })
+
+  /** 在资源管理器中定位某个文件（打印完成后"查看"用） */
+  handle(IPC.PRINTER_REVEAL_PATH, async ({ target }) => {
+    if (!target) throw badRequest('缺少要打开的文件路径')
+    const { shell } = await import('electron')
+    shell.showItemInFolder(target)
+    return { target, opened: true }
+  })
+
   handle(IPC.PRINTER_OPEN_CASH_DRAWER, ({ printerName, pin = 0 }) =>
     print.openCashDrawer({ printerName, pin })
   )

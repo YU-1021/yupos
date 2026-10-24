@@ -293,6 +293,37 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     const printLogs = await call(IPC.PRINT_LOGS, { orderId })
     check('打印日志已落库', printLogs.length >= 2, `logs=${printLogs.length}`)
 
+    // 8b) 模拟打印机：开启后走本地 txt 通道，不碰真实设备
+    // 输出目录改到自检数据目录内，避免自检往真实桌面写文件
+    const simDir = path.join(ctx.paths.userDataDir, 'simulate-print')
+    await call(IPC.SETTING_SET, { key: 'printer.simulateDir', value: simDir })
+    await call(IPC.SETTING_SET, { key: 'printer.simulate', value: true })
+    check('模拟打印配置可写入', ctx.config.printer?.simulate === true)
+    const simStatus = await call(IPC.PRINTER_SIMULATE_STATUS)
+    check('模拟打印状态可查', simStatus.simulate === true && !!simStatus.dir)
+    check('模拟目录可自定义（自检不污染桌面）', String(simStatus.dir).startsWith(simDir), simStatus.dir)
+
+    const simReceipt = await call(IPC.PRINT_RECEIPT, { orderId })
+    check('模拟打印被判定为已打印', simReceipt.printed === true && simReceipt.simulated === true)
+    check('模拟打印给出 txt 路径', !!simReceipt.filePath)
+    const simExists = await import('node:fs').then((fs) => fs.existsSync(simReceipt.filePath))
+    check('模拟打印 txt 真实落盘', simExists === true, simReceipt.filePath)
+    if (simExists) {
+      const fs = await import('node:fs')
+      const txt = fs.readFileSync(simReceipt.filePath, 'utf8')
+      check('模拟 txt 含抬头与指令清单', txt.includes('yupos 模拟打印') && txt.includes('ESC/POS 指令清单'))
+      check('模拟 txt 含中文正文', /[\u4e00-\u9fa5]/.test(txt))
+    }
+    const simTest = await call(IPC.PRINTER_TEST, { printerName: '（模拟）', paperCols: 32 })
+    check('测试页走模拟通道', simTest.simulated === true && !!simTest.filePath)
+
+    await call(IPC.SETTING_SET, { key: 'printer.simulate', value: false })
+    const simOff = await call(IPC.PRINTER_SIMULATE_STATUS)
+    check('模拟打印可关闭', simOff.simulate === false)
+    // 输出目录恢复为空，避免把自检路径留在现场配置里
+    await call(IPC.SETTING_SET, { key: 'printer.simulateDir', value: '' })
+    check('模拟目录可恢复默认（桌面）', !ctx.config.printer?.simulateDir)
+
     // 7) 静态码出码 + 人工确认
     const qr = await call(IPC.PAY_CREATE, { orderId, method: 'WX_STATIC_MANUAL' })
     check('静态码出码成功', String(qr.codeUrl || '').startsWith('weixin://'), qr.codeUrl)

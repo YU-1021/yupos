@@ -76,6 +76,9 @@ export const api = {
     save: (payload) => call((b) => b.printer.save(payload)),
     remove: (id) => call((b) => b.printer.remove(id)),
     test: (payload) => call((b) => b.printer.test(payload)),
+    simulateStatus: () => call((b) => b.printer.simulateStatus()),
+    openSimulateDir: () => call((b) => b.printer.openSimulateDir()),
+    revealPath: (target) => call((b) => b.printer.revealPath(target)),
     openCashDrawer: (payload) => call((b) => b.printer.openCashDrawer(payload)),
     categoryMap: () => call((b) => b.printer.categoryMap()),
     saveCategoryMap: (categoryId, printerIds) =>

@@ -21,6 +21,7 @@
  */
 
 import { printRaw, openCashDrawer, listSystemPrinters } from './raw.windows.js'
+import { resolveSimulateDir, writeSimulatedPrint, desktopDir } from './simulate.js'
 import { buildReceiptBuffer, renderReceiptText } from './templates/receipt.js'
 import { buildKitchenBuffer, renderKitchenText } from './templates/kitchen.js'
 import { badRequest, notFound } from '../util/errors.js'
@@ -119,6 +120,43 @@ export function createPrintService(ctx) {
     }
   }
 
+  /** 模拟打印是否开启 */
+  const simulateOn = () => !!config.printer?.simulate
+
+  /** 模拟打印的输出目录（供界面「打开目录」用） */
+  function simulateDirPath() {
+    return resolveSimulateDir({ simulateDir: config.printer?.simulateDir })
+  }
+
+  /**
+   * 投递入口：模拟模式走本地文件，否则走真实打印机。
+   * @param {{ printerName:string, buffer:Buffer, content:string, kind:string, label?:string, paperCols?:number }} opts
+   */
+  async function dispatch({ printerName, buffer, content, kind, label, paperCols }) {
+    if (simulateOn()) {
+      const written = writeSimulatedPrint({
+        kind,
+        label,
+        printerName: printerName || '(未配置)',
+        content,
+        buffer,
+        paperCols,
+        simulateDir: config.printer?.simulateDir
+      })
+      logger.info(`模拟打印已写出：${written.txtPath}`)
+      return {
+        printed: true,
+        simulated: true,
+        filePath: written.txtPath,
+        binPath: written.binPath,
+        dir: written.dir,
+        fallback: false,
+        message: `模拟打印已写出到 ${written.txtPath}`
+      }
+    }
+    return deliver({ printerName, buffer, content })
+  }
+
   // ───────────────────────── 顾客小票 ─────────────────────────
 
   /**
@@ -144,7 +182,14 @@ export function createPrintService(ctx) {
     const content = renderReceiptText(data)
     const buffer = buildReceiptBuffer(data, { cutMode: printer?.cut_mode ?? 0 })
 
-    const result = await deliver({ printerName, buffer, content })
+    const result = await dispatch({
+      printerName,
+      buffer,
+      content,
+      kind: 'receipt',
+      label: payload.reprint ? '补打' : '',
+      paperCols: cols
+    })
 
     recordPrint({
       order_id: detail.order.id,
@@ -247,7 +292,14 @@ export function createPrintService(ctx) {
       const buffer = Buffer.concat(buffers.flatMap((b, i) => (i === 0 ? [b] : [Buffer.from('\n'), b])))
       const typesText = sections.size === 1 ? TICKET_TYPE_TEXT[[...sections.keys()][0]] : '厨房单(多类)'
 
-      const result = await deliver({ printerName, buffer, content })
+      const result = await dispatch({
+        printerName,
+        buffer,
+        content,
+        kind: 'kitchen',
+        label: typesText,
+        paperCols: cols
+      })
 
       // 工单落库：无论成功失败都留痕，"未打出"的单要能被看见并补打
       const ticketId = db.tx(() => {
@@ -307,6 +359,9 @@ export function createPrintService(ctx) {
         sections: itemsSnapshot,
         itemCount,
         printed: result.printed,
+        simulated: result.simulated,
+        filePath: result.filePath,
+        binPath: result.binPath,
         fallback: result.fallback,
         content,
         message: result.message
@@ -367,7 +422,14 @@ export function createPrintService(ctx) {
     const content = texts.length ? texts.join(PRINTER_SEP) : ticket.content
     const buffer = Buffer.concat(buffers.flatMap((b, i) => (i === 0 ? [b] : [Buffer.from('\n'), b])))
 
-    const result = await deliver({ printerName, buffer, content })
+    const result = await dispatch({
+      printerName,
+      buffer,
+      content,
+      kind: 'kitchen-reprint',
+      label: TICKET_TYPE_TEXT[ticket.ticket_type] || ticket.ticket_type,
+      paperCols: cols
+    })
 
     recordPrint({
       order_id: ticket.order_id,
@@ -393,6 +455,9 @@ export function createPrintService(ctx) {
       label: TICKET_TYPE_TEXT[ticket.ticket_type] || ticket.ticket_type,
       printerName,
       printed: result.printed,
+      simulated: result.simulated,
+      filePath: result.filePath,
+      binPath: result.binPath,
       fallback: result.fallback,
       content,
       message: result.printed ? `已补打 ${ticket.ticket_no}` : result.message
@@ -416,15 +481,39 @@ export function createPrintService(ctx) {
 
   return {
     listSystemPrinters,
+    /** 模拟打印开关与输出目录（界面用） */
+    simulateStatus: () => ({
+      simulate: simulateOn(),
+      dir: simulateDirPath(),
+      desktop: desktopDir(),
+      configuredDir: config.printer?.simulateDir || ''
+    }),
     testPrint: async ({ printerName, paperCols } = {}) => {
       const cols = Number(paperCols) || config.receipt.paperCols || 32
       const name = printerName || ''
       const buffer = buildTestPage({ printerName: name || '(未指定)', paperCols: cols })
+      // 模拟模式下测试页同样写文件，这样不接打印机也能验证纸宽与中文
+      if (simulateOn()) {
+        const res = await dispatch({
+          printerName: name,
+          buffer,
+          content: renderTestPageText({ printerName: name, paperCols: cols }),
+          kind: 'test',
+          label: `${cols}列`,
+          paperCols: cols
+        })
+        logger.info(`测试页已模拟写出: ${res.filePath}`)
+        return res
+      }
       const res = await printRaw(name, buffer)
       logger.info(`测试页已发送: ${name} (${res.bytes} 字节, ${res.costMs}ms)`)
       return res
     },
     openCashDrawer: async ({ printerName, pin = 0 } = {}) => {
+      if (simulateOn()) {
+        logger.info('模拟模式：钱箱指令未真实发送')
+        return { simulated: true, message: '模拟模式：钱箱指令未真实发送' }
+      }
       const name = printerName || ''
       const res = await openCashDrawer(name, pin)
       logger.info(`钱箱指令已发送: ${name}`)
@@ -434,6 +523,24 @@ export function createPrintService(ctx) {
     printKitchenTickets,
     reprintTicket,
     listTickets,
+    simulateDirPath,
     buildTestPage
   }
+}
+
+/** 模拟模式下测试页的可读文本 */
+function renderTestPageText({ printerName, paperCols }) {
+  return [
+    '打印测试页',
+    '—— yupos 收银系统 ——',
+    '================================',
+    `打印机   : ${printerName || '(未指定)'}`,
+    `纸张列数 : ${paperCols} 列`,
+    `对齐测试 : 汉字与数字混排 12.00 元`,
+    '--------------------------------',
+    '蒜蓉小龙虾（大份）      2   168.00',
+    '冰镇啤酒                6    36.00',
+    '================================',
+    '★ 若以上内容清晰、无乱码即配置成功 ★'
+  ].join('\n')
 }
