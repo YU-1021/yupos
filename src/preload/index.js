@@ -120,7 +120,6 @@ const api = {
     micropay: (payload) => invoke(IPC.PAY_MICROPAY, payload),
     query: (payload) => invoke(IPC.PAY_QUERY, payload),
     reverse: (payload) => invoke(IPC.PAY_REVERSE, payload),
-    confirmManual: (payload) => invoke(IPC.PAY_CONFIRM_MANUAL, payload),
     status: (orderId) => invoke(IPC.PAY_STATUS, { orderId }),
     logs: (query) => invoke(IPC.PAY_LOG_LIST, query)
   },

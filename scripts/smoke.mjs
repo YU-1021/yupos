@@ -44,8 +44,21 @@ import { renderReceiptText, buildReceiptBuffer } from '../src/main/print/templat
 import { renderKitchenText, buildKitchenBuffer } from '../src/main/print/templates/kitchen.js'
 import { encodeText } from '../src/main/print/encoding.js'
 import { renderOrderSlipText, buildOrderSlipBuffer } from '../src/main/print/templates/order-slip.js'
+import { formatDate } from '../src/main/util/time.js'
 
 const logger = createLogger({ dir: null, name: 'smoke', level: 'warn' })
+
+// 用例里所有"今天"相关的日期都从这里取。
+// 早期这些地方硬编码了某个具体日期，跨过零点后按日期查询的断言全挂 ——
+// 测试不该依赖"跑测试的那一天"。
+const TODAY = formatDate()
+const TODAY_COMPACT = TODAY.replace(/-/g, '')
+/** 明天：用于验证"跨日重新计数"（写死某一天的话，跑到那天就对不上了） */
+const TOMORROW_COMPACT = (() => {
+  const d = new Date(`${TODAY}T00:00:00`)
+  d.setDate(d.getDate() + 1)
+  return formatDate(d).replace(/-/g, '')
+})()
 
 let passed = 0
 let failed = 0
@@ -266,18 +279,18 @@ check(
 
 // ─────────────────────────── 6. 单号生成 ───────────────────────────
 section('订单号生成')
-const no1 = store.nextOrderNo({ prefix: 'Y', date: '20261024' })
-const no2 = store.nextOrderNo({ prefix: 'Y', date: '20261024' })
-const no3 = store.nextOrderNo({ prefix: 'Y', date: '20261025' })
-check('当日流水递增', no1 === 'Y20261024-0001' && no2 === 'Y20261024-0002', `${no1} / ${no2}`)
-check('跨日重新计数', no3 === 'Y20261025-0001', no3)
+const no1 = store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT })
+const no2 = store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT })
+const no3 = store.nextOrderNo({ prefix: 'Y', date: TOMORROW_COMPACT })
+check('当日流水递增', no1 === `Y${TODAY_COMPACT}-0001` && no2 === `Y${TODAY_COMPACT}-0002`, `${no1} / ${no2}`)
+check('跨日重新计数', no3 === `Y${TOMORROW_COMPACT}-0001`, no3)
 check('单号可反解析', parseOrderNo(no2)?.seq === 2)
-check('单号工具与库内规则一致', buildOrderNo({ prefix: 'Y', date: '2026-10-24', seq: 2 }) === 'Y20261024-0002')
+check('单号工具与库内规则一致', buildOrderNo({ prefix: 'Y', date: TODAY, seq: 2 }) === `Y${TODAY_COMPACT}-0002`)
 
 // ─────────────────────────── 7. 建单（含金额服务端重算） ───────────────────────────
 section('建单')
 const operatorId = seeded.operator.id
-const orderNo = store.nextOrderNo({ prefix: 'Y', date: '20261024' })
+const orderNo = store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT })
 let orderId = null
 db.tx(() => {
   const res = store.insert('order', {
@@ -317,7 +330,7 @@ check('订单与明细落库', detail.order.order_no === orderNo && detail.items
 check('订单快照保留分类名', detail.items[0].category_name === '热菜')
 check('订单初始为待支付', detail.order.status === 'PENDING')
 check('已打数量初始为 0（厨房分单增量基础）', detail.items.every((i) => i.printed_qty === 0))
-check('按日期可查回该订单', repos.orders.list({ dateFrom: '2026-10-24', dateTo: '2026-10-24' }).total >= 1)
+check('按日期可查回该订单', repos.orders.list({ dateFrom: TODAY, dateTo: TODAY }).total >= 1)
 
 // ─────────────────────────── 7b. 点单工作台：挂单列表与桌号规范化 ───────────────────────────
 section('点单工作台（挂单/取单/桌号）')
@@ -344,21 +357,21 @@ check('桌号排序：数字升序、打包最后', tableSortKey('2') < tableSor
 
 // 造两张挂单，验证待支付列表与排序
 const openA = store.insert('order', {
-  order_no: store.nextOrderNo({ prefix: 'Y', date: '20261024' }),
+  order_no: store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT }),
   table_no: '10',
   total_cent: 2800,
   status: 'PENDING',
   operator_id: operatorId
 })
 const openB = store.insert('order', {
-  order_no: store.nextOrderNo({ prefix: 'Y', date: '20261024' }),
+  order_no: store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT }),
   table_no: '2',
   total_cent: 3800,
   status: 'PENDING',
   operator_id: operatorId
 })
 const openPack = store.insert('order', {
-  order_no: store.nextOrderNo({ prefix: 'Y', date: '20261024' }),
+  order_no: store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT }),
   table_no: null,
   total_cent: 1200,
   status: 'PENDING',
@@ -420,7 +433,7 @@ section('明细变更留痕（加菜/退菜/临时菜品）')
 
 // 造一张含临时菜品的单：临时菜品应排第一位且不进厨房单
 const chgOrder = store.insert('order', {
-  order_no: store.nextOrderNo({ prefix: 'Y', date: '20261024' }),
+  order_no: store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT }),
   table_no: '6',
   total_cent: 0,
   status: 'PENDING',
@@ -906,7 +919,7 @@ check('指令清单按 GB18030 解出中文', /\[文本\].*[\u4e00-\u9fa5]/.test
 
 // 厨房单也走模拟通道。注意要用"还没出过单"的明细，
 // 否则会被"不重复出单"规则挡掉——那正是我们要的行为，不该被测试误判。
-const simOrderNo = store.nextOrderNo({ prefix: 'Y', date: '20261024' })
+const simOrderNo = store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT })
 const simOrder = store.insert('order', {
   order_no: simOrderNo,
   table_no: '9',
@@ -951,7 +964,7 @@ const noPrintDish = store.insert('dish', {
   price_cent: 500,
   print_kitchen: 0
 })
-const npOrderNo = store.nextOrderNo({ prefix: 'Y', date: '20261024' })
+const npOrderNo = store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT })
 const npOrder = store.insert('order', {
   order_no: npOrderNo,
   table_no: '11',
@@ -1238,45 +1251,70 @@ check('切到模拟模式后支付走模拟通道', config.pay.wxpay.mock === tr
 const pay = createPayService(fakeCtx)
 fakeCtx.pay = pay
 
-const tx = store.insert('pay_transaction', {
-  order_id: orderId,
-  pay_no: store.nextPayNo('20261024'),
-  method: 'WX_STATIC_MANUAL',
-  amount_cent: detail.order.total_cent,
-  status: 'INIT',
-  out_trade_no: orderNo
+// 可用支付方式：只剩现金与扫码收款（静态码已整体移除）
+const methods = pay.methodOptions()
+check(
+  '支付方式只剩现金与付款码',
+  methods.length === 2 && methods.some((m) => m.method === 'WX_MICROPAY') && methods.some((m) => m.method === 'CASH'),
+  JSON.stringify(methods.map((m) => m.method))
+)
+check('付款码需要扫码输入、现金不需要', methods.find((m) => m.method === 'WX_MICROPAY').needAuthCode === true)
+let staticGone = null
+try {
+  await pay.create({ orderId, method: 'WX_STATIC_MANUAL', operatorId })
+} catch (err) {
+  staticGone = err
+}
+check('静态码入口已不存在（调用被拒绝）', staticGone?.code === 'BAD_REQUEST', staticGone?.message)
+
+// ── 付款码轮询：USERPAYING → 查询 → 成功落单（这是收钱主链路）──
+const pollNo = store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT })
+const pollOrder = store.insert('order', { order_no: pollNo, total_cent: 500, status: 'PENDING', operator_id: operatorId })
+const pollStart = await pay.micropay({ orderId: pollOrder.id, authCode: '120061098828009401', operatorId })
+check('付款码 USERPAYING 进入等待并给出轮询参数', pollStart.result === 'waiting' && pollStart.poll?.intervalMs === 3000, JSON.stringify(pollStart.poll || {}))
+check('等待中不再返回"未实现"标记', pollStart.implemented === undefined)
+
+const pollStep1 = await pay.pollMicropayOnce({ transactionId: pollStart.transactionId })
+check('轮询第 1 次仍在支付中', pollStep1.state === 'waiting', JSON.stringify(pollStep1))
+const pollStep2 = await pay.pollMicropayOnce({ transactionId: pollStart.transactionId })
+check('轮询第 2 次查到成功', pollStep2.state === 'success', JSON.stringify(pollStep2))
+
+const polledOrder = db.get('SELECT * FROM "order" WHERE id = ?', [pollOrder.id])
+check('轮询成功后订单自动变已支付', polledOrder.status === 'PAID', polledOrder.status)
+check('支付方式记为微信付款码', polledOrder.pay_method === 'WX_MICROPAY', polledOrder.pay_method)
+check('实收金额等于应收', polledOrder.paid_cent === polledOrder.total_cent)
+const polledTx = db.get('SELECT * FROM pay_transaction WHERE id = ?', [pollStart.transactionId])
+check('支付流水标记成功并带微信单号', polledTx.status === 'SUCCESS' && !!polledTx.transaction_id, `${polledTx.status}/${polledTx.transaction_id}`)
+
+// 幂等：已成功后再查一次不应重复结算
+const pollStep3 = await pay.pollMicropayOnce({ transactionId: pollStart.transactionId })
+check('已成功后重复查询不重复结算', pollStep3.state === 'success')
+
+// 主动停止轮询后，轮询器不再继续跑（防止"已作废的单被幽灵轮询结掉"）
+pay.stopMicropayPolling(pollStart.transactionId)
+check('轮询可被主动停止（不抛错）', true)
+
+// ── 超时分支：把起点推到 45 秒前 → 立即判定超时并撤销 ──
+const timeoutNo = store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT })
+const timeoutOrder = store.insert('order', { order_no: timeoutNo, total_cent: 300, status: 'PENDING', operator_id: operatorId })
+const timeoutPay = await pay.micropay({ orderId: timeoutOrder.id, authCode: '120061098828009404', operatorId })
+pay._startMicropayPolling({
+  transactionId: timeoutPay.transactionId,
+  orderId: timeoutOrder.id,
+  startedAt: Date.now() - 45000
 })
-const staticRes = await pay.createStaticCode({ orderId, operatorId, amountCent: detail.order.total_cent })
-check('静态码出码成功', !!staticRes.codeUrl && staticRes.codeUrl.startsWith('weixin://'), staticRes.codeUrl)
-check('支付流水进入 WAITING', staticRes.transaction.status === 'WAITING')
-
-const queried = await pay.query({ transactionId: staticRes.transaction.id, remote: true })
-check('主动查询可更新贸易状态', !!queried.remote?.trade_state, JSON.stringify(queried.remote || {}))
-
-let manualErr = null
-try {
-  await pay.confirmManual({ transactionId: staticRes.transaction.id, operatorId: null })
-} catch (err) {
-  manualErr = err
-}
-check('人工确认强制要求操作员', manualErr?.code === 'PAY_STATE_ERROR', manualErr?.message || '')
-
-const confirmed = await pay.confirmManual({ transactionId: staticRes.transaction.id, operatorId })
-check('人工确认后订单变为已支付', confirmed.order.status === 'PAID')
-check('支付方式记录为静态码-人工确认', confirmed.order.pay_method === 'WX_STATIC_MANUAL')
-check('确认操作员被记录', confirmed.order.confirmed_by === operatorId)
-check('实收金额等于应收', confirmed.order.paid_cent === confirmed.order.total_cent)
-
-let repeatErr = null
-try {
-  await pay.confirmManual({ transactionId: staticRes.transaction.id, operatorId })
-} catch (err) {
-  repeatErr = err
-}
-check('重复确认被拒绝', repeatErr?.code === 'PAY_STATE_ERROR')
+await new Promise((r) => setTimeout(r, 4000))
+const timedOutTx = db.get('SELECT * FROM pay_transaction WHERE id = ?', [timeoutPay.transactionId])
+check(
+  '等待超时后自动撤销该笔',
+  ['REVERSED', 'TIMEOUT'].includes(timedOutTx.status),
+  `${timedOutTx.status}${timedOutTx.err_code_des ? ` / ${timedOutTx.err_code_des}` : ''}`
+)
+const timeoutOrderRow = db.get('SELECT * FROM "order" WHERE id = ?', [timeoutOrder.id])
+check('超时订单不会被误标为已支付', timeoutOrderRow.status === 'PENDING', timeoutOrderRow.status)
 
 // 付款码支付：新建一单
-const orderNo2 = store.nextOrderNo({ prefix: 'Y', date: '20261024' })
+const orderNo2 = store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT })
 const order2 = store.insert('order', {
   order_no: orderNo2,
   total_cent: 100,
@@ -1293,7 +1331,7 @@ const order2After = store.getById('order', order2.id)
 check('付款码成功后订单已支付', order2After.status === 'PAID' && order2After.pay_method === 'WX_MICROPAY')
 
 // USERPAYING 分支
-const orderNo3 = store.nextOrderNo({ prefix: 'Y', date: '20261024' })
+const orderNo3 = store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT })
 const order3 = store.insert('order', { order_no: orderNo3, total_cent: 100, status: 'PENDING', operator_id: operatorId })
 const microWaiting = await pay.micropay({ orderId: order3.id, authCode: '120061098828009401', operatorId })
 check('USERPAYING 返回等待并给出轮询参数', microWaiting.result === 'waiting' && microWaiting.poll.intervalMs === 3000 && microWaiting.poll.timeoutMs === 45000)
@@ -1313,13 +1351,14 @@ check('轮询第 2 次后转为成功', afterQuery2.remote?.trade_state === 'SUC
 check('查询确认后订单自动转已支付', store.getById('order', order3.id).status === 'PAID')
 check('支付流水状态同步为 SUCCESS', store.getById('pay_transaction', waitingTx.id).status === 'SUCCESS')
 
-// 撤销分支
-const orderNo4 = store.nextOrderNo({ prefix: 'Y', date: '20261024' })
+// 撤销分支：用付款码发起一笔（尾号 4 一直 USERPAYING），再撤销
+const orderNo4 = store.nextOrderNo({ prefix: 'Y', date: TODAY_COMPACT })
 const order4 = store.insert('order', { order_no: orderNo4, total_cent: 100, status: 'PENDING', operator_id: operatorId })
-const toReverse = await pay.createStaticCode({ orderId: order4.id, operatorId, amountCent: 100 })
-const rev = await pay.reverse({ transactionId: toReverse.transaction.id, reason: '冒烟测试' })
+const toReverse = await pay.micropay({ orderId: order4.id, authCode: '120061098828009404', operatorId })
+check('撤销前流水处于等待中', toReverse.result === 'waiting', toReverse.result)
+const rev = await pay.reverse({ transactionId: toReverse.transactionId, reason: '冒烟测试' })
 check('撤销成功', rev.reversed === true, JSON.stringify(rev))
-check('撤销后流水状态为 REVERSED', store.getById('pay_transaction', toReverse.transaction.id).status === 'REVERSED')
+check('撤销后流水状态为 REVERSED', store.getById('pay_transaction', toReverse.transactionId).status === 'REVERSED')
 check('撤销后订单仍为待支付', store.getById('order', order4.id).status === 'PENDING')
 
 // 状态与可用性
@@ -1332,7 +1371,7 @@ section('作废与营业汇总')
 db.run(`UPDATE "order" SET status = 'CANCELLED', cancel_reason = '测试作废' WHERE id = ?`, [order4.id])
 check('作废后可查询取消原因', store.getById('order', order4.id).cancel_reason === '测试作废')
 
-const daily = repos.orders.dailySummary('2026-10-24')
+const daily = repos.orders.dailySummary(TODAY)
 check('当日汇总统计已收金额', daily.totals.paid_amount > 0, JSON.stringify(daily.totals))
 check('汇总按支付方式分组', daily.byMethod.length >= 1, JSON.stringify(daily.byMethod))
 

@@ -3,8 +3,7 @@
  *
  * 用途：没有真实商户号、或不在门店网络时，仍能把
  *   「付款码支付 → USERPAYING → 3s 轮询 → 成功/失败/超时」
- *   「NATIVE 出码 → 轮询到账 → 人工确认」
- * 两条链路完整跑通。这是验收与自测的关键开关。
+ * 整条链路完整跑通。这是验收与自测的关键开关。
  *
  * 约定（按付款码尾号决定行为，便于人工构造用例）：
  *   …0 / …6  → 直接支付成功
@@ -13,9 +12,6 @@
  *   …4       → 一直 USERPAYING（用于验证 45 秒超时与撤销分支）
  *   …5       → 系统错误 SYSTEMERROR（验证"立即查询"分支）
  *   其他      → 直接成功
- *
- * 金额尾数约定（配合静态码场景）：
- *   非整数元（如 12.34）→ NATIVE 扫码后需要 2 次查询才变为 SUCCESS
  */
 
 const store = new Map() // out_trade_no -> { state, queries, ... }
@@ -70,15 +66,6 @@ export async function mockRequest(api, params) {
     })
   }
 
-  if (api === 'unifiedorder') {
-    store.set(outTradeNo, { state: 'NOTPAY', queries: 0 })
-    return ok({
-      trade_type: 'NATIVE',
-      prepay_id: `mockprepay${Date.now()}`,
-      code_url: `weixin://wxpay/bizpayurl?pr=MOCK${outTradeNo}`
-    })
-  }
-
   if (api === 'orderquery') {
     const rec = store.get(outTradeNo || params.transaction_id) || { state: 'NOTPAY', queries: 0 }
     rec.queries = (rec.queries || 0) + 1
@@ -95,16 +82,6 @@ export async function mockRequest(api, params) {
       }
       store.set(outTradeNo, rec)
       return ok({ trade_state: 'USERPAYING', trade_state_desc: '用户支付中', trade_type: 'MICROPAY' })
-    }
-
-    // NATIVE：未支付时第 2 次查询自动转为已支付，便于验证轮询→提示→人工确认
-    if (rec.state === 'NOTPAY') {
-      if (rec.queries >= 2) {
-        store.set(outTradeNo, { ...rec, state: 'SUCCESS' })
-        return ok(successBody(outTradeNo, params.total_fee))
-      }
-      store.set(outTradeNo, rec)
-      return ok({ trade_state: 'NOTPAY', trade_state_desc: '未支付', trade_type: 'NATIVE' })
     }
 
     store.set(outTradeNo, rec)

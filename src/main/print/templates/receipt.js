@@ -12,6 +12,7 @@ import { formatDateTime } from '../../util/time.js'
 const METHOD_TEXT = {
   CASH: '现金',
   WX_MICROPAY: '微信付款码',
+  // 历史单据里可能还有已移除的「静态码-人工确认」，读到时给个可读名字，不要露出裸英文
   WX_STATIC_MANUAL: '微信扫码（人工确认）'
 }
 

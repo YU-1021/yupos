@@ -143,6 +143,8 @@ const PROBE = `(() => {
         return on ? (on.innerText || '').trim() : ''
       })(),
       payTabs: document.querySelectorAll('.right .tabs button').length,
+      /** 收银台只保留扫码收款：必须有付款码输入框，且不该再出现二维码区 */
+      scanInput: !!document.querySelector('input[placeholder*="付款码"]'),
       qrBox: !!document.querySelector('.qr-box'),
       /** 订单管理：列表必须有独立滚动区 + 分页条（订单量大时靠这两样） */
       orderListScroll: !!document.querySelector('.list-scroll'),
@@ -210,7 +212,8 @@ const ROUTES = [
     name: '收银',
     expect: '收款',
     setup: 'prepareCashierOrder',
-    require: (p) => p.marks.payTabs >= 2 && p.marks.qrBox && p.marks.cartPanel
+    // 只剩扫码收款：有付款码输入框、没有二维码区（静态码已移除）
+    require: (p) => p.marks.scanInput && !p.marks.qrBox && p.marks.cartPanel
   },
   { hash: '#/orders', name: '订单管理', expect: '订单',
     setup: 'prepareOrdersPage',

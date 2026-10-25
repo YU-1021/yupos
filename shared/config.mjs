@@ -19,12 +19,6 @@ export const MICROPAY_POLL = {
   reverseMinDelayMs: 15000
 }
 
-/** 静态码（主扫）轮询参数：仅用于界面提示，最终由收银员人工确认 */
-export const STATIC_PAY_POLL = {
-  intervalMs: 3000,
-  timeoutMs: 120000
-}
-
 export const DEFAULT_CONFIG = {
   app: {
     shopName: '大排档',
@@ -76,10 +70,6 @@ export const DEFAULT_CONFIG = {
     simulateDir: ''
   },
   pay: {
-    /** 全局收款模式：micropay=付款码被扫 / static=静态码主扫人工确认 */
-    defaultMode: 'static',
-    /** 是否允许在静态码模式下自动检测到账（仅提示，不自动改单） */
-    enableQrPolling: true,
     /** 缺少证书时撤销订单是否降级为人工处理（强烈建议 true） */
     allowReverseFallback: true,
     wxpay: {
@@ -196,7 +186,6 @@ function fromEnv(base) {
   }
   setIf(env.YUPOS_SHOP_NAME, (v) => (cfg.app.shopName = v))
   setIf(env.YUPOS_MACHINE_NO, (v) => (cfg.app.machineNo = v))
-  setIf(env.YUPOS_PAY_MODE, (v) => (cfg.pay.defaultMode = v))
   setIf(env.YUPOS_WX_APPID, (v) => (cfg.pay.wxpay.appid = v))
   setIf(env.YUPOS_WX_MCHID, (v) => (cfg.pay.wxpay.mchId = v))
   setIf(env.YUPOS_WX_APIKEY, (v) => (cfg.pay.wxpay.apiKey = v))

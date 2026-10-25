@@ -21,8 +21,6 @@ const form = reactive({
   'receipt.paperCols': 32,
   'kitchen.paperCols': 32,
   'kitchen.printRemark': true,
-  'pay.defaultMode': 'static',
-  'pay.enableQrPolling': true,
   'pay.allowReverseFallback': true,
   'pay.wxpay.appid': '',
   'pay.wxpay.mchId': '',
@@ -54,8 +52,6 @@ async function load() {
   form['receipt.paperCols'] = cfg.receipt.paperCols
   form['kitchen.paperCols'] = cfg.kitchen.paperCols
   form['kitchen.printRemark'] = cfg.kitchen.printRemark
-  form['pay.defaultMode'] = cfg.pay.defaultMode
-  form['pay.enableQrPolling'] = cfg.pay.enableQrPolling
   form['pay.allowReverseFallback'] = cfg.pay.allowReverseFallback
   form['pay.wxpay.appid'] = cfg.pay.wxpay.appid
   form['pay.wxpay.mchId'] = cfg.pay.wxpay.mchId
@@ -302,7 +298,7 @@ onMounted(async () => {
           <span v-else-if="form['pay.wxpay.appid']">
             已配置 appid={{ form['pay.wxpay.appid'] }}，密钥{{ meta.hasApiKey ? '已保存' : '未设置' }}。
           </span>
-          <span v-else>尚未配置，付款码支付与静态码出码均不可用。</span>
+          <span v-else>尚未配置，扫码收款不可用。</span>
         </div>
 
         <div class="form-grid">
@@ -328,11 +324,8 @@ onMounted(async () => {
           </div>
 
           <div class="field">
-            <label>收款模式</label>
-            <select v-model="form['pay.defaultMode']">
-              <option value="static">静态码（主扫，收银员人工确认）</option>
-              <option value="micropay">付款码（被扫，调用 micropay）</option>
-            </select>
+            <label>收款方式</label>
+            <input value="付款码（收银员扫顾客的付款码）" disabled />
           </div>
           <div class="field">
             <label>AppID</label>

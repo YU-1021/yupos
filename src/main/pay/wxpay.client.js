@@ -2,7 +2,6 @@
  * 微信支付 v2 客户端（普通商户）。
  * 覆盖本项目需要的 4 个接口：
  *   /pay/micropay        付款码支付（被扫）
- *   /pay/unifiedorder    统一下单（NATIVE，用于静态码出码）
  *   /pay/orderquery      查询订单（主动轮询，无公网回调）
  *   /secapi/pay/reverse  撤销订单（需双向证书）
  *
@@ -20,7 +19,6 @@ import { ERROR_CODES } from '@shared/ipc-contract.mjs'
 
 const ENDPOINTS = {
   micropay: '/pay/micropay',
-  unifiedorder: '/pay/unifiedorder',
   orderquery: '/pay/orderquery',
   reverse: '/secapi/pay/reverse'
 }
@@ -222,23 +220,6 @@ export class WxPayClient {
         total_fee: Math.round(totalFeeCent),
         body: String(body || '餐饮消费').slice(0, 127),
         auth_code: authCode,
-        spbill_create_ip: spbillCreateIp,
-        ...(attach ? { attach } : {}),
-        ...(timeExpire ? { time_expire: timeExpire } : {})
-      },
-      { timeoutMs }
-    )
-  }
-
-  /** 统一下单（NATIVE）：返回 code_url 供本地渲染二维码 */
-  unifiedorder({ outTradeNo, totalFeeCent, body, spbillCreateIp, attach, timeExpire, timeoutMs = 10000 }) {
-    return this.request(
-      'unifiedorder',
-      {
-        out_trade_no: outTradeNo,
-        total_fee: Math.round(totalFeeCent),
-        body: String(body || '餐饮消费').slice(0, 127),
-        trade_type: 'NATIVE',
         spbill_create_ip: spbillCreateIp,
         ...(attach ? { attach } : {}),
         ...(timeExpire ? { time_expire: timeExpire } : {})

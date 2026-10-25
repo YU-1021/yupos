@@ -1,18 +1,27 @@
 /**
  * 收款编排服务。
  *
- * 两种模式共用同一套支付流水（pay_transaction）与订单状态机：
- *   模式A 付款码（被扫）：micropay → USERPAYING/SYSTEMERROR → 3s×45s 主动轮询 → 撤销兜底
- *   模式B 静态码（主扫）：unifiedorder(NATIVE) 出码 → 轮询提示 → 收银员人工确认
+ * 只保留**一种微信收款方式**：付款码（被扫）。
+ *   收银员用扫码枪扫顾客手机上的付款码 → micropay → USERPAYING 时按 3s×45s 主动查询
+ *   → 成功落单 / 明确失败 / 超时撤销（无证书时降级为"请人工核对微信后台"）
  *
- * 本阶段（框架）已完成：可用性检查、出码、发起被扫、查询、撤销、人工确认、状态汇总。
- * 轮询循环在 P5 阶段接入（pay.poll.js），届时仅替换 _startMicropayPolling 的实现。
+ * 已移除的方式：「静态码-人工确认」（顾客扫店内二维码、自己输金额、收银员手动确认）。
+ * 移除原因：顾客自己输金额容易输错，且完全依赖人肉核对到账，
+ * 在大排档高峰场景里是纠纷来源。收银员扫码则金额由系统决定，不可能输错。
+ *
+ * 设计要点：
+ *   · 轮询的单步逻辑抽成 pollMicropayOnce()，既给定时器用、也给测试直接驱动，
+ *     测试不必等 3 秒一次的定时器（否则一套用例要跑几十秒）。
+ *   · 轮询器按 transactionId 存放，撤销/作废时可主动停掉，避免"幽灵轮询"，
+ *     把已取消的单又给结掉。
+ *   · 定时器 unref()，不阻止进程退出（否则自检/打包脚本会被吊住）。
  */
 
+import { MICROPAY_POLL } from '@shared/config.mjs'
 import { WxPayClient, validateAuthCode, errCodeText, DEFINITE_FAIL_CODES } from './wxpay.client.js'
 import { badRequest, notFound, payConfigError, payStateError } from '../util/errors.js'
 import { PAY_METHOD, PAY_STATUS, ORDER_STATUS } from '@shared/ipc-contract.mjs'
-import { formatDateTime, toWxTime, today } from '../util/time.js'
+import { formatDateTime, today } from '../util/time.js'
 import { maskAuthCode, toOutTradeNo } from '../util/ids.js'
 
 const BODY_TEXT = '餐饮消费'
@@ -45,6 +54,17 @@ export function createPayService(ctx) {
   const spbillCreateIp = () => config.pay.wxpay.spbillCreateIp || ctx.net.localIPv4
   const orderNoPrefix = () => config.app.orderNoPrefix || 'Y'
 
+  /** 进行中的轮询器：transactionId -> 句柄。用于"作废/改单时把轮询掐掉" */
+  const pollers = new Map()
+
+  function _stopPolling(transactionId) {
+    const handle = pollers.get(transactionId)
+    if (!handle) return
+    handle.stopped = true
+    if (handle.timer) clearTimeout(handle.timer)
+    pollers.delete(transactionId)
+  }
+
   /** 支付能力检查：UI 用它在设置页给出明确提示 */
   function availability() {
     const wx = config.pay.wxpay
@@ -58,9 +78,8 @@ export function createPayService(ctx) {
       mock: !!wx.mock,
       ready: problems.length === 0,
       problems,
-      defaultMode: config.pay.defaultMode,
-      qrPolling: !!config.pay.enableQrPolling,
       reverseFallback: !!config.pay.allowReverseFallback,
+      poll: { intervalMs: MICROPAY_POLL.intervalMs, timeoutMs: MICROPAY_POLL.timeoutMs },
       spbillCreateIp: spbillCreateIp()
     }
   }
@@ -78,8 +97,7 @@ export function createPayService(ctx) {
   function findActiveTransaction(orderId) {
     return db.get(
       `SELECT * FROM pay_transaction
-       WHERE order_id = ? AND method IN ('WX_MICROPAY','WX_STATIC_MANUAL')
-         AND status IN ('INIT','WAITING')
+       WHERE order_id = ? AND method = 'WX_MICROPAY' AND status IN ('INIT','WAITING')
        ORDER BY id DESC LIMIT 1`,
       [orderId]
     )
@@ -104,16 +122,18 @@ export function createPayService(ctx) {
     return store.update('pay_transaction', id, { ...patch, updated_at: formatDateTime() })
   }
 
-  /** 把支付成功落到订单上（唯一入口，被扫成功与人工确认共用） */
-  function settleOrderSuccess(order, { transaction, method, operatorId, confirmedBy = null, finishedAt }) {
+  /**
+   * 把支付成功落到订单上（唯一入口）。
+   * 幂等：`WHERE status='PENDING'` 保证重复回调不会把已结的单再结一次。
+   */
+  function settleOrderSuccess(order, { transaction, method, operatorId, finishedAt }) {
     return db.tx(() => {
       const now = finishedAt || formatDateTime()
       db.run(
         `UPDATE "order"
-         SET status = ?, pay_method = ?, paid_cent = total_cent, paid_at = ?,
-             confirmed_by = COALESCE(?, confirmed_by), updated_at = ?
+         SET status = ?, pay_method = ?, paid_cent = total_cent, paid_at = ?, updated_at = ?
          WHERE id = ? AND status = 'PENDING'`,
-        [ORDER_STATUS.PAID, method, now, confirmedBy, now, order.id]
+        [ORDER_STATUS.PAID, method, now, now, order.id]
       )
       if (transaction) {
         db.run(
@@ -137,11 +157,10 @@ export function createPayService(ctx) {
     })
   }
 
-  /** 归集订单当日可用的支付方式清单（UI 渲染用） */
+  /** 归集可用的支付方式（UI 渲染用）：只有现金与付款码 */
   function methodOptions() {
     return [
-      { method: PAY_METHOD.WX_MICROPAY, label: '微信付款码（被扫）', needAuthCode: true, enabled: true },
-      { method: PAY_METHOD.WX_STATIC_MANUAL, label: '静态码-人工确认', needAuthCode: false, enabled: true },
+      { method: PAY_METHOD.WX_MICROPAY, label: '微信付款码（扫顾客）', needAuthCode: true, enabled: true },
       { method: PAY_METHOD.CASH, label: '现金', needAuthCode: false, enabled: true }
     ]
   }
@@ -152,92 +171,40 @@ export function createPayService(ctx) {
     methodOptions,
 
     /**
-     * 发起收款。
+     * 发起收款。只有一种方式：扫顾客付款码。
      * @param {{ orderId:number, method?:string, operatorId?:number, authCode?:string, amountCent?:number }} input
      */
     async create(input = {}) {
       assertPayable()
       const order = resolveOrder(input.orderId)
-      const method =
-        input.method || (config.pay.defaultMode === 'micropay' ? PAY_METHOD.WX_MICROPAY : PAY_METHOD.WX_STATIC_MANUAL)
+      const method = input.method || PAY_METHOD.WX_MICROPAY
       const amountCent = Number(input.amountCent ?? order.total_cent)
       if (!Number.isFinite(amountCent) || amountCent <= 0) {
         throw badRequest('收款金额必须大于 0')
       }
+      if (method !== PAY_METHOD.WX_MICROPAY) {
+        throw badRequest(`只支持扫码收款（${PAY_METHOD.WX_MICROPAY}），收到「${method}」`)
+      }
 
+      // 同一单已有进行中的流水：直接复用，避免重复扣款
       const active = findActiveTransaction(order.id)
       if (active) {
         logger.info(`订单 ${order.order_no} 已存在进行中的支付流水 #${active.id}，复用`)
-        if (active.code_url) {
-          return { mode: 'static', transaction: active, codeUrl: active.code_url, reused: true }
-        }
-        if (active.method === PAY_METHOD.WX_MICROPAY) {
-          return { mode: 'micropay', transaction: active, reused: true }
-        }
+        return { mode: 'micropay', transaction: active, reused: true }
       }
 
-      if (method === PAY_METHOD.WX_MICROPAY) {
-        const check = validateAuthCode(input.authCode)
-        if (!check.ok) throw badRequest(check.message)
-        return this.micropay({
-          orderId: order.id,
-          authCode: check.value,
-          operatorId: input.operatorId,
-          amountCent
-        })
-      }
-
-      if (method === PAY_METHOD.WX_STATIC_MANUAL) {
-        return this.createStaticCode({ orderId: order.id, operatorId: input.operatorId, amountCent })
-      }
-
-      throw badRequest(`暂不支持通过该入口发起「${method}」收款`)
-    },
-
-    /**
-     * 模式B：统一下单（NATIVE）取 code_url，由前端渲染二维码。
-     */
-    async createStaticCode({ orderId, operatorId, amountCent }) {
-      assertPayable()
-      const order = resolveOrder(orderId)
-      const amount = Number(amountCent ?? order.total_cent)
-      if (amount <= 0) throw badRequest('收款金额必须大于 0')
-
-      const tx = createTransaction(order, PAY_METHOD.WX_STATIC_MANUAL, amount, operatorId)
-      const outTradeNo = tx.out_trade_no
-
-      const resp = await client.unifiedorder({
-        outTradeNo,
-        totalFeeCent: amount,
-        body: `${config.app.shopName}-${BODY_TEXT}`,
-        spbillCreateIp: spbillCreateIp(),
-        attach: order.order_no,
-        timeExpire: toWxTime(new Date(Date.now() + 2 * 60 * 60 * 1000))
+      const check = validateAuthCode(input.authCode)
+      if (!check.ok) throw badRequest(check.message)
+      return this.micropay({
+        orderId: order.id,
+        authCode: check.value,
+        operatorId: input.operatorId,
+        amountCent
       })
-
-      const patch = { trade_type: resp.trade_type || 'NATIVE' }
-      if (resp.return_code === 'SUCCESS' && resp.result_code === 'SUCCESS' && resp.code_url) {
-        patch.code_url = resp.code_url
-        patch.status = PAY_STATUS.WAITING
-      } else {
-        patch.status = PAY_STATUS.FAIL
-        patch.err_code = resp.err_code || resp.return_msg || 'UNKNOWN'
-        patch.err_code_des = errCodeText(resp.err_code, resp.err_msg || resp.return_msg)
-        patch.finished_at = formatDateTime()
-      }
-      const updated = updateTransaction(tx.id, patch)
-      const fresh = store.getById('pay_transaction', tx.id)
-
-      if (fresh.status === PAY_STATUS.FAIL) {
-        throw payStateError(fresh.err_code_des || '生成收款二维码失败', { errCode: fresh.err_code })
-      }
-
-      logger.info(`静态码已出码: 订单 ${order.order_no} 金额 ${(amount / 100).toFixed(2)} 元`)
-      return { mode: 'static', transaction: fresh, codeUrl: fresh.code_url, updated }
     },
 
     /**
-     * 模式A：付款码支付（被扫）。本轮完成后接入 3s×45s 轮询。
+     * 付款码支付（被扫）。
      */
     async micropay({ orderId, authCode, operatorId, amountCent }) {
       assertPayable()
@@ -283,7 +250,7 @@ export function createPayService(ctx) {
           transactionId: tx.id,
           errCode: outcome.errCode,
           message: outcome.message,
-          poll: { intervalMs: 3000, timeoutMs: 45000 }
+          poll: { intervalMs: MICROPAY_POLL.intervalMs, timeoutMs: MICROPAY_POLL.timeoutMs }
         }
       }
 
@@ -303,15 +270,165 @@ export function createPayService(ctx) {
       }
     },
 
-    /** 占位：P5 接入真正的轮询循环 */
-    _startMicropayPolling({ transactionId }) {
-      logger.warn(`付款码轮询尚未实现（P5 阶段），支付流水 #${transactionId} 保持等待中`)
+    /**
+     * 轮询单步：查一次微信，按结果落库并返回本步结论。
+     *
+     * 抽成单独方法有两个好处：
+     *   1. 定时器只负责"按时调用我"，状态推进全在这里，逻辑只有一份；
+     *   2. 测试可以直接连续调用它，不必等 3 秒一次的定时器。
+     *
+     * @returns {Promise<{state:'success'|'waiting'|'fail'|'unknown', tradeState?:string, message?:string}>}
+     */
+    async pollMicropayOnce({ transactionId } = {}) {
+      const tx = store.getById('pay_transaction', transactionId)
+      if (!tx) throw notFound('支付流水不存在')
+      if (tx.status === PAY_STATUS.SUCCESS) return { state: 'success', tradeState: 'SUCCESS' }
+      if (tx.status === PAY_STATUS.FAIL) return { state: 'fail', message: tx.err_code_des || '支付失败' }
+
+      let resp
+      try {
+        resp = await client.orderQuery({ outTradeNo: tx.out_trade_no })
+      } catch (err) {
+        // 网络抖动不算失败：保持等待，交给下一轮
+        logger.warn(`查询支付状态失败（流水 #${tx.id}）：${err?.message}`)
+        return { state: 'unknown', message: err?.message || '查询失败' }
+      }
+
+      const tradeState = resp.trade_state || ''
+      if (tradeState === 'SUCCESS') {
+        const order = db.get('SELECT * FROM "order" WHERE id = ?', [tx.order_id])
+        if (order && order.status === ORDER_STATUS.PENDING) {
+          settleOrderSuccess(order, {
+            transaction: { ...tx, transaction_id: resp.transaction_id, trade_state: 'SUCCESS' },
+            method: PAY_METHOD.WX_MICROPAY
+          })
+        }
+        updateTransaction(tx.id, {
+          status: PAY_STATUS.SUCCESS,
+          transaction_id: resp.transaction_id ?? tx.transaction_id,
+          trade_state: 'SUCCESS',
+          finished_at: formatDateTime()
+        })
+        logger.info(`付款码支付成功：订单流水 #${tx.id}，微信单号 ${resp.transaction_id || '-'}`)
+        _stopPolling(tx.id)
+        emit?.('event:payProgress', { transactionId: tx.id, phase: 'success', message: '支付成功' })
+        emit?.('event:orderChanged', { orderId: tx.order_id, status: ORDER_STATUS.PAID })
+        return { state: 'success', tradeState }
+      }
+
+      if (['PAYERROR', 'CLOSED', 'REVOKED', 'REFUND'].includes(tradeState)) {
+        updateTransaction(tx.id, {
+          status: PAY_STATUS.FAIL,
+          trade_state: tradeState,
+          err_code_des: resp.trade_state_desc || errCodeText(resp.err_code),
+          finished_at: formatDateTime()
+        })
+        _stopPolling(tx.id)
+        const message = resp.trade_state_desc || '支付失败'
+        emit?.('event:payProgress', { transactionId: tx.id, phase: 'fail', message })
+        return { state: 'fail', tradeState, message }
+      }
+
+      // USERPAYING / NOTPAY 等：继续等
+      updateTransaction(tx.id, { status: PAY_STATUS.WAITING, trade_state: tradeState || tx.trade_state })
+      return { state: 'waiting', tradeState }
+    },
+
+    /** 主动停止某笔流水的轮询（作废订单、手动改单时调用，避免幽灵轮询把单结了） */
+    stopMicropayPolling(transactionId) {
+      _stopPolling(transactionId)
+    },
+
+    /**
+     * 启动轮询：3 秒一次、最长 45 秒。
+     * 超时后按微信要求先等够 15 秒再撤销；没有证书则降级为"请人工核对微信后台"。
+     */
+    _startMicropayPolling({ transactionId, orderId, startedAt }) {
+      const deadline = (startedAt || Date.now()) + MICROPAY_POLL.timeoutMs
+      _stopPolling(transactionId)
+      const handle = { stopped: false, timer: null }
+      pollers.set(transactionId, handle)
+
       emit?.('event:payProgress', {
         transactionId,
         phase: 'waiting',
-        message: '顾客正在输入密码，等待确认中…',
-        implemented: false
+        message: '顾客正在输入密码，等待确认中…'
       })
+
+      const schedule = (delay) => {
+        if (handle.stopped) return
+        handle.timer = setTimeout(tick, delay)
+        // 不阻止进程退出：自检/打包脚本不跑完不该被一个定时器吊住
+        handle.timer.unref?.()
+      }
+
+      const tick = async () => {
+        if (handle.stopped) return
+        if (Date.now() >= deadline) return finishTimeout()
+        const step = await this.pollMicropayOnce({ transactionId })
+        if (handle.stopped) return
+        if (step.state === 'success' || step.state === 'fail') {
+          _stopPolling(transactionId)
+          return
+        }
+        schedule(MICROPAY_POLL.intervalMs)
+      }
+
+      const finishTimeout = async () => {
+        _stopPolling(transactionId)
+        const tx = store.getById('pay_transaction', transactionId)
+        if (!tx || tx.status === PAY_STATUS.SUCCESS) return
+
+        // 微信要求：支付后至少 15 秒才允许撤销
+        const elapsed = Date.now() - (startedAt || Date.now())
+        const waitMore = Math.max(0, MICROPAY_POLL.reverseMinDelayMs - elapsed)
+        if (waitMore > 0) await new Promise((r) => setTimeout(r, waitMore).unref?.())
+
+        const certReady = config.pay.wxpay.certFile
+        if (!config.pay.wxpay.mock && !certReady) {
+          updateTransaction(transactionId, {
+            status: PAY_STATUS.TIMEOUT,
+            err_code_des: '等待超时且未配置证书，无法自动撤销：请在微信商户后台核对后再处理'
+          })
+          logger.warn(`付款码支付超时（流水 #${transactionId}），无证书无法撤销，已提示人工核对`)
+          emit?.('event:payProgress', {
+            transactionId,
+            phase: 'timeout',
+            message: '等待超时。请到微信商户后台确认是否已扣款，未扣款可让顾客重扫'
+          })
+          return
+        }
+
+        try {
+          const resp = await client.reverse({ outTradeNo: tx.out_trade_no })
+          const ok = resp.return_code === 'SUCCESS' && resp.recall !== 'Y'
+          updateTransaction(transactionId, {
+            status: ok ? PAY_STATUS.REVERSED : PAY_STATUS.TIMEOUT,
+            trade_state: ok ? 'REVOKED' : tx.trade_state,
+            err_code_des: ok ? '等待超时，已撤销该笔' : '等待超时，撤销结果未确认',
+            finished_at: formatDateTime()
+          })
+          logger.info(`付款码支付超时（流水 #${transactionId}）：${ok ? '已撤销' : '撤销未确认'}`)
+          emit?.('event:payProgress', {
+            transactionId,
+            phase: ok ? 'reversed' : 'timeout',
+            message: ok ? '等待超时，该笔已撤销，请让顾客重新扫码' : '等待超时，撤销结果未确认，请核对微信后台'
+          })
+        } catch (err) {
+          updateTransaction(transactionId, {
+            status: PAY_STATUS.TIMEOUT,
+            err_code_des: `等待超时且撤销失败：${err?.message || '未知错误'}，请核对微信后台`
+          })
+          logger.error(`付款码支付超时后撤销失败（流水 #${transactionId}）：${err?.message}`)
+          emit?.('event:payProgress', {
+            transactionId,
+            phase: 'timeout',
+            message: '等待超时且撤销失败，请立即到微信商户后台核对'
+          })
+        }
+      }
+
+      schedule(MICROPAY_POLL.intervalMs)
     },
 
     /**
@@ -383,40 +500,6 @@ export function createPayService(ctx) {
       })
       logger.info(`撤销订单 ${tx.out_trade_no}: ${ok ? '成功' : '未确认'}`)
       return { reversed: ok, fallback: false, message: ok ? '已撤销' : errCodeText(resp.err_code) }
-    },
-
-    /**
-     * 模式B：收银员核对到账后人工确认收款。
-     * 强制记录操作员，满足"支付方式=静态码-人工确认 + 操作员"的审计要求。
-     */
-    async confirmManual({ transactionId, operatorId, note } = {}) {
-      if (!operatorId) {
-        throw payStateError('人工确认收款必须记录操作员，请先登录')
-      }
-      const tx = store.getById('pay_transaction', transactionId)
-      if (!tx) throw notFound('支付流水不存在')
-      if (tx.status === PAY_STATUS.SUCCESS) throw payStateError('该笔已确认收款，请勿重复操作')
-
-      const order = db.get('SELECT * FROM "order" WHERE id = ?', [tx.order_id])
-      if (!order) throw notFound('订单不存在')
-      if (order.status !== ORDER_STATUS.PENDING) {
-        throw payStateError(`订单当前状态为「${order.status}」，不能确认收款`)
-      }
-
-      const now = formatDateTime()
-      const fresh = settleOrderSuccess(order, {
-        transaction: { ...tx, trade_state: 'MANUAL_CONFIRMED' },
-        method: PAY_METHOD.WX_STATIC_MANUAL,
-        operatorId,
-        confirmedBy: operatorId,
-        finishedAt: now
-      })
-      if (note) updateTransaction(tx.id, { err_code_des: String(note).slice(0, 200) })
-
-      logger.info(
-        `人工确认收款：订单 ${order.order_no} 金额 ${(tx.amount_cent / 100).toFixed(2)} 元 操作员 #${operatorId}`
-      )
-      return { order: fresh, transaction: store.getById('pay_transaction', tx.id) }
     },
 
     /** 现金收款（大排档高频场景，一并纳入审计） */

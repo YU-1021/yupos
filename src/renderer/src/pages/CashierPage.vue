@@ -10,7 +10,6 @@
  */
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import QRCode from 'qrcode'
 import api from '../api/index.js'
 import { useSessionStore, useToastStore } from '../stores/app.js'
 import { useKitchen } from '../composables/useKitchen.js'
@@ -28,13 +27,9 @@ const { tickets: kitchenTickets, failedCount: kitchenFailed, busyLabel: kitchenB
 
 const openOrders = ref([])
 const detail = ref(null)
-const mode = ref('static')
 const authCode = ref('')
 const busy = ref(false)
 const progress = ref(null)
-const confirmChecked = ref(false)
-const qrDataUrl = ref('')
-const qrText = ref('')
 const scanInput = ref(null)
 
 /** 新单收款（快捷） */
@@ -81,32 +76,16 @@ async function refreshActive() {
   if (!detail.value) return
   detail.value = await api.order.detail(detail.value.order.id)
   await kitchen.loadTickets(detail.value.order.id)
-  const waiting = activePayment.value
-  if (waiting?.code_url) await renderQr(waiting.code_url)
-  else {
-    qrDataUrl.value = ''
-    qrText.value = ''
-  }
+
 }
 
 async function selectOrder(row) {
   quick.value = false
-  confirmChecked.value = false
   progress.value = null
   detail.value = await api.order.detail(row.id)
   await kitchen.loadTickets(row.id)
   await refreshActive()
   nextTick(() => scanInput.value?.focus())
-}
-
-async function renderQr(text) {
-  qrText.value = text
-  try {
-    qrDataUrl.value = await QRCode.toDataURL(text, { margin: 1, width: 260 })
-  } catch (err) {
-    qrDataUrl.value = ''
-    toast.error(`二维码生成失败：${err.message}`)
-  }
 }
 
 // ─────────────────────────── 新单收款（快捷） ───────────────────────────
@@ -116,10 +95,7 @@ function startQuick() {
   quickRows.value = []
   quickTable.value = ''
   detail.value = null
-  confirmChecked.value = false
   progress.value = null
-  qrDataUrl.value = ''
-  qrText.value = ''
 }
 
 function quickPick(dish) {
@@ -162,23 +138,6 @@ async function ensureOrder() {
 }
 
 // ─────────────────────────── 收款动作 ───────────────────────────
-
-async function createStaticCode() {
-  busy.value = true
-  try {
-    const orderId = await ensureOrder()
-    if (!orderId) return
-    const res = await api.pay.create({ orderId, method: 'WX_STATIC_MANUAL', operatorId: session.operator?.id })
-    if (res.codeUrl) await renderQr(res.codeUrl)
-    await refreshActive()
-    await loadOpenOrders()
-    toast.success('收款码已生成，请提示顾客扫码付款')
-  } catch (err) {
-    toast.fromError(err, '出码失败：')
-  } finally {
-    busy.value = false
-  }
-}
 
 async function submitMicropay() {
   const code = authCode.value.trim()
@@ -231,37 +190,6 @@ async function queryRemote() {
     await loadOpenOrders()
   } catch (err) {
     toast.fromError(err, '查询失败：')
-  } finally {
-    busy.value = false
-  }
-}
-
-/** 静态码：收银员核对到账后人工确认（强制记录操作员） */
-async function confirmManual() {
-  if (!confirmChecked.value) {
-    toast.warn('请先核对顾客到账后再确认')
-    return
-  }
-  busy.value = true
-  try {
-    const orderId = await ensureOrder()
-    if (!orderId) return
-    if (!activePayment.value) {
-      toast.warn('还没有生成收款码，请先出码')
-      return
-    }
-    const res = await api.pay.confirmManual({
-      transactionId: activePayment.value.id,
-      orderId,
-      operatorId: session.operator?.id
-    })
-    toast.success(`已确认收款 ¥${yuan(res.order.total_cent)}，操作员：${session.operatorName}`)
-    confirmChecked.value = false
-    await refreshActive()
-    await loadOpenOrders()
-    await printReceipt(orderId)
-  } catch (err) {
-    toast.fromError(err, '确认失败：')
   } finally {
     busy.value = false
   }
@@ -479,15 +407,6 @@ onUnmounted(() => {
       <h3>收款</h3>
 
       <template v-if="order || quick">
-        <div class="tabs">
-          <button class="btn sm" :class="{ primary: mode === 'static' }" @click="mode = 'static'">
-            静态码（主扫）
-          </button>
-          <button class="btn sm" :class="{ primary: mode === 'micropay' }" @click="mode = 'micropay'">
-            付款码（被扫）
-          </button>
-        </div>
-
         <div v-if="!availability.ready && !availability.mock" class="alert">
           微信支付未配置：{{ (availability.problems || []).join('、') }}
         </div>
@@ -502,59 +421,30 @@ onUnmounted(() => {
           该单已收款（{{ order.pay_method }}），无需重复操作
         </div>
 
-        <!-- 静态码 -->
-        <template v-if="mode === 'static'">
-          <div class="qr-box" :class="{ dim: order && !isPending }">
-            <img v-if="qrDataUrl" :src="qrDataUrl" alt="收款二维码" />
-            <div v-else class="qr-placeholder muted">
-              尚未生成收款码<br />按应收金额出码
-            </div>
+        <!-- 扫码收款：收银员扫顾客的付款码（唯一的微信收款方式） -->
+        <div class="field">
+          <label>顾客付款码（F1 聚焦）</label>
+          <input
+            ref="scanInput"
+            v-model="authCode"
+            class="ime-off big"
+            placeholder="用扫码枪扫描顾客微信付款码"
+            @keyup.enter="submitMicropay"
+          />
+        </div>
+        <button class="btn primary block" :disabled="busy || (order && !isPending)" @click="submitMicropay">
+          发起扣款 ¥{{ yuan(payableTotal) }}
+        </button>
+        <div v-if="progress" class="progress" :class="progress.phase">
+          <strong>{{ progress.message }}</strong>
+          <div v-if="progress.phase === 'waiting'" class="muted small">
+            主进程按 3 秒间隔、最长 45 秒主动查询支付结果
           </div>
-          <div v-if="qrText" class="mono tiny muted">{{ qrText }}</div>
-          <div class="row">
-            <button class="btn" :disabled="busy || (order && !isPending)" @click="createStaticCode">
-              {{ qrDataUrl ? '重新出码' : '生成收款码' }}
-            </button>
-            <button class="btn" :disabled="busy || !activePayment" @click="queryRemote">查询到账</button>
-          </div>
-          <label class="check">
-            <input v-model="confirmChecked" type="checkbox" />
-            <span>我已核对微信到账，金额 <strong>¥{{ yuan(payableTotal) }}</strong> 一致</span>
-          </label>
-          <button
-            class="btn primary block"
-            :disabled="busy || !confirmChecked || !activePayment"
-            @click="confirmManual"
-          >
-            确认收款（{{ session.operatorName }}）
-          </button>
-        </template>
-
-        <!-- 付款码 -->
-        <template v-else>
-          <div class="field">
-            <label>顾客付款码（F1 聚焦）</label>
-            <input
-              ref="scanInput"
-              v-model="authCode"
-              class="ime-off big"
-              placeholder="用扫码枪扫描顾客微信付款码"
-              @keyup.enter="submitMicropay"
-            />
-          </div>
-          <button class="btn primary block" :disabled="busy || (order && !isPending)" @click="submitMicropay">
-            发起扣款 ¥{{ yuan(payableTotal) }}
-          </button>
-          <div v-if="progress" class="progress" :class="progress.phase">
-            <strong>{{ progress.message }}</strong>
-            <div v-if="progress.phase === 'waiting'" class="muted small">
-              主进程按 3 秒间隔、最长 45 秒主动查询支付结果
-            </div>
-          </div>
-          <button class="btn danger block" :disabled="busy || !activePayment" @click="reverse">
-            撤销该笔订单
-          </button>
-        </template>
+        </div>
+        <div v-if="activePayment && ['INIT', 'WAITING'].includes(activePayment.status)" class="row">
+          <button class="btn sm" :disabled="busy" @click="queryRemote">立即查询</button>
+          <button class="btn sm danger" :disabled="busy" @click="reverse">撤销该笔</button>
+        </div>
 
         <button class="btn block" :disabled="busy || (order && !isPending)" @click="payCash">
           现金收款 ¥{{ yuan(payableTotal) }}
@@ -615,36 +505,6 @@ onUnmounted(() => {
 .total {
   font-size: 26px;
   color: var(--c-danger);
-}
-.qr-box {
-  display: grid;
-  place-items: center;
-  min-height: 210px;
-  border: 1px dashed var(--c-border);
-  border-radius: var(--radius);
-  background: var(--c-subtle);
-}
-.qr-box.dim {
-  opacity: 0.4;
-}
-.qr-box img {
-  width: 200px;
-  height: 200px;
-}
-.qr-placeholder {
-  text-align: center;
-  font-size: 13px;
-  line-height: 1.8;
-}
-.check {
-  display: flex;
-  gap: var(--sp-2);
-  align-items: flex-start;
-  background: var(--c-warn-dim);
-  padding: var(--sp-3);
-  border-radius: var(--radius);
-  font-size: 13px;
-  color: var(--c-warn);
 }
 .big {
   font-size: 18px;

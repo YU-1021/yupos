@@ -79,9 +79,9 @@ CREATE TABLE IF NOT EXISTS "order" (
   total_cent    INTEGER NOT NULL DEFAULT 0,  -- 应收
   paid_cent     INTEGER NOT NULL DEFAULT 0,  -- 实收
   status        TEXT    NOT NULL DEFAULT 'PENDING', -- PENDING/PAID/MAKING/DONE/CANCELLED
-  pay_method    TEXT,                        -- CASH | WX_MICROPAY | WX_STATIC_MANUAL
+  pay_method    TEXT,                        -- CASH | WX_MICROPAY（静态码已移除；历史行可能仍是旧值）
   operator_id   INTEGER REFERENCES operator(id),
-  confirmed_by  INTEGER REFERENCES operator(id),  -- 静态码人工确认的操作员
+  confirmed_by  INTEGER REFERENCES operator(id),  -- 历史字段：曾用于静态码人工确认
   remark        TEXT,
   created_at    TEXT    NOT NULL,
   paid_at       TEXT,
@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS pay_transaction (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   order_id       INTEGER NOT NULL REFERENCES "order"(id),
   pay_no         TEXT    NOT NULL UNIQUE,    -- 本地支付流水号
-  method         TEXT    NOT NULL,           -- CASH | WX_MICROPAY | WX_STATIC_MANUAL
+  method         TEXT    NOT NULL,           -- CASH | WX_MICROPAY（静态码已移除；历史行可能仍是旧值）
   amount_cent    INTEGER NOT NULL,
   status         TEXT    NOT NULL DEFAULT 'INIT',
                  -- INIT / WAITING / SUCCESS / FAIL / TIMEOUT / REVERSED

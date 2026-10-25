@@ -533,25 +533,49 @@ export async function runSelfTest(ctx, { outDir, timeoutMs = 120000 } = {}) {
     await call(IPC.SETTING_SET, { key: 'printer.simulateDir', value: '' })
     check('模拟目录可恢复默认（桌面）', !ctx.config.printer?.simulateDir)
 
-    // 7) 静态码出码 + 人工确认
-    const qr = await call(IPC.PAY_CREATE, { orderId, method: 'WX_STATIC_MANUAL' })
-    check('静态码出码成功', String(qr.codeUrl || '').startsWith('weixin://'), qr.codeUrl)
-    const transactionId = qr.transaction.id
+    // 7) 付款码轮询：USERPAYING → 主动查询 → 自动落单
+    //    这是收钱主链路，必须真的跑通（早期只打了个"未实现"的日志就卡住）
+    const pollOrder = await call(IPC.ORDER_CREATE, { tableNo: '5', items: [{ dishId: dish.id, qty: 1 }] })
+    const pollStart = await call(IPC.PAY_MICROPAY, {
+      orderId: pollOrder.order.id,
+      authCode: '120061098828009401' // 尾号 1：前两次查询仍是 USERPAYING
+    })
+    check('轮询起点为等待中', pollStart.result === 'waiting', pollStart.result)
+    check('给出 3 秒 × 45 秒的轮询参数', pollStart.poll?.intervalMs === 3000 && pollStart.poll?.timeoutMs === 45000, JSON.stringify(pollStart.poll))
 
-    let manualGuard = null
-    try {
-      await call(IPC.PAY_CONFIRM_MANUAL, { transactionId, operatorId: null })
-    } catch (err) {
-      manualGuard = err
-    }
-    check('人工确认强制要求操作员', manualGuard?.code === 'PAY_STATE_ERROR', manualGuard?.code || manualGuard?.message)
+    const step1 = await ctx.pay.pollMicropayOnce({ transactionId: pollStart.transactionId })
+    check('第 1 次查询仍在支付中', step1.state === 'waiting', JSON.stringify(step1))
+    const step2 = await ctx.pay.pollMicropayOnce({ transactionId: pollStart.transactionId })
+    check('第 2 次查询命中成功', step2.state === 'success', JSON.stringify(step2))
 
-    const confirmed = await call(IPC.PAY_CONFIRM_MANUAL, { transactionId, operatorId })
-    check('人工确认后订单已支付', confirmed.order.status === ORDER_STATUS.PAID)
-    check('支付方式为静态码-人工确认', confirmed.order.pay_method === 'WX_STATIC_MANUAL')
-    check('确认人被记录', confirmed.order.confirmed_by === operatorId)
+    const settledByPoll = await call(IPC.ORDER_DETAIL, { id: pollOrder.order.id })
+    check('轮询成功后订单自动变为已支付', settledByPoll.order.status === ORDER_STATUS.PAID, settledByPoll.order.status)
+    check('支付方式记为微信付款码', settledByPoll.order.pay_method === 'WX_MICROPAY', settledByPoll.order.pay_method)
+    const step3 = await ctx.pay.pollMicropayOnce({ transactionId: pollStart.transactionId })
+    check('已成功后再查询不会重复结算', step3.state === 'success', JSON.stringify(step3))
 
-    const payStatus = await call(IPC.PAY_STATUS, { orderId })
+    // 超时分支：把 startedAt 推到 45 秒前，让轮询立刻判定超时并撤销
+    const timeoutOrder = await call(IPC.ORDER_CREATE, { tableNo: '6', items: [{ dishId: dish.id, qty: 1 }] })
+    const timeoutPay = await call(IPC.PAY_MICROPAY, {
+      orderId: timeoutOrder.order.id,
+      authCode: '120061098828009404' // 尾号 4：永远 USERPAYING
+    })
+    ctx.pay._startMicropayPolling({
+      transactionId: timeoutPay.transactionId,
+      orderId: timeoutOrder.order.id,
+      startedAt: Date.now() - 45000
+    })
+    await new Promise((r) => setTimeout(r, 4500))
+    const timeoutStatus = await call(IPC.PAY_STATUS, { orderId: timeoutOrder.order.id })
+    const timedOutTx = timeoutStatus.payments[0]
+    check(
+      '等待超时后自动撤销该笔',
+      ['REVERSED', 'TIMEOUT'].includes(timedOutTx?.status),
+      `status=${timedOutTx?.status}${timedOutTx?.err_code_des ? ` / ${timedOutTx.err_code_des}` : ''}`
+    )
+    check('超时订单不会被误标为已支付', timeoutStatus.order.status === ORDER_STATUS.PENDING, timeoutStatus.order.status)
+
+    const payStatus = await call(IPC.PAY_STATUS, { orderId: pollOrder.order.id })
     check('收款状态可汇总', payStatus.payments.length >= 1 && !!payStatus.statusText, payStatus.statusText)
 
     const payLogs = await call(IPC.PAY_LOG_LIST, { limit: 20 })

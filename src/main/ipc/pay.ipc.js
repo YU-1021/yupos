@@ -34,9 +34,6 @@ export function registerPayHandlers(handle, ctx) {
   /** 撤销 */
   handle(IPC.PAY_REVERSE, (payload) => pay.reverse(withOperator(payload)))
 
-  /** 静态码人工确认收款（强制记录操作员） */
-  handle(IPC.PAY_CONFIRM_MANUAL, (payload) => pay.confirmManual(withOperator(payload)))
-
   /** 收款页状态汇总 */
   handle(IPC.PAY_STATUS, async (payload) => {
     const result = await pay.status(payload)

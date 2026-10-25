@@ -112,7 +112,6 @@ export const api = {
     micropay: (payload) => call((b) => b.pay.micropay(payload)),
     query: (payload) => call((b) => b.pay.query(payload)),
     reverse: (payload) => call((b) => b.pay.reverse(payload)),
-    confirmManual: (payload) => call((b) => b.pay.confirmManual(payload)),
     status: (orderId) => call((b) => b.pay.status(orderId)),
     logs: (query) => call((b) => b.pay.logs(query))
   },

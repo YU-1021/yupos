@@ -73,12 +73,11 @@ export const IPC = {
   PRINT_REPRINT_RECEIPT: 'print:reprintReceipt',
   PRINT_LOGS: 'print:logs',
 
-  // 微信支付
+  // 微信支付（只保留"收银员扫顾客付款码"这一种：被扫 micropay）
   PAY_CREATE: 'pay:create',
   PAY_MICROPAY: 'pay:micropay',
   PAY_QUERY: 'pay:query',
   PAY_REVERSE: 'pay:reverse',
-  PAY_CONFIRM_MANUAL: 'pay:confirmManual',
   PAY_STATUS: 'pay:status',
   PAY_LOG_LIST: 'pay:logs',
 
@@ -134,17 +133,21 @@ export const ORDER_STATUS_TEXT = {
   CANCELLED: '已取消'
 }
 
-/** 支付方式（落库值 / 中文名） */
+/**
+ * 支付方式（落库值 / 中文名）。
+ *
+ * 只有两种：现金、微信付款码（收银员扫顾客的付款码，即"被扫"）。
+ * 早期还有第三种「静态码-人工确认」（顾客扫店内二维码 + 收银员手动确认），
+ * 已按需求**整体移除**：顾客扫码自己输金额容易输错，且要靠人肉核对到账。
+ */
 export const PAY_METHOD = {
   CASH: 'CASH',
-  WX_MICROPAY: 'WX_MICROPAY',
-  WX_STATIC_MANUAL: 'WX_STATIC_MANUAL'
+  WX_MICROPAY: 'WX_MICROPAY'
 }
 
 export const PAY_METHOD_TEXT = {
   CASH: '现金',
-  WX_MICROPAY: '微信付款码',
-  WX_STATIC_MANUAL: '静态码-人工确认'
+  WX_MICROPAY: '微信付款码'
 }
 
 /** 支付流水状态 */

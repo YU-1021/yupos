@@ -28,8 +28,6 @@ const WRITABLE = {
   'kitchen.printRemark': { type: 'boolean' },
   'printer.simulate': { type: 'boolean' },
   'printer.simulateDir': { type: 'string', max: 260 },
-  'pay.defaultMode': { type: 'enum', values: ['micropay', 'static'] },
-  'pay.enableQrPolling': { type: 'boolean' },
   'pay.allowReverseFallback': { type: 'boolean' },
   'pay.wxpay.enabled': { type: 'boolean' },
   'pay.wxpay.appid': { type: 'string', max: 32 },
