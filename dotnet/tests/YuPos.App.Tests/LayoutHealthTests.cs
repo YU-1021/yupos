@@ -66,7 +66,7 @@ public class LayoutHealthTests : IDisposable
 
             var pages = new (string Key, Func<UserControl> Create)[]
             {
-                ("点单", () => new YuPos.App.Views.OrderPage(services)),
+                ("点单", () => new YuPos.App.Views.OrderPage(services, Navigation.OrderSession.Takeaway())),
                 ("收银", () => new YuPos.App.Views.CashierPage(services)),
                 ("占位页", () => new YuPos.App.Views.PlaceholderPage("订单管理"))
             };
@@ -109,7 +109,7 @@ public class LayoutHealthTests : IDisposable
 
             const double w = 900;
             const double h = 600;
-            var page = Layout(new YuPos.App.Views.OrderPage(services), w, h);
+            var page = Layout(new YuPos.App.Views.OrderPage(services, Navigation.OrderSession.Takeaway()), w, h);
 
             AssertArea(page, "MenuBrowser", w, h);
             AssertArea(page, "CartPanel", w, h);
@@ -176,7 +176,7 @@ public class LayoutHealthTests : IDisposable
             PageLoadTests.EnsureApplicationResources();
             using var services = _pages.CreateServicesForTest();
 
-            var page = Layout(new YuPos.App.Views.OrderPage(services), 900, 600);
+            var page = Layout(new YuPos.App.Views.OrderPage(services, Navigation.OrderSession.Takeaway()), 900, 600);
             var problems = new List<string>();
 
             Walk(page, problems);
@@ -272,7 +272,7 @@ public class LayoutHealthTests : IDisposable
 
             foreach (var (name, page) in new (string, FrameworkElement)[]
                      {
-                         ("点单", Layout(new YuPos.App.Views.OrderPage(services), 1200, 800)),
+                         ("点单", Layout(new YuPos.App.Views.OrderPage(services, Navigation.OrderSession.Takeaway()), 1200, 800)),
                          ("收银", Layout(new YuPos.App.Views.CashierPage(services), 1200, 800)),
                          ("登录", Layout(new YuPos.App.Views.LoginPage(services), 600, 500))
                      })

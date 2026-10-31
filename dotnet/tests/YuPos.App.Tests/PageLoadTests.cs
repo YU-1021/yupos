@@ -139,7 +139,7 @@ public class PageLoadTests : IDisposable
             // 页面工厂与 MainWindow 里注册的一致
             var factories = new (string Key, Func<AppServices, UserControl> Create)[]
             {
-                (AppPages.Order, s => new OrderPage(s)),
+                (AppPages.Ordering, s => new OrderPage(s, Navigation.OrderSession.Takeaway())),
                 (AppPages.Cashier, s => new CashierPage(s)),
                 (AppPages.OrderDetail, s => new PlaceholderPage("订单详情")),
                 (AppPages.Orders, s => new PlaceholderPage("订单管理")),

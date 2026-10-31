@@ -5,11 +5,11 @@ namespace YuPos.Tests.Runtime;
 /// <summary>页面目录。界面检查（guicheck）会逐页走一遍，所以页面清单必须先钉住。</summary>
 public class AppPagesTests
 {
-    /// <summary>旧版 guicheck 逐页检查的页面数量 —— 少一个就说明漏了页。</summary>
+    /// <summary>页面数量钉住 —— 少一个就说明漏了页。</summary>
     [Fact]
-    public void 页面数量为八个()
+    public void 页面数量为十个()
     {
-        Assert.Equal(8, AppPages.All.Count);
+        Assert.Equal(10, AppPages.All.Count);
     }
 
     [Fact]
@@ -44,9 +44,9 @@ public class AppPagesTests
     }
 
     [Fact]
-    public void 导航项为七个()
+    public void 导航项为八个()
     {
-        Assert.Equal(7, AppPages.NavItems.Count);
+        Assert.Equal(8, AppPages.NavItems.Count);
     }
 
     /// <summary>订单详情必须从列表点进去，不出现在导航里。</summary>
@@ -55,6 +55,10 @@ public class AppPagesTests
     {
         Assert.DoesNotContain(AppPages.NavItems, p => p.Key == AppPages.OrderDetail);
         Assert.NotNull(AppPages.Find(AppPages.OrderDetail));
+
+        // 点单页也要"带着桌台/订单"进去，不进导航
+        Assert.DoesNotContain(AppPages.NavItems, p => p.Key == AppPages.Ordering);
+        Assert.NotNull(AppPages.Find(AppPages.Ordering));
     }
 
     /// <summary>导航顺序与旧版一致：自检面板在最前，系统设置最后。</summary>
@@ -66,10 +70,11 @@ public class AppPagesTests
         Assert.Equal(
             [
                 AppPages.Dashboard,
-                AppPages.Order,
+                AppPages.Home,
                 AppPages.Cashier,
                 AppPages.Orders,
                 AppPages.Menu,
+                AppPages.TableAdmin,
                 AppPages.Printers,
                 AppPages.Settings
             ],
@@ -77,10 +82,10 @@ public class AppPagesTests
     }
 
     [Fact]
-    public void 默认落地页是点单()
+    public void 默认落地页是主页桌台图()
     {
-        // 收银员开机就要开单；自检面板是出问题时才看的
-        Assert.Equal(AppPages.Order, AppPages.DefaultPage);
+        // 收银员开机就在主页（桌台图）；自检面板是出问题时才看的
+        Assert.Equal(AppPages.Home, AppPages.DefaultPage);
         Assert.NotNull(AppPages.Find(AppPages.DefaultPage));
     }
 
@@ -95,7 +100,7 @@ public class AppPagesTests
     /// 否则按 F9/F12 会变成"什么都不发生"。
     /// </summary>
     [Theory]
-    [InlineData(AppShortcuts.ActionOrder, AppPages.Order)]
+    [InlineData(AppShortcuts.ActionOrder, AppPages.Home)]
     [InlineData(AppShortcuts.ActionSettings, AppPages.Settings)]
     public void 导航类快捷键必须指向真实页面(string action, string expectedPage)
     {

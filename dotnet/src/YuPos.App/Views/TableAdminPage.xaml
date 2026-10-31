@@ -1,0 +1,153 @@
+<UserControl
+    x:Class="YuPos.App.Views.TableAdminPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        ══════════════ 桌台管理 ══════════════
+
+        左：区域（大厅 / 房间 / 自建）　中：该区域的桌台列表　右：新增与操作
+
+        桌名就是订单上的桌号，所以改名与删除都要谨慎：
+        有未结账单的桌不允许删除（那桌的账会对不上），只能停用。
+    -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1*" MinWidth="140" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="2*" MinWidth="280" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="1.4*" MinWidth="240" />
+            </Grid.ColumnDefinitions>
+
+            <!--  区域  -->
+            <DockPanel Grid.Column="0">
+                <TextBlock
+                    DockPanel.Dock="Top"
+                    Margin="8"
+                    FontWeight="Bold"
+                    Text="区域" />
+                <ListBox
+                    x:Name="AreaList"
+                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderThickness="0,1,1,0"
+                    DisplayMemberPath="Display"
+                    SelectionChanged="OnAreaChanged" />
+            </DockPanel>
+
+            <GridSplitter
+                Grid.Column="1"
+                Width="4"
+                HorizontalAlignment="Stretch"
+                Background="{x:Static SystemColors.ControlDarkBrush}"
+                ResizeBehavior="PreviousAndNext" />
+
+            <!--  桌台列表  -->
+            <DockPanel Grid.Column="2">
+                <TextBlock
+                    x:Name="AreaTitle"
+                    DockPanel.Dock="Top"
+                    Margin="8"
+                    FontWeight="Bold" />
+
+                <DataGrid
+                    x:Name="TableGrid"
+                    AutoGenerateColumns="False"
+                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderThickness="0,1,0,0"
+                    IsReadOnly="True"
+                    SelectionMode="Single">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn
+                            Binding="{Binding Name}"
+                            Header="桌名"
+                            Width="*" />
+                        <DataGridTextColumn
+                            Binding="{Binding StatusText}"
+                            Header="状态"
+                            Width="90" />
+                        <DataGridTextColumn
+                            Binding="{Binding OccupiedText}"
+                            Header="当前"
+                            Width="120" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+
+            <GridSplitter
+                Grid.Column="3"
+                Width="4"
+                HorizontalAlignment="Stretch"
+                Background="{x:Static SystemColors.ControlDarkBrush}"
+                ResizeBehavior="PreviousAndNext" />
+
+            <!--  操作  -->
+            <StackPanel Grid.Column="4" Margin="12">
+                <TextBlock Style="{StaticResource SectionTitle}" Text="新增桌台" />
+
+                <TextBlock Margin="0,0,0,4" Text="区域" />
+                <ComboBox x:Name="NewAreaBox" IsEditable="True" />
+
+                <TextBlock Margin="0,10,0,4" Text="桌名" />
+                <TextBox x:Name="NewNameBox" />
+
+                <Button
+                    Margin="0,10,0,0"
+                    HorizontalAlignment="Stretch"
+                    Click="OnAdd"
+                    Content="新增"
+                    Style="{StaticResource PrimaryButton}" />
+
+                <Separator Margin="0,16,0,12" />
+
+                <TextBlock Style="{StaticResource SectionTitle}" Text="对选中的桌台" />
+
+                <TextBlock
+                    x:Name="SelectedText"
+                    Margin="0,0,0,8"
+                    Foreground="{StaticResource Muted}"
+                    Text="（未选中）" />
+
+                <Button
+                    Margin="0,0,0,6"
+                    HorizontalAlignment="Stretch"
+                    Click="OnToggleEnabled"
+                    Content="停用 / 启用" />
+                <Button
+                    HorizontalAlignment="Stretch"
+                    Click="OnRemove"
+                    Content="删除" />
+
+                <TextBlock
+                    Margin="0,12,0,0"
+                    Foreground="{StaticResource Muted}"
+                    Text="有未结账单的桌不能删除，只能停用 —— 那桌的账还要对。"
+                    TextWrapping="Wrap" />
+
+                <TextBlock
+                    x:Name="MessageText"
+                    Margin="0,12,0,0"
+                    TextWrapping="Wrap"
+                    Visibility="Collapsed" />
+            </StackPanel>
+        </Grid>
+
+        <!--  底部提示：桌名即订单桌号  -->
+        <Border
+            Grid.Row="1"
+            Padding="8"
+            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderThickness="0,1,0,0">
+            <TextBlock
+                Foreground="{StaticResource Muted}"
+                Text="桌名会直接显示在桌台图与小票上，也是订单关联的桌号。改名前请确认没有正在使用的单。"
+                TextWrapping="Wrap" />
+        </Border>
+    </Grid>
+</UserControl>

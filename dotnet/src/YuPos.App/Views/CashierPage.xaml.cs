@@ -244,6 +244,46 @@ public partial class CashierPage : UserControl
         }
     }
 
+    /// <summary>
+    /// 退菜（一次退 1 份）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么删（退）菜放在收银页而不是点单页</b>：
+    /// 退菜是"改已经发生的事" —— 厨房可能已经做上了、钱可能已经收了。
+    /// 放在收银页，旁边就是整单金额与收款按钮，退完之后金额变了多少一眼能看见；
+    /// 放在点单页则会在"只是加个菜"的心智下被误点。
+    /// </para>
+    /// <para>
+    /// 每次只退 1 份（而不是弹窗问几份）：店里退菜多是"这份不要了"，
+    /// 连点几次比选数字更快；错误也能靠"撤销退菜"纠正（后续补）。
+    /// </para>
+    /// </remarks>
+    private void OnVoidLine(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null || sender is not Button { Tag: LineRow row })
+        {
+            return;
+        }
+
+        try
+        {
+            var updated = _services.Orders.VoidItem(_selected.Id, row.Id, qty: 1, _services.Session.RequireOperatorId());
+
+            // 退完之后：刷新明细与合计，客人能立刻看到金额变了
+            Select(_selected.Id);
+
+            ShowMessage(
+                $"已退「{row.DishName}」1 份，当前应收 {Money.ToYuanWithSymbol(updated.TotalCent)}" +
+                "（记得出单到厨房通知停做）",
+                isError: false);
+        }
+        catch (DomainException ex)
+        {
+            ShowMessage($"退菜失败：{ex.Message}", isError: true);
+        }
+    }
+
     private void OnScanCollected(object sender, RoutedEventArgs e)
     {
         // 扫码收款走微信 v2 客户端（后续阶段）；在此之前给明确说明而不是静默无反应

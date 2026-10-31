@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using YuPos.App.Input;
+using YuPos.App.Navigation;
 using YuPos.App.Services;
 using YuPos.App.Views;
 using YuPos.Domain.Runtime;
@@ -31,7 +32,7 @@ public partial class MainWindow : Window
 {
     private readonly AppServices _services;
     private readonly ShortcutRouter _shortcuts = new();
-    private readonly Dictionary<string, Func<UserControl>> _pageFactories = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Func<object?, UserControl>> _pageFactories = new(StringComparer.Ordinal);
     private readonly LoginPage _loginPage;
 
     private string _currentPageKey = AppPages.DefaultPage;
@@ -43,8 +44,18 @@ public partial class MainWindow : Window
 
         InitializeComponent();
 
-        _pageFactories[AppPages.Order] = () => new OrderPage(_services);
-        _pageFactories[AppPages.Cashier] = () => new CashierPage(_services);
+        _pageFactories[AppPages.Ordering] = p => new OrderPage(_services, p as OrderSession ?? OrderSession.Takeaway());
+        _pageFactories[AppPages.Cashier] = _ => new CashierPage(_services);
+        _pageFactories[AppPages.TableAdmin] = _ => new TableAdminPage(_services);
+
+        // 主页不是普通页面：它要"点桌台 → 带着桌名/订单去点单页"，
+        // 所以把回调接上，而不是让它自己去做导航（页面不该知道外壳怎么切页）
+        _pageFactories[AppPages.Home] = _ =>
+        {
+            var home = new HomePage(_services);
+            home.TableChosen += session => Navigate(AppPages.Ordering, session);
+            return home;
+        };
 
         NavList.ItemsSource = AppPages.NavItems;
 
@@ -60,8 +71,8 @@ public partial class MainWindow : Window
 
     // ─────────────────────── 页面切换 ───────────────────────
 
-    /// <summary>切到某个页面</summary>
-    public void Navigate(string pageKey)
+    /// <summary>切到某个页面（可带参数，例如点单页的"开台/加菜"信息）</summary>
+    public void Navigate(string pageKey, object? parameter = null)
     {
         if (AppPages.Find(pageKey) is null)
         {
@@ -71,7 +82,7 @@ public partial class MainWindow : Window
         _currentPageKey = pageKey;
 
         _currentPage = _pageFactories.TryGetValue(pageKey, out var factory)
-            ? factory()
+            ? factory(parameter)
             // 尚未实现的页面给出明确占位，而不是空白 ——
             // 空白会让人以为"点坏了"，占位能说明"还没做"。
             : new PlaceholderPage(AppPages.Find(pageKey)!.Value.Title);
@@ -160,7 +171,7 @@ public partial class MainWindow : Window
         base.OnSourceInitialized(e);
 
         _shortcuts
-            .Register(AppShortcuts.ActionOrder, new RelayCommand(() => Navigate(AppPages.Order)))
+            .Register(AppShortcuts.ActionOrder, new RelayCommand(() => Navigate(AppPages.Home)))
             .Register(AppShortcuts.ActionSettings, new RelayCommand(() => Navigate(AppPages.Settings)))
             .Register(AppShortcuts.ActionCash, new RelayCommand(() => Navigate(AppPages.Cashier)))
             .Register(AppShortcuts.ActionSearch, new RelayCommand(() => Navigate(AppPages.Orders)))

@@ -1,0 +1,148 @@
+<UserControl
+    x:Class="YuPos.App.Views.HomePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        ══════════════ 主页（桌台图） ══════════════
+
+        按区域铺开大号桌位按钮：**绿色=空闲、红色=有人**。
+          · 点绿桌 → 弹出人数 → 进入点单页开新台
+          · 点红桌 → 直接进入点单页给那张单加菜
+
+        桌位做得大（110×88）是因为收银台常在触屏或鼠标快点，
+        小按钮在忙时容易点错桌 —— 点错桌比多点一下代价大得多。
+    -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!--  工具条：状态说明 + 刷新  -->
+        <Border
+            Grid.Row="0"
+            Padding="8"
+            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderThickness="0,0,0,1">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <Border
+                        Width="16"
+                        Height="16"
+                        VerticalAlignment="Center"
+                        Background="{StaticResource TableFree}"
+                        BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                        BorderThickness="1" />
+                    <TextBlock Margin="6,0,16,0" VerticalAlignment="Center" Text="空闲" />
+
+                    <Border
+                        Width="16"
+                        Height="16"
+                        VerticalAlignment="Center"
+                        Background="{StaticResource TableBusy}"
+                        BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                        BorderThickness="1" />
+                    <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Text="有人" />
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <TextBlock
+                        x:Name="SummaryText"
+                        Margin="0,0,10,0"
+                        VerticalAlignment="Center"
+                        Foreground="{StaticResource Muted}" />
+                    <Button Click="OnRefresh" Content="刷新" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!--  桌台图  -->
+        <ScrollViewer
+            Grid.Row="1"
+            Padding="12"
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollBarVisibility="Auto">
+            <ItemsControl x:Name="AreaList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,0,0,20">
+                            <TextBlock
+                                Margin="0,0,0,8"
+                                FontSize="16"
+                                FontWeight="Bold"
+                                Text="{Binding Area}" />
+                            <ItemsControl ItemsSource="{Binding Slots}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button
+                                            Width="110"
+                                            Height="88"
+                                            Margin="0,0,10,10"
+                                            Background="{Binding Background}"
+                                            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                                            Click="OnTableClick"
+                                            Foreground="{Binding Foreground}"
+                                            Tag="{Binding}">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock
+                                                    HorizontalAlignment="Center"
+                                                    FontSize="26"
+                                                    FontWeight="Bold"
+                                                    Foreground="{Binding Foreground}"
+                                                    Text="{Binding Table.Name}" />
+                                                <TextBlock
+                                                    Margin="0,2,0,0"
+                                                    HorizontalAlignment="Center"
+                                                    FontSize="12"
+                                                    Foreground="{Binding Foreground}"
+                                                    Text="{Binding Hint}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <!--  空状态提示  -->
+        <TextBlock
+            x:Name="EmptyText"
+            Grid.Row="1"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Foreground="{StaticResource Muted}"
+            Text="还没有桌台，请到「桌台管理」里新增"
+            Visibility="Collapsed" />
+
+        <!--  底部：打包单（不开台直接点菜）  -->
+        <Border
+            Grid.Row="2"
+            Padding="8"
+            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderThickness="0,1,0,0">
+            <DockPanel>
+                <TextBlock
+                    DockPanel.Dock="Left"
+                    VerticalAlignment="Center"
+                    Foreground="{StaticResource Muted}"
+                    Text="打包带走（不占桌）" />
+                <Button
+                    x:Name="TakeawayButton"
+                    DockPanel.Dock="Right"
+                    MinWidth="140"
+                    Click="OnTakeaway"
+                    Content="开打包单" />
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>

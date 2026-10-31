@@ -20,6 +20,7 @@ public sealed class Repositories
         Categories = new SqliteRepository<Category>(connection, Tables.Category.Table, Tables.Category.KeyColumn);
         CategoryPrinters = new SqliteRepository<CategoryPrinter>(
             connection, Tables.CategoryPrinter.Table, Tables.CategoryPrinter.KeyColumn);
+        DiningTables = new SqliteRepository<DiningTable>(connection, Tables.DiningTable.Table, Tables.DiningTable.KeyColumn);
         Dishes = new SqliteRepository<Dish>(connection, Tables.Dish.Table, Tables.Dish.KeyColumn);
         Operators = new SqliteRepository<Operator>(connection, Tables.Operator.Table, Tables.Operator.KeyColumn);
         OrderSeqs = new SqliteRepository<OrderSeq>(connection, Tables.OrderSeq.Table, Tables.OrderSeq.KeyColumn);
@@ -40,6 +41,8 @@ public sealed class Repositories
     public SqliteRepository<Category> Categories { get; }
 
     public SqliteRepository<CategoryPrinter> CategoryPrinters { get; }
+
+    public SqliteRepository<DiningTable> DiningTables { get; }
 
     public SqliteRepository<Dish> Dishes { get; }
 

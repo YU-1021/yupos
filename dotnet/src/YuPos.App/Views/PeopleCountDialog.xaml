@@ -1,0 +1,67 @@
+<Window
+    x:Class="YuPos.App.Views.PeopleCountDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="开台"
+    Width="320"
+    SizeToContent="Height"
+    ResizeMode="NoResize"
+    FontFamily="{StaticResource UiFont}"
+    FontSize="14"
+    ShowInTaskbar="False"
+    WindowStartupLocation="CenterOwner">
+
+    <!--
+        开台时问人数。
+
+        刻意自己做一个窗口而不是用系统输入框：
+        系统输入框无法统一外观、也走不了我们的校验（界面规约第 8 条）。
+    -->
+    <StackPanel Margin="16">
+        <TextBlock x:Name="TableText" FontSize="16" FontWeight="Bold" />
+        <TextBlock
+            Margin="0,4,0,12"
+            Foreground="{StaticResource Muted}"
+            Text="请输入就餐人数" />
+
+        <TextBox x:Name="CountInput" Text="2" />
+
+        <!-- 常见人数做成快捷键，收银员少敲键盘 -->
+        <WrapPanel Margin="0,10,0,0">
+            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="1" Tag="1" />
+            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="2" Tag="2" />
+            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="3" Tag="3" />
+            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="4" Tag="4" />
+            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="5" Tag="5" />
+            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="6" Tag="6" />
+        </WrapPanel>
+
+        <TextBlock
+            x:Name="ErrorText"
+            Margin="0,4,0,0"
+            Foreground="{StaticResource Danger}"
+            Visibility="Collapsed" />
+
+        <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button
+                Grid.Column="0"
+                Margin="0,0,4,0"
+                HorizontalAlignment="Stretch"
+                Click="OnCancel"
+                Content="取消"
+                IsCancel="True" />
+            <Button
+                Grid.Column="1"
+                Margin="4,0,0,0"
+                HorizontalAlignment="Stretch"
+                Click="OnConfirm"
+                Content="开台"
+                IsDefault="True"
+                Style="{StaticResource PrimaryButton}" />
+        </Grid>
+    </StackPanel>
+</Window>

@@ -26,6 +26,12 @@
     <SolidColorBrush x:Key="Ok" Color="#FF1B6B3A" />
     <SolidColorBrush x:Key="Muted" Color="#FF666666" />
 
+    <!-- 桌台图：绿=空闲、红=有人。用浅底深字，远看颜色分得清、近看字也清楚 -->
+    <SolidColorBrush x:Key="TableFree" Color="#FFDFF3E3" />
+    <SolidColorBrush x:Key="TableFreeText" Color="#FF14532D" />
+    <SolidColorBrush x:Key="TableBusy" Color="#FFFBE0E0" />
+    <SolidColorBrush x:Key="TableBusyText" Color="#FF7F1D1D" />
+
     <FontFamily x:Key="UiFont">Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>
 
     <!-- 全局字体 -->
