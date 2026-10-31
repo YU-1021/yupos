@@ -40,6 +40,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         DataContext = this;
 
         _pageFactories[AppPages.Order] = () => new OrderPage(_services);
+        _pageFactories[AppPages.Cashier] = () => new CashierPage(_services);
 
         NavList.ItemsSource = AppPages.NavItems;
 

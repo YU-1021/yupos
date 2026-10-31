@@ -1,6 +1,7 @@
 using System.IO;
 using Microsoft.Data.Sqlite;
 using YuPos.Application.Orders;
+using YuPos.Application.Printing;
 using YuPos.Data.Repositories;
 using YuPos.Data.Settings;
 using YuPos.Data.Sqlite;
@@ -46,6 +47,7 @@ public sealed class AppServices : IDisposable
 
         Session = new SessionService(Repositories);
         Orders = new OrderService(Repositories);
+        Printing = new PrintService(Repositories, Orders, Printer, settings);
     }
 
     /// <summary>应用设置（与旧版共用 app.config.json）</summary>
@@ -65,6 +67,9 @@ public sealed class AppServices : IDisposable
 
     /// <summary>订单编排（开单 / 加菜 / 退菜 / 出单 / 结算）</summary>
     public OrderService Orders { get; }
+
+    /// <summary>打印编排（出单到厨房 / 顾客小票 / 出菜单 / 补打）</summary>
+    public PrintService Printing { get; }
 
     /// <summary>统一输出目录（诊断 / 备份 / 模拟小票）</summary>
     public string OutputDir { get; }

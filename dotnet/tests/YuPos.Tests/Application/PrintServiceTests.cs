@@ -1,0 +1,427 @@
+using YuPos.Application.Printing;
+using YuPos.Domain;
+using YuPos.Domain.Entities;
+using YuPos.Domain.Orders;
+using YuPos.Domain.Runtime;
+using YuPos.Hardware.Printing;
+using YuPos.Hardware.Printing.Templates;
+
+namespace YuPos.Tests.Application;
+
+/// <summary>
+/// 打印编排：出单到厨房、顾客小票、出菜单、补打。
+///
+/// <para>
+/// 全部走**模拟模式**（写文件而不送真机）：本机没有热敏机，
+/// 而"有没有出纸"不是这组用例要验证的 —— 要验证的是
+/// 「工单有没有建」「已派发标记有没有写」「补打有没有误改业务数据」。
+/// 文件写进临时目录，绝不落桌面。
+/// </para>
+/// </summary>
+public class PrintServiceTests : IDisposable
+{
+    private readonly TempDatabase _db = new();
+    private readonly string _outDir = Path.Combine(
+        Path.GetTempPath(),
+        $"yupos-print-{Guid.NewGuid():N}");
+
+    private readonly AppSettings _settings;
+
+    public PrintServiceTests()
+    {
+        _db.CreateService();
+        Directory.CreateDirectory(_outDir);
+
+        // 模拟模式：打印写文件而不是送真机
+        _settings = new AppSettings();
+        _settings.App.ShopName = "测试大排档";
+        _settings.App.Mode = AppMode.Dev;
+        _settings.Kitchen.PrintRemark = true;
+        _settings.Normalize();
+
+        _db.SeedKitchenPrinter();
+    }
+
+    public void Dispose()
+    {
+        _db.Dispose();
+
+        if (Directory.Exists(_outDir))
+        {
+            Directory.Delete(_outDir, recursive: true);
+        }
+
+        GC.SuppressFinalize(this);
+    }
+
+    private PrintService CreateService() =>
+        new(
+            _db.Repositories,
+            _db.Orders,
+            new PrintDispatcher(() => AppMode.Derive(_settings.App.Mode), _outDir),
+            _settings,
+            () => _db.Now);
+
+    private Order NewOrder(long qty = 2)
+    {
+        _db.Now = new DateTime(2026, 10, 31, 19, 30, 0);
+        return _db.Orders.CreateOrder(_db.CartWithStandardDish(qty), _db.OperatorId);
+    }
+
+    // ─────────────────────────── 出单到厨房 ───────────────────────────
+
+    [Fact]
+    public void 出单到厨房会建工单写日志并出纸()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+
+        var outcome = service.SendKitchen(order.Id, _db.OperatorId);
+
+        Assert.True(outcome.Dispatched);
+        Assert.Single(outcome.TicketIds);
+        Assert.Single(outcome.Files);
+
+        // 工单记录
+        var ticket = _db.Repositories.PrintTickets.GetByKey(outcome.TicketIds[0])!;
+        Assert.Equal(order.Id, ticket.OrderId);
+        Assert.Equal(ItemChangeType.Normal, ticket.TicketType);
+        Assert.StartsWith("K20261031", ticket.TicketNo, StringComparison.Ordinal);
+        Assert.Equal("SUCCESS", ticket.Status);
+        Assert.Equal(1, ticket.ItemCount);
+
+        // 打印日志
+        var logs = _db.Repositories.PrintLogs.All();
+        Assert.Single(logs);
+        Assert.Equal("kitchen", logs[0].JobType);
+        Assert.Equal("SUCCESS", logs[0].Status);
+
+        // 已派发标记（否则会重复出单）
+        Assert.True(_db.Orders.PlanKitchen(order.Id).IsEmpty);
+    }
+
+    [Fact]
+    public void 出单内容不含价格()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+
+        service.SendKitchen(order.Id, _db.OperatorId);
+
+        var content = File.ReadAllText(
+            Directory.GetFiles(_outDir, "*.txt").Single(),
+            System.Text.Encoding.UTF8);
+
+        // 厨房单不能出现价格 —— 这是硬性要求
+        Assert.DoesNotContain("￥", content, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\d+\.\d{2}", content);
+        // 但要能看出是哪一桌、什么菜
+        Assert.Contains("小炒肉", content, StringComparison.Ordinal);
+        Assert.Contains("6 号桌", content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 没有待出单内容时明确回绝()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+
+        service.SendKitchen(order.Id, _db.OperatorId);
+        var second = service.SendKitchen(order.Id, _db.OperatorId);
+
+        Assert.False(second.Dispatched);
+        Assert.Contains("已经出过单", second.Message, StringComparison.Ordinal);
+        // 不应多建工单
+        Assert.Single(_db.Repositories.PrintTickets.All());
+    }
+
+    [Fact]
+    public void 加菜与退菜各出一张单()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+        service.SendKitchen(order.Id, _db.OperatorId);
+
+        var additions = new DraftCart();
+        additions.AddDish(_db.Dish("米饭"), qty: 2, categoryName: "热菜");
+        _db.Orders.AddDishes(order.Id, additions, _db.OperatorId);
+
+        var line = _db.Orders.GetDetail(order.Id)!.Lines.Normal[0];
+        _db.Orders.VoidItem(order.Id, line.Id, qty: 1, _db.OperatorId);
+
+        var outcome = service.SendKitchen(order.Id, _db.OperatorId);
+
+        // 加菜单 + 退菜单各一张
+        Assert.Equal(2, outcome.TicketIds.Count);
+        var types = outcome.TicketIds
+            .Select(id => _db.Repositories.PrintTickets.GetByKey(id)!.TicketType)
+            .OrderBy(t => t, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal([ItemChangeType.Add, ItemChangeType.Void], types);
+    }
+
+    /// <summary>
+    /// 打印机不可用时**也必须标记已派发** ——
+    /// 否则收银员每点一次"出单"都会重打，厨房收到一堆重复单。
+    /// 这是刻意的取舍：宁可漏一张让人工补，也不要重复轰炸厨房。
+    /// </summary>
+    [Fact]
+    public void 打印失败也要标记已派发()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+
+        // 生产模式 + 不存在的打印机名 → 投递必然失败
+        _settings.App.Mode = AppMode.Prod;
+        _settings.Normalize();
+        _db.SeedKitchenPrinter("绝对不存在的打印机-XYZ", usage: PrinterUsage.Kitchen);
+
+        var outcome = service.SendKitchen(order.Id, _db.OperatorId);
+
+        Assert.True(outcome.Dispatched);
+        Assert.Contains("未送达", outcome.Message, StringComparison.Ordinal);
+
+        // 关键：仍然标记了已派发，不会重复出单
+        Assert.True(_db.Orders.PlanKitchen(order.Id).IsEmpty);
+
+        // 工单与日志要记成失败，便于事后排查
+        var ticket = _db.Repositories.PrintTickets.GetByKey(outcome.TicketIds[0])!;
+        Assert.Equal("FAIL", ticket.Status);
+        Assert.NotNull(ticket.ErrMsg);
+        Assert.Equal("FAIL", _db.Repositories.PrintLogs.All()[0].Status);
+    }
+
+    [Fact]
+    public void 未配置打印机时不静默打到别处()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+
+        // 清空打印机表
+        foreach (var printer in _db.Repositories.Printers.All())
+        {
+            _db.Repositories.Printers.Delete(printer.Id);
+        }
+
+        _settings.App.Mode = AppMode.Prod;
+        _settings.Normalize();
+
+        var outcome = service.SendKitchen(order.Id, _db.OperatorId);
+
+        Assert.True(outcome.Dispatched);
+        Assert.Contains("未配置打印机", outcome.Message, StringComparison.Ordinal);
+    }
+
+    // ─────────────────────────── 顾客小票 ───────────────────────────
+
+    [Fact]
+    public void 未结算不能打顾客小票()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+
+        var ex = Assert.Throws<DomainStateException>(
+            () => service.PrintReceipt(order.Id, _db.OperatorId));
+
+        Assert.Contains("结算之后才能打", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 结算后能打顾客小票且带价格()
+    {
+        var order = NewOrder();
+        _db.Orders.CheckoutCash(order.Id, _db.OperatorId);
+        var service = CreateService();
+
+        var outcome = service.PrintReceipt(order.Id, _db.OperatorId);
+
+        Assert.True(outcome.Dispatched);
+        var content = File.ReadAllText(
+            Directory.GetFiles(_outDir, "*.txt").Single(),
+            System.Text.Encoding.UTF8);
+
+        Assert.Contains("￥", content, StringComparison.Ordinal);
+        Assert.Contains("应收合计", content, StringComparison.Ordinal);
+        Assert.Contains("现金", content, StringComparison.Ordinal);
+        Assert.Contains("测试大排档", content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 补打小票会带补打标记()
+    {
+        var order = NewOrder();
+        _db.Orders.CheckoutCash(order.Id, _db.OperatorId);
+        var service = CreateService();
+
+        service.PrintReceipt(order.Id, _db.OperatorId, reprint: true);
+
+        var content = File.ReadAllText(
+            Directory.GetFiles(_outDir, "*.txt").Single(),
+            System.Text.Encoding.UTF8);
+
+        Assert.Contains("补打小票", content, StringComparison.Ordinal);
+    }
+
+    // ─────────────────────────── 出菜单 ───────────────────────────
+
+    [Fact]
+    public void 出菜单不含价格且按分类分组()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+
+        var outcome = service.PrintOrderSlip(order.Id, _db.OperatorId, SlipType.Order);
+
+        Assert.True(outcome.Dispatched);
+        var content = File.ReadAllText(
+            Directory.GetFiles(_outDir, "*.txt").Single(),
+            System.Text.Encoding.UTF8);
+
+        Assert.DoesNotContain("￥", content, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\d+\.\d{2}", content);
+        Assert.Contains("【热菜】", content, StringComparison.Ordinal);
+        Assert.Contains("出 菜 单", content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 加菜单只列本次新增()
+    {
+        var order = NewOrder();
+        var additions = new DraftCart();
+        additions.AddDish(_db.Dish("米饭"), qty: 2, categoryName: "热菜");
+        _db.Orders.AddDishes(order.Id, additions, _db.OperatorId);
+
+        var service = CreateService();
+        var outcome = service.PrintOrderSlip(order.Id, _db.OperatorId, SlipType.Add);
+
+        Assert.True(outcome.Dispatched);
+        var content = File.ReadAllText(
+            Directory.GetFiles(_outDir, "*.txt").Single(),
+            System.Text.Encoding.UTF8);
+
+        Assert.Contains("加 菜 单", content, StringComparison.Ordinal);
+        Assert.Contains("米饭", content, StringComparison.Ordinal);
+        // 只列本次新增：原单的小炒肉不该出现
+        Assert.DoesNotContain("小炒肉", content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 本次没有加菜时明确回绝()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+
+        var outcome = service.PrintOrderSlip(order.Id, _db.OperatorId, SlipType.Add);
+
+        Assert.False(outcome.Dispatched);
+        Assert.Contains("没有加菜", outcome.Message, StringComparison.Ordinal);
+    }
+
+    // ─────────────────────────── 补打 ───────────────────────────
+
+    /// <summary>
+    /// **补打绝不改动业务数据** —— 否则补打会被当成"又出了一次单"，
+    /// 厨房多收一张、账目也会乱。这是旧版明确写下的规矩。
+    /// </summary>
+    [Fact]
+    public void 补打工单不改动业务数据()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+        var first = service.SendKitchen(order.Id, _db.OperatorId);
+
+        var before = _db.Orders.GetDetail(order.Id)!.Lines.Lines[0];
+        var beforePrintedQty = before.Item.PrintedQty;
+        var beforeTicketId = before.Item.PrintedTicketId;
+        var ticketCountBefore = _db.Repositories.PrintTickets.All().Count;
+
+        var outcome = service.ReprintTicket(first.TicketIds[0], _db.OperatorId);
+
+        Assert.True(outcome.Dispatched);
+
+        var after = _db.Orders.GetDetail(order.Id)!.Lines.Lines[0];
+        Assert.Equal(beforePrintedQty, after.Item.PrintedQty);
+        Assert.Equal(beforeTicketId, after.Item.PrintedTicketId);
+
+        // 也不新建工单
+        Assert.Equal(ticketCountBefore, _db.Repositories.PrintTickets.All().Count);
+
+        // 但仍然要留一条打印日志（补打也要能查）
+        Assert.Equal(2, _db.Repositories.PrintLogs.All().Count);
+    }
+
+    [Fact]
+    public void 补打不存在的工单会报错()
+    {
+        var service = CreateService();
+
+        Assert.Throws<DomainNotFoundException>(() => service.ReprintTicket(9999, _db.OperatorId));
+    }
+
+    // ─────────────────────────── 打印机解析 ───────────────────────────
+
+    [Fact]
+    public void 优先用默认且启用的打印机()
+    {
+        // 先清空：构造函数里已经放过一台默认厨房机，不清会干扰"谁优先"
+        foreach (var printer in _db.Repositories.Printers.All())
+        {
+            _db.Repositories.Printers.Delete(printer.Id);
+        }
+
+        _db.SeedPrinter("备用厨房机", PrinterUsage.Kitchen, isDefault: false, isEnabled: true);
+        _db.SeedPrinter("默认厨房机", PrinterUsage.Kitchen, isDefault: true, isEnabled: true);
+        _db.SeedPrinter("停用厨房机", PrinterUsage.Kitchen, isDefault: true, isEnabled: false);
+
+        var resolver = new PrinterResolver(_db.Repositories);
+
+        // 停用的即使标了默认也不能用
+        Assert.Equal("默认厨房机", resolver.Kitchen()!.Name);
+    }
+
+    [Fact]
+    public void 没有默认时退到任意启用的()
+    {
+        foreach (var printer in _db.Repositories.Printers.All())
+        {
+            _db.Repositories.Printers.Delete(printer.Id);
+        }
+
+        _db.SeedPrinter("唯一厨房机", PrinterUsage.Kitchen, isDefault: false, isEnabled: true);
+
+        var resolver = new PrinterResolver(_db.Repositories);
+
+        Assert.Equal("唯一厨房机", resolver.Kitchen()!.Name);
+    }
+
+    [Fact]
+    public void 没有可用打印机时返回空()
+    {
+        foreach (var printer in _db.Repositories.Printers.All())
+        {
+            _db.Repositories.Printers.Delete(printer.Id);
+        }
+
+        var resolver = new PrinterResolver(_db.Repositories);
+
+        Assert.Null(resolver.Kitchen());
+        Assert.Null(resolver.Receipt());
+    }
+
+    [Fact]
+    public void 厨房机与小票机互不串用()
+    {
+        foreach (var printer in _db.Repositories.Printers.All())
+        {
+            _db.Repositories.Printers.Delete(printer.Id);
+        }
+
+        _db.SeedPrinter("前台小票机", PrinterUsage.Receipt, isDefault: true, isEnabled: true);
+
+        var resolver = new PrinterResolver(_db.Repositories);
+
+        Assert.Equal("前台小票机", resolver.Receipt()!.Name);
+        // 只有小票机时，厨房单不能拿它凑数
+        Assert.Null(resolver.Kitchen());
+    }
+}

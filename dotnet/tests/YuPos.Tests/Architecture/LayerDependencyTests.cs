@@ -116,7 +116,7 @@ public class LayerDependencyTests
     }
 
     /// <summary>
-    /// 编排层必须真的用到领域与数据 —— 否则它没法把规则与仓储串起来。
+    /// 编排层必须真的用到领域、数据与硬件 —— 它负责把三者串起来。
     /// </summary>
     /// <remarks>
     /// <para>
@@ -124,22 +124,22 @@ public class LayerDependencyTests
     /// 免得某次误删引用只在运行期才炸。
     /// </para>
     /// <para>
-    /// <b>刻意不要求引用 YuPos.Hardware</b>：编译器会把"没被使用的引用"从程序集元数据里剔除，
-    /// 而编排层目前还没有打印逻辑（打印编排在后续阶段接上）。
-    /// 断言一个尚未使用的引用会让测试因为"编译器优化"而红，那是假问题。
-    /// Hardware 一旦被真正用到，这条自然就不需要了。
+    /// <b>注意"未使用的引用会被编译器剔除"</b>：这条断言曾经因为编排层还没接打印
+    /// （于是 Hardware 引用被剔除）而假失败过一次，当时只能先不加。
+    /// 现在打印编排（PrintService）已落地，Hardware 被真正使用，这条才立得住。
+    /// 将来若又出现假失败，先确认"是不是真的没用"，而不是直接删掉这条。
     /// </para>
     /// </remarks>
     [Fact]
-    public void Application_必须引用领域与数据()
+    public void Application_必须引用领域_数据_硬件()
     {
         var referenced = ReferencedAssemblyNames("YuPos.Application");
 
-        foreach (var required in new[] { "YuPos.Domain", "YuPos.Data" })
+        foreach (var required in new[] { "YuPos.Domain", "YuPos.Data", "YuPos.Hardware" })
         {
             Assert.True(
                 referenced.Contains(required, StringComparer.OrdinalIgnoreCase),
-                $"YuPos.Application 应引用 {required}（编排层负责把领域规则与仓储串起来）");
+                $"YuPos.Application 应引用 {required}（编排层负责把领域规则、仓储、打印串起来）");
         }
     }
 

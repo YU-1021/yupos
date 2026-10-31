@@ -97,6 +97,42 @@ public sealed class TempDatabase : IDisposable
         });
     }
 
+    /// <summary>放一台打印机（多个测试要用）</summary>
+    public long SeedPrinter(
+        string name,
+        string usage,
+        bool isDefault = false,
+        bool isEnabled = true,
+        long paperCols = 32)
+    {
+        var existing = Repositories.Printers.All().FirstOrDefault(p => p.Name == name);
+        if (existing is not null)
+        {
+            Repositories.Printers.Delete(existing.Id);
+        }
+
+        return Repositories.Printers.Insert(new Printer
+        {
+            Name = name,
+            Usage = usage,
+            PaperCols = paperCols,
+            CutMode = 0,
+            IsDefault = isDefault,
+            IsEnabled = isEnabled,
+            CreatedAt = "2026-10-31 12:00:00"
+        });
+    }
+
+    /// <summary>放一台可用的厨房机（清掉同名的旧记录，避免测试间互相影响）</summary>
+    public long SeedKitchenPrinter(string name = "厨房打印机", string usage = PrinterUsage.Kitchen)
+    {
+        foreach (var printer in Repositories.Printers.All())
+        {
+            Repositories.Printers.Delete(printer.Id);
+        }
+
+        return SeedPrinter(name, usage, isDefault: true, isEnabled: true);
+    }
     public Category Category(string name) =>
         Repositories.Categories.All().First(c => c.Name == name);
 
