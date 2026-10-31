@@ -1,13 +1,24 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\YuPos.Domain\YuPos.Domain.csproj" />
   </ItemGroup>
 
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      迁移脚本与快照是内部实现细节，不该暴露成公开 API；
+      但测试要直接验证它们（尤其是"结构必须与旧版一致"这条）。
+      用 InternalsVisibleTo 精确授权，好过为了测试把它们改成 public。
+    -->
+    <InternalsVisibleTo Include="YuPos.Tests" />
+  </ItemGroup>
 
 </Project>

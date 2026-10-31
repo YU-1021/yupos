@@ -164,12 +164,12 @@ CANCELLED→ （终态）
 - 依赖方向守卫测试就位（Domain 不得引界面/数据库/网络）
 - 环境门禁测试就位（GB18030 可用、运行时为 .NET 10、64 位进程）
 
-### [ ] P1 数据层（2–3 天）
+### [~] P1 数据层（结构复刻已完成；实体与仓储待做）
 
 **交付物**
-- 11 张表逐字段复刻（含索引与 6 个迁移的最终形态）
-- `schema_migration` 表与旧库版本号对齐
-- 仓储：Order / OrderItem / Dish / Category / Printer / Operator / PayTransaction / PayLog / PrintLog / PrintTicket / Setting
+- **13 张表 + 18 个索引**逐字段复刻（含 6 个迁移叠加后的最终形态）
+- 版本号机制按旧版：**`PRAGMA user_version`**（旧版没有独立版本表）
+- 仓储：Order / OrderItem / Dish / Category / CategoryPrinter / Printer / Operator / PayTransaction / PayLog / PrintLog / PrintTicket / Setting / OrderSeq
 - 只读模式：能以只读方式打开旧库做校验，**默认不写**
 
 **验收**

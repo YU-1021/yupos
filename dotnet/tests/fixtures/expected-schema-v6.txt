@@ -1,0 +1,196 @@
+schema-version=6
+tables=13
+table|category
+  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
+  column|cid=1|name=name|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=2|name=sort_no|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=3|name=is_enabled|type=INTEGER|notnull=1|default=1|pk=0
+  column|cid=4|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=5|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
+  index|name=sqlite_autoindex_category_1|unique=1|origin=u|partial=0|columns=0:name
+table|category_printer
+  column|cid=0|name=category_id|type=INTEGER|notnull=1|default=NULL|pk=1
+  column|cid=1|name=printer_id|type=INTEGER|notnull=1|default=NULL|pk=2
+  fk|id=0|seq=0|table=printer|from=printer_id|to=id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
+  fk|id=1|seq=0|table=category|from=category_id|to=id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
+  index|name=sqlite_autoindex_category_printer_1|unique=1|origin=pk|partial=0|columns=0:category_id,1:printer_id
+table|dish
+  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
+  column|cid=1|name=category_id|type=INTEGER|notnull=1|default=NULL|pk=0
+  column|cid=2|name=name|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=3|name=code|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=4|name=price_cent|type=INTEGER|notnull=1|default=NULL|pk=0
+  column|cid=5|name=unit|type=TEXT|notnull=1|default='份'|pk=0
+  column|cid=6|name=print_kitchen|type=INTEGER|notnull=1|default=1|pk=0
+  column|cid=7|name=kitchen_printer_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=8|name=is_enabled|type=INTEGER|notnull=1|default=1|pk=0
+  column|cid=9|name=sort_no|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=10|name=remark|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=11|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=12|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
+  fk|id=0|seq=0|table=printer|from=kitchen_printer_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  fk|id=1|seq=0|table=category|from=category_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  index|name=ix_dish_category|unique=0|origin=c|partial=0|columns=0:category_id
+  index|name=ix_dish_code|unique=0|origin=c|partial=0|columns=0:code
+  index|name=ix_dish_name|unique=0|origin=c|partial=0|columns=0:name
+  index|name=ux_dish_name_category|unique=1|origin=c|partial=0|columns=0:name,1:category_id
+table|operator
+  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
+  column|cid=1|name=name|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=2|name=pwd_hash|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=3|name=role|type=TEXT|notnull=1|default='cashier'|pk=0
+  column|cid=4|name=is_enabled|type=INTEGER|notnull=1|default=1|pk=0
+  column|cid=5|name=last_login_at|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=6|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=7|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
+  index|name=sqlite_autoindex_operator_1|unique=1|origin=u|partial=0|columns=0:name
+table|order
+  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
+  column|cid=1|name=order_no|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=2|name=table_no|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=3|name=people_count|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=4|name=total_cent|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=5|name=paid_cent|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=6|name=status|type=TEXT|notnull=1|default='PENDING'|pk=0
+  column|cid=7|name=pay_method|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=8|name=operator_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=9|name=confirmed_by|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=10|name=remark|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=11|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=12|name=paid_at|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=13|name=done_at|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=14|name=cancelled_at|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=15|name=cancel_reason|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=16|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
+  fk|id=0|seq=0|table=operator|from=confirmed_by|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  fk|id=1|seq=0|table=operator|from=operator_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  index|name=ix_order_created|unique=0|origin=c|partial=0|columns=0:created_at
+  index|name=ix_order_created_status|unique=0|origin=c|partial=0|columns=0:created_at,1:status
+  index|name=ix_order_status|unique=0|origin=c|partial=0|columns=0:status
+  index|name=ix_order_status_created|unique=0|origin=c|partial=0|columns=0:status,1:created_at
+  index|name=ix_order_table|unique=0|origin=c|partial=0|columns=0:table_no
+  index|name=sqlite_autoindex_order_1|unique=1|origin=u|partial=0|columns=0:order_no
+table|order_item
+  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
+  column|cid=1|name=order_id|type=INTEGER|notnull=1|default=NULL|pk=0
+  column|cid=2|name=dish_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=3|name=dish_name|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=4|name=category_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=5|name=category_name|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=6|name=price_cent|type=INTEGER|notnull=1|default=NULL|pk=0
+  column|cid=7|name=qty|type=INTEGER|notnull=1|default=1|pk=0
+  column|cid=8|name=amount_cent|type=INTEGER|notnull=1|default=NULL|pk=0
+  column|cid=9|name=remark|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=10|name=print_kitchen|type=INTEGER|notnull=1|default=1|pk=0
+  column|cid=11|name=kitchen_printer_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=12|name=printed_qty|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=13|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=14|name=change_type|type=TEXT|notnull=1|default='NORMAL'|pk=0
+  column|cid=15|name=change_qty|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=16|name=seq|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=17|name=is_custom|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=18|name=ref_item_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=19|name=change_printed|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=20|name=changed_by|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=21|name=changed_at|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=22|name=printed_ticket_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=23|name=slip_printed|type=INTEGER|notnull=1|default=0|pk=0
+  fk|id=0|seq=0|table=dish|from=dish_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  fk|id=1|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
+  index|name=ix_item_change_type|unique=0|origin=c|partial=0|columns=0:order_id,1:change_type
+  index|name=ix_item_order|unique=0|origin=c|partial=0|columns=0:order_id
+table|order_seq
+  column|cid=0|name=biz_date|type=TEXT|notnull=0|default=NULL|pk=1
+  column|cid=1|name=seq|type=INTEGER|notnull=1|default=0|pk=0
+  index|name=sqlite_autoindex_order_seq_1|unique=1|origin=pk|partial=0|columns=0:biz_date
+table|pay_log
+  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
+  column|cid=1|name=transaction_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=2|name=out_trade_no|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=3|name=api|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=4|name=request_xml|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=5|name=response_xml|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=6|name=http_status|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=7|name=cost_ms|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=8|name=ok|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=9|name=err_code|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=10|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  index|name=ix_paylog_out|unique=0|origin=c|partial=0|columns=0:out_trade_no
+  index|name=ix_paylog_tx|unique=0|origin=c|partial=0|columns=0:transaction_id
+table|pay_transaction
+  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
+  column|cid=1|name=order_id|type=INTEGER|notnull=1|default=NULL|pk=0
+  column|cid=2|name=pay_no|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=3|name=method|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=4|name=amount_cent|type=INTEGER|notnull=1|default=NULL|pk=0
+  column|cid=5|name=status|type=TEXT|notnull=1|default='INIT'|pk=0
+  column|cid=6|name=out_trade_no|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=7|name=transaction_id|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=8|name=trade_type|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=9|name=code_url|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=10|name=trade_state|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=11|name=err_code|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=12|name=err_code_des|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=13|name=auth_code_tail|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=14|name=operator_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=15|name=confirmed_by|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=16|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=17|name=finished_at|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=18|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
+  fk|id=0|seq=0|table=operator|from=confirmed_by|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  fk|id=1|seq=0|table=operator|from=operator_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  fk|id=2|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  index|name=ix_tx_order|unique=0|origin=c|partial=0|columns=0:order_id
+  index|name=ix_tx_out_trade_no|unique=0|origin=c|partial=0|columns=0:out_trade_no
+  index|name=ix_tx_status|unique=0|origin=c|partial=0|columns=0:status
+  index|name=sqlite_autoindex_pay_transaction_1|unique=1|origin=u|partial=0|columns=0:pay_no
+table|print_log
+  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
+  column|cid=1|name=order_id|type=INTEGER|notnull=1|default=NULL|pk=0
+  column|cid=2|name=job_type|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=3|name=printer_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=4|name=printer_name|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=5|name=paper_cols|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=6|name=item_count|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=7|name=status|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=8|name=err_msg|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=9|name=operator_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=10|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  index|name=ix_printlog_created|unique=0|origin=c|partial=0|columns=0:created_at
+  index|name=ix_printlog_order|unique=0|origin=c|partial=0|columns=0:order_id
+table|print_ticket
+  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
+  column|cid=1|name=order_id|type=INTEGER|notnull=1|default=NULL|pk=0
+  column|cid=2|name=ticket_no|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=3|name=ticket_type|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=4|name=printer_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=5|name=printer_name|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=6|name=paper_cols|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=7|name=item_count|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=8|name=items_json|type=TEXT|notnull=1|default='[]'|pk=0
+  column|cid=9|name=content|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=10|name=print_mode|type=TEXT|notnull=1|default='AUTO'|pk=0
+  column|cid=11|name=status|type=TEXT|notnull=1|default='PENDING'|pk=0
+  column|cid=12|name=err_msg|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=13|name=operator_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=14|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  index|name=ix_ticket_order|unique=0|origin=c|partial=0|columns=0:order_id,1:id
+  index|name=ix_ticket_status|unique=0|origin=c|partial=0|columns=0:status
+  index|name=sqlite_autoindex_print_ticket_1|unique=1|origin=u|partial=0|columns=0:ticket_no
+table|printer
+  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
+  column|cid=1|name=name|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=2|name=usage|type=TEXT|notnull=1|default='kitchen'|pk=0
+  column|cid=3|name=paper_cols|type=INTEGER|notnull=1|default=32|pk=0
+  column|cid=4|name=cut_mode|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=5|name=is_default|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=6|name=is_enabled|type=INTEGER|notnull=1|default=1|pk=0
+  column|cid=7|name=remark|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=8|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=9|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
+  index|name=ux_printer_name_usage|unique=1|origin=c|partial=0|columns=0:name,1:usage
+table|setting
+  column|cid=0|name=key|type=TEXT|notnull=0|default=NULL|pk=1
+  column|cid=1|name=value|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=2|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
+  index|name=sqlite_autoindex_setting_1|unique=1|origin=pk|partial=0|columns=0:key
