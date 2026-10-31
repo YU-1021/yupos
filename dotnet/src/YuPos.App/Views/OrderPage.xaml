@@ -75,11 +75,19 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
+                <!--
+                    分类列表：**必须给 DisplayMemberPath 或 ItemTemplate**。
+                    不给的话 ListBox 会退回显示对象的 ToString()，
+                    而 CategoryView 是 record —— 屏幕上就会出现
+                    「CategoryView { Id = 1, Name = 热菜 }」这种东西。
+                    用 DisplayMemberPath 是最省事的原生做法。
+                -->
                 <ListBox
                     x:Name="CategoryList"
                     Grid.Column="0"
                     BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
                     BorderThickness="0,0,1,0"
+                    DisplayMemberPath="Name"
                     SelectionChanged="OnCategoryChanged" />
 
                 <ScrollViewer

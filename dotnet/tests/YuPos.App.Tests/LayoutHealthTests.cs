@@ -242,4 +242,123 @@ public class LayoutHealthTests : IDisposable
             return max;
         }
     }
+
+    /// <summary>
+    /// 界面上不得出现"对象的默认字符串"。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 真实踩过：分类列表的 <c>ListBox</c> 忘了给 <c>DisplayMemberPath</c> / <c>ItemTemplate</c>，
+    /// 而数据项是个 <c>record</c> —— 屏幕上就直接显示
+    /// 「CategoryView { Id = 1, Name = 热菜 }」。
+    /// </para>
+    /// <para>
+    /// 这类问题编译、单测、页面加载全都发现不了（页面没崩，只是内容难看），
+    /// 只能靠"把渲染出来的文字捞出来看一眼"。所以这里遍历可视树，
+    /// 把所有 <c>TextBlock</c> 的文字收集起来做模式检查。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 界面文字不得泄露类型名()
+    {
+        PageLoadTests.RunSta(() =>
+        {
+            PageLoadTests.EnsureApplicationResources();
+            using var services = _pages.CreateServicesForTest();
+
+            SeedRenderableData(services);
+
+            var problems = new List<string>();
+
+            foreach (var (name, page) in new (string, FrameworkElement)[]
+                     {
+                         ("点单", Layout(new YuPos.App.Views.OrderPage(services), 1200, 800)),
+                         ("收银", Layout(new YuPos.App.Views.CashierPage(services), 1200, 800)),
+                         ("登录", Layout(new YuPos.App.Views.LoginPage(services), 600, 500))
+                     })
+            {
+                foreach (var text in CollectTexts(page))
+                {
+                    if (LooksLikeDefaultToString(text))
+                    {
+                        problems.Add($"{name}页：显示「{text}」");
+                    }
+                }
+            }
+
+            Assert.True(
+                problems.Count == 0,
+                "界面上出现了对象的默认 ToString（通常是列表忘了给 ItemTemplate 或 DisplayMemberPath）：\n  " +
+                string.Join("\n  ", problems));
+        });
+    }
+
+    /// <summary>放点数据，让列表真的有项可渲染（空列表什么都暴露不出来）</summary>
+    private static void SeedRenderableData(YuPos.App.Services.AppServices services)
+    {
+        var repos = services.Repositories;
+
+        var categoryId = repos.Categories.Insert(new YuPos.Domain.Entities.Category
+        {
+            Name = "酒水饮料",
+            SortNo = 2,
+            IsEnabled = true,
+            CreatedAt = "2026-10-31 12:00:00"
+        });
+
+        repos.Dishes.Insert(new YuPos.Domain.Entities.Dish
+        {
+            CategoryId = categoryId,
+            Name = "冰镇啤酒",
+            PriceCent = 800,
+            IsEnabled = true,
+            PrintKitchen = false,
+            CreatedAt = "2026-10-31 12:00:00"
+        });
+
+        // 造一张挂单，让收银页的挂单列表与明细都有内容
+        var cart = new YuPos.Domain.Orders.DraftCart();
+        cart.SetTable("6");
+        var dish = repos.Dishes.All().First();
+        cart.AddDish(dish, categoryName: "热菜");
+        services.Orders.CreateOrder(cart, services.Session.AvailableOperators()[0].Id);
+    }
+
+    /// <summary>遍历可视树，收集所有可见文字</summary>
+    private static List<string> CollectTexts(DependencyObject node)
+    {
+        var texts = new List<string>();
+
+        if (node is TextBlock { Text.Length: > 0 } block)
+        {
+            texts.Add(block.Text);
+        }
+
+        // ContentPresenter 直接承载字符串时也会显示出来（没有模板的列表就走这条路）
+        if (node is ContentPresenter { Content: string s } && s.Length > 0)
+        {
+            texts.Add(s);
+        }
+
+        var count = VisualTreeHelper.GetChildrenCount(node);
+        for (var i = 0; i < count; i++)
+        {
+            texts.AddRange(CollectTexts(VisualTreeHelper.GetChild(node, i)));
+        }
+
+        return texts;
+    }
+
+    /// <summary>像不像 <c>类型名 { 属性 = 值 }</c> 这种默认 ToString</summary>
+    private static bool LooksLikeDefaultToString(string text)
+    {
+        // 形如 CategoryView { Id = 1, Name = 热菜 }
+        if (System.Text.RegularExpressions.Regex.IsMatch(text, @"^\s*\w+\s*\{\s*\w+\s*="))
+        {
+            return true;
+        }
+
+        // 形如 { Id = 1 } （匿名/缩写形式）
+        return System.Text.RegularExpressions.Regex.IsMatch(text, @"^\s*\{\s*\w+\s*=.*\}\s*$");
+    }
 }
