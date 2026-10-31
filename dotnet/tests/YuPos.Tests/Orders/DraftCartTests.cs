@@ -1,0 +1,362 @@
+using YuPos.Domain;
+using YuPos.Domain.Entities;
+using YuPos.Domain.Orders;
+
+namespace YuPos.Tests.Orders;
+
+/// <summary>
+/// 点单购物车。收银台最高频的操作都在这里，规则错一条就是天天出错。
+/// </summary>
+public class DraftCartTests
+{
+    private static Dish MakeDish(long id, string name, long priceCent, bool enabled = true, bool printKitchen = true) =>
+        new()
+        {
+            Id = id,
+            CategoryId = 1,
+            Name = name,
+            PriceCent = priceCent,
+            IsEnabled = enabled,
+            PrintKitchen = printKitchen,
+            CreatedAt = "2026-10-31 12:00:00"
+        };
+
+    [Fact]
+    public void 新购物车是空的()
+    {
+        var cart = new DraftCart();
+
+        Assert.True(cart.IsEmpty);
+        Assert.Empty(cart.Lines);
+        Assert.Equal(0, cart.TotalCent);
+        Assert.Equal(0, cart.TotalQty);
+    }
+
+    [Fact]
+    public void 加入菜品后金额与件数正确()
+    {
+        var cart = new DraftCart();
+        cart.AddDish(MakeDish(1, "小炒肉", 2800), qty: 2);
+        cart.AddDish(MakeDish(2, "米饭", 300), qty: 3);
+
+        Assert.Equal(2, cart.Lines.Count);
+        Assert.Equal(5, cart.TotalQty);
+        Assert.Equal(2800 * 2 + 300 * 3, cart.TotalCent);
+    }
+
+    /// <summary>收银台最常见的动作是"这个再来一份"，两行会让核对变麻烦。</summary>
+    [Fact]
+    public void 同菜同备注应合并成一行()
+    {
+        var cart = new DraftCart();
+        var dish = MakeDish(1, "小炒肉", 2800);
+
+        cart.AddDish(dish);
+        cart.AddDish(dish);
+        cart.AddDish(dish, qty: 2);
+
+        Assert.Single(cart.Lines);
+        Assert.Equal(4, cart.Lines[0].Qty);
+        Assert.Equal(2800 * 4, cart.TotalCent);
+    }
+
+    /// <summary>备注不同是两道做法，不能合并。</summary>
+    [Fact]
+    public void 同菜不同备注不合并()
+    {
+        var cart = new DraftCart();
+        var dish = MakeDish(1, "小炒肉", 2800);
+
+        cart.AddDish(dish, remark: "少辣");
+        cart.AddDish(dish, remark: "不要辣");
+        cart.AddDish(dish);
+
+        Assert.Equal(3, cart.Lines.Count);
+        Assert.Equal(2800 * 3, cart.TotalCent);
+    }
+
+    [Fact]
+    public void 备注两侧空白会被忽略后合并()
+    {
+        var cart = new DraftCart();
+        var dish = MakeDish(1, "小炒肉", 2800);
+
+        cart.AddDish(dish, remark: "少辣");
+        cart.AddDish(dish, remark: "  少辣  ");
+
+        Assert.Single(cart.Lines);
+        Assert.Equal(2, cart.Lines[0].Qty);
+    }
+
+    [Fact]
+    public void 停售菜品不能加入()
+    {
+        var cart = new DraftCart();
+
+        var ex = Assert.Throws<DomainValidationException>(
+            () => cart.AddDish(MakeDish(1, "下架菜", 1000, enabled: false)));
+
+        Assert.Contains("已停售", ex.Message, StringComparison.Ordinal);
+        Assert.True(cart.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void 数量必须为正(long qty)
+    {
+        var cart = new DraftCart();
+
+        Assert.Throws<DomainValidationException>(() => cart.AddDish(MakeDish(1, "小炒肉", 2800), qty));
+    }
+
+    [Fact]
+    public void 临时菜品置顶且不进厨房()
+    {
+        var cart = new DraftCart();
+        cart.AddDish(MakeDish(1, "小炒肉", 2800));
+        cart.AddDish(MakeDish(2, "米饭", 300));
+        cart.AddCustomDish("老板特调", 8888);
+
+        Assert.Equal("老板特调", cart.Lines[0].DishName);
+        Assert.True(cart.Lines[0].IsCustom);
+        Assert.False(cart.Lines[0].PrintKitchen);
+        Assert.Null(cart.Lines[0].DishId);
+    }
+
+    [Fact]
+    public void 后加的临时菜品排在先加的之前()
+    {
+        var cart = new DraftCart();
+        cart.AddDish(MakeDish(1, "小炒肉", 2800));
+        cart.AddCustomDish("第一个特调", 100);
+        cart.AddCustomDish("第二个特调", 200);
+
+        Assert.Equal("第二个特调", cart.Lines[0].DishName);
+        Assert.Equal("第一个特调", cart.Lines[1].DishName);
+        Assert.Equal("小炒肉", cart.Lines[2].DishName);
+    }
+
+    [Fact]
+    public void 普通菜保持加入顺序()
+    {
+        var cart = new DraftCart();
+        cart.AddDish(MakeDish(1, "第一", 100));
+        cart.AddDish(MakeDish(2, "第二", 100));
+        cart.AddDish(MakeDish(3, "第三", 100));
+
+        Assert.Equal(["第一", "第二", "第三"], cart.Lines.Select(l => l.DishName));
+    }
+
+    [Fact]
+    public void 临时菜品校验名称与金额()
+    {
+        var cart = new DraftCart();
+
+        Assert.Throws<DomainValidationException>(() => cart.AddCustomDish("  ", 100));
+        Assert.Throws<DomainValidationException>(() => cart.AddCustomDish("特调", -1));
+        Assert.Throws<DomainValidationException>(() => cart.AddCustomDish("特调", 100, qty: 0));
+    }
+
+    [Fact]
+    public void 临时菜品金额可以为零()
+    {
+        var cart = new DraftCart();
+        cart.AddCustomDish("赠送小菜", 0);
+
+        Assert.Equal(0, cart.TotalCent);
+        Assert.Single(cart.Lines);
+    }
+
+    [Fact]
+    public void 改数量()
+    {
+        var cart = new DraftCart();
+        var line = cart.AddDish(MakeDish(1, "小炒肉", 2800), qty: 1);
+
+        cart.ChangeQty(line.LineId, 5);
+
+        Assert.Equal(5, cart.Lines[0].Qty);
+        Assert.Equal(2800 * 5, cart.TotalCent);
+    }
+
+    [Fact]
+    public void 数量改为零等于删除该行()
+    {
+        var cart = new DraftCart();
+        var line = cart.AddDish(MakeDish(1, "小炒肉", 2800));
+
+        cart.ChangeQty(line.LineId, 0);
+
+        Assert.True(cart.IsEmpty);
+    }
+
+    [Fact]
+    public void 删除一行()
+    {
+        var cart = new DraftCart();
+        var line = cart.AddDish(MakeDish(1, "小炒肉", 2800));
+        cart.AddDish(MakeDish(2, "米饭", 300));
+
+        Assert.True(cart.Remove(line.LineId));
+        Assert.Single(cart.Lines);
+        Assert.Equal("米饭", cart.Lines[0].DishName);
+    }
+
+    [Fact]
+    public void 删除不存在的行返回false()
+    {
+        var cart = new DraftCart();
+
+        Assert.False(cart.Remove(999));
+    }
+
+    [Fact]
+    public void 操作不存在的行报错()
+    {
+        var cart = new DraftCart();
+
+        Assert.Throws<DomainNotFoundException>(() => cart.ChangeQty(999, 1));
+    }
+
+    [Fact]
+    public void 清空菜品但保留桌号()
+    {
+        var cart = new DraftCart();
+        cart.SetTable("6");
+        cart.AddDish(MakeDish(1, "小炒肉", 2800));
+
+        cart.ClearLinesOnly();
+
+        Assert.True(cart.IsEmpty);
+        Assert.Equal("6", cart.TableNo);
+    }
+
+    [Fact]
+    public void 桌号会规范化()
+    {
+        var cart = new DraftCart();
+        cart.SetTable("  12  ");
+
+        Assert.Equal("12", cart.TableNo);
+    }
+
+    [Fact]
+    public void 非法桌号被拒绝()
+    {
+        var cart = new DraftCart();
+
+        Assert.Throws<DomainValidationException>(() => cart.SetTable("一楼"));
+    }
+
+    [Fact]
+    public void 桌号留空表示打包带走()
+    {
+        var cart = new DraftCart();
+        cart.SetTable(null);
+
+        Assert.Null(cart.TableNo);
+        Assert.Equal("打包带走", TableNumber.Display(cart.TableNo));
+    }
+
+    [Fact]
+    public void 人数不能为负()
+    {
+        var cart = new DraftCart();
+
+        Assert.Throws<DomainValidationException>(() => cart.SetPeopleCount(-1));
+    }
+
+    [Fact]
+    public void 备注空白视为无()
+    {
+        var cart = new DraftCart();
+        cart.SetRemark("   ");
+
+        Assert.Null(cart.Remark);
+
+        cart.SetRemark("  先上凉菜  ");
+        Assert.Equal("先上凉菜", cart.Remark);
+    }
+
+    [Fact]
+    public void 空车不能开单()
+    {
+        var cart = new DraftCart();
+
+        var ex = Assert.Throws<DomainValidationException>(() => cart.EnsureValidForCheckout());
+        Assert.Contains("至少选择", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 金额为零的购物车不能开单()
+    {
+        var cart = new DraftCart();
+        cart.AddCustomDish("赠送小菜", 0);
+
+        Assert.Throws<DomainValidationException>(() => cart.EnsureValidForCheckout());
+    }
+
+    [Fact]
+    public void 转化后的明细行带齐快照字段()
+    {
+        var cart = new DraftCart();
+        cart.AddDish(MakeDish(7, "小炒肉", 2800), qty: 2, remark: "少辣", categoryName: "热菜");
+        cart.AddCustomDish("老板特调", 8888);
+
+        var rows = cart.ToOrderItems();
+
+        var normal = rows.Single(r => !r.IsCustom);
+        Assert.Equal(7, normal.DishId);
+        Assert.Equal("小炒肉", normal.DishName);
+        Assert.Equal("热菜", normal.CategoryName);
+        Assert.Equal(2800, normal.PriceCent);
+        Assert.Equal(2, normal.Qty);
+        Assert.Equal(5600, normal.AmountCent);
+        Assert.Equal("少辣", normal.Remark);
+        Assert.True(normal.PrintKitchen);
+        Assert.Equal(ItemChangeType.Normal, normal.ChangeType);
+        Assert.Equal(0, normal.Seq);
+
+        var custom = rows.Single(r => r.IsCustom);
+        Assert.True(custom.Seq < 0, "临时菜品应用负数 seq 置顶");
+        Assert.False(custom.PrintKitchen);
+        Assert.Null(custom.DishId);
+    }
+
+    [Fact]
+    public void 多个临时菜品按倒序拿到递增的负seq()
+    {
+        var cart = new DraftCart();
+        cart.AddDish(MakeDish(1, "小炒肉", 2800));
+        cart.AddCustomDish("特调A", 100);
+        cart.AddCustomDish("特调B", 200);
+
+        var rows = cart.ToOrderItems();
+        var customSeqs = rows.Where(r => r.IsCustom).Select(r => r.Seq).ToArray();
+
+        Assert.Equal(2, customSeqs.Length);
+        Assert.All(customSeqs, s => Assert.True(s < 0));
+        Assert.Equal(customSeqs.Length, customSeqs.Distinct().Count());
+    }
+
+    /// <summary>
+    /// 购物车的行可以按行标识精确操作 —— 这是"同菜不同备注两行"能分别改数量的前提。
+    /// </summary>
+    [Fact]
+    public void 行标识唯一且可用于精确操作()
+    {
+        var cart = new DraftCart();
+        var dish = MakeDish(1, "小炒肉", 2800);
+        var a = cart.AddDish(dish, remark: "少辣");
+        var b = cart.AddDish(dish, remark: "不要辣");
+
+        Assert.NotEqual(a.LineId, b.LineId);
+        Assert.Equal(2, cart.Lines.Select(l => l.LineId).Distinct().Count());
+
+        cart.ChangeQty(b.LineId, 3);
+
+        Assert.Equal(1, cart.Lines.Single(l => l.LineId == a.LineId).Qty);
+        Assert.Equal(3, cart.Lines.Single(l => l.LineId == b.LineId).Qty);
+    }
+}

@@ -1,0 +1,156 @@
+namespace YuPos.Domain.Runtime;
+
+/// <summary>
+/// 应用设置（与旧版 <c>app.config.json</c> 同一份文件、同一套字段名）。
+///
+/// <para>
+/// <b>为什么字段名必须与旧版一致</b>：重构期间新旧两版会并行跑一段时间，
+/// 店主在旧版里改的店名应该立刻被新版读到，反之亦然。
+/// 各读各的配置文件会出现"两边显示不同店名"这种荒唐情况。
+/// </para>
+///
+/// <para>
+/// <b>读取必须宽容</b>：现场的配置文件可能是几个版本前写的 ——
+/// 有已经被移除的字段（如 <c>pay.defaultMode</c>），也缺后来新增的字段
+/// （如 <c>app.mode</c>）。读取方（<c>YuPos.Data.Settings.SettingsStore</c>）
+/// 只认识的字段才覆盖默认值，其余一律忽略，绝不允许因为多一个不认识的键就启动失败。
+/// </para>
+/// </summary>
+public sealed class AppSettings
+{
+    public AppSection App { get; init; } = new();
+
+    public ReceiptSection Receipt { get; init; } = new();
+
+    public KitchenSection Kitchen { get; init; } = new();
+
+    public PrinterSection Printer { get; init; } = new();
+
+    public PaySection Pay { get; init; } = new();
+
+    /// <summary>门店与运行模式</summary>
+    public sealed class AppSection
+    {
+        public string ShopName { get; set; } = "大排档";
+
+        public string ShopPhone { get; set; } = string.Empty;
+
+        public string MachineNo { get; set; } = "01";
+
+        /// <summary>单号前缀，实际单号 = 前缀 + yyyyMMdd + 4 位流水</summary>
+        public string OrderNoPrefix { get; set; } = "Y";
+
+        /// <summary>
+        /// 运行模式，见 <see cref="AppMode"/>。这是生产/模拟的唯一开关。
+        /// </summary>
+        /// <remarks>
+        /// <b>留空表示"配置里没写"</b>，此时由遗留开关（支付模拟 / 打印模拟）推断，
+        /// 见 <see cref="Normalize"/>。不能在这里给 <c>"prod"</c> 当默认值 ——
+        /// 那会让"没写"与"明确写了 prod"无法区分，
+        /// 从旧版升级（老配置没有 mode 但开着模拟）就会一下子变成真扣款。
+        /// </remarks>
+        public string Mode { get; set; } = string.Empty;
+
+        /// <summary>诊断/备份/模拟小票的输出目录；留空表示桌面下的 yupos-诊断</summary>
+        public string OutputDir { get; set; } = string.Empty;
+    }
+
+    /// <summary>顾客小票</summary>
+    public sealed class ReceiptSection
+    {
+        public string Title { get; set; } = "消费小票";
+
+        public string Footer { get; set; } = "谢谢光临，欢迎再次光临！";
+
+        /// <summary>纸宽列数：58mm=32 / 80mm=48</summary>
+        public int PaperCols { get; set; } = 32;
+
+        public bool PrintTwoCopies { get; set; }
+    }
+
+    /// <summary>厨房单</summary>
+    public sealed class KitchenSection
+    {
+        public int PaperCols { get; set; } = 32;
+
+        /// <summary>菜品备注（少辣/免葱）是否打到厨房单上</summary>
+        public bool PrintRemark { get; set; } = true;
+    }
+
+    /// <summary>打印机</summary>
+    public sealed class PrinterSection
+    {
+        /// <summary>模拟打印：小票写成 txt 而不送真机</summary>
+        public bool Simulate { get; set; }
+
+        /// <summary>模拟输出目录；留空表示统一输出目录</summary>
+        public string SimulateDir { get; set; } = string.Empty;
+    }
+
+    /// <summary>收款</summary>
+    public sealed class PaySection
+    {
+        /// <summary>缺少商户证书时撤销是否降级为人工处理（建议 true）</summary>
+        public bool AllowReverseFallback { get; set; } = true;
+
+        public WxPaySection WxPay { get; init; } = new();
+    }
+
+    /// <summary>微信支付（v2 普通商户）</summary>
+    public sealed class WxPaySection
+    {
+        public bool Enabled { get; set; }
+
+        public string ApiBase { get; set; } = "https://api.mch.weixin.qq.com";
+
+        public string ApiBaseStandby { get; set; } = "https://api2.mch.weixin.qq.com";
+
+        public string AppId { get; set; } = string.Empty;
+
+        public string MchId { get; set; } = string.Empty;
+
+        public string DeviceInfo { get; set; } = string.Empty;
+
+        /// <summary>APIv2 密钥。仅供写入，界面永不回显（回显用 HasApiKey）</summary>
+        public string ApiKey { get; set; } = string.Empty;
+
+        public string SignType { get; set; } = "HMAC-SHA256";
+
+        /// <summary>证书文件名，相对 cert 目录；仅撤销/退款接口需要</summary>
+        public string CertFile { get; set; } = "apiclient_cert.pem";
+
+        public string KeyFile { get; set; } = "apiclient_key.pem";
+
+        /// <summary>调用接口的机器出口 IP；留空则启动时自动探测</summary>
+        public string SpbillCreateIp { get; set; } = string.Empty;
+
+        /// <summary>无真实商户号时走本地模拟</summary>
+        public bool Mock { get; set; }
+
+        /// <summary>是否已配置密钥（用于界面回显，不泄露密钥本身）</summary>
+        public bool HasApiKey => !string.IsNullOrWhiteSpace(ApiKey);
+    }
+
+    /// <summary>
+    /// 归一化并存回派生字段。
+    /// </summary>
+    /// <remarks>
+    /// 与旧版 <c>applyMode</c> 同义：模式是唯一开关，
+    /// 支付模拟 / 支付启用 / 打印模拟三个字段全部由它派生。
+    /// 只手改那三个字段会造成"以为在模拟、其实在真扣款"，所以每次加载后都要重算一遍。
+    /// </remarks>
+    public AppSettings Normalize()
+    {
+        var effects = AppMode.Derive(AppMode.Infer(App.Mode, Pay.WxPay.Mock, Printer.Simulate));
+
+        App.Mode = effects.Mode;
+        Pay.WxPay.Mock = effects.WxPayMock;
+        Pay.WxPay.Enabled = effects.WxPayEnabled;
+        Printer.Simulate = effects.PrinterSimulate;
+
+        return this;
+    }
+
+    /// <summary>当前运行模式的派生结果</summary>
+    public ModeEffects Effects() => AppMode.Derive(App.Mode);
+}

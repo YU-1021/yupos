@@ -37,9 +37,10 @@
 | 旧版分节 | 归属 | 状态 | C# 对应测试 |
 |---|---|---|---|
 | 0) 打包态资源定位 | P10 | `[ ]` | 待 P10（安装包验证） |
+| 11) 设置读写 | P5 | `[~]` | `SettingsStoreTests` 15 项：**与旧版共用同一份 `app.config.json`**、宽容读取（忽略已移除字段、缺字段用默认、损坏不崩）、保存时合并保留未知键、密钥只回显布尔标记<br/>待补：设置界面（P5 页面） |
 | 1) 健康自检 | P8 | `[ ]` | 待 P8 |
 | 2) 应用信息 | P8 | `[ ]` | 待 P8 |
-| 3) 会话与操作员 | P4 | `[ ]` | 待 P4（scrypt 口令校验需兼容旧库哈希） |
+| 3) 会话与操作员 | P5 | `[~]` | **scrypt 口令校验已完成**：`ScryptCrossVerificationTests` 22 项，用 Node `crypto.scryptSync` 的 8 条向量逐字节验证（含中文/空口令/长口令/特殊字符）；`PasswordHasher` 格式与旧版一致（`scrypt$salt$hash`）<br/>待补：会话界面与操作员增删改（P5 页面） |
 | 4) 菜品分类与菜品 | P1 | `[~]` | `RepositoryRoundTripTests`、`FixtureDataTests.基础资料的数量与字段都能正确读出` |
 | 5) 打印机配置 | P3 | `[~]` | 投递层已就绪（`PrintDispatcher`/`RawPrinter`）；待补：打印机配置的增删改查（P4） |
 | 6) 建单 | P2 | `[~]` | 规则已覆盖（`ItemChangeRulesTests`）；落库编排待 P4 |

@@ -24,14 +24,29 @@ cd dotnet
 # 构建（警告即错误，这是硬门禁）
 dotnet build YuPos.sln -warnaserror
 
-# 单测
-dotnet test YuPos.sln -warnaserror
+# 单测（用 Release：见下面的说明）
+dotnet test YuPos.sln -c Release -warnaserror
 
 # 只跑某一类
-dotnet test YuPos.sln --filter "FullyQualifiedName~Architecture"
+dotnet test YuPos.sln -c Release --filter "FullyQualifiedName~Architecture"
 ```
 
 **提交前必须两条都绿。** 半成品不提交。
+
+### 为什么单测要加 `-c Release`
+
+口令校验用的是 scrypt（N=16384, r=8），是**计算密集**代码：
+
+| 配置 | 单次派生 | 435 项全量墙钟 |
+|---|---|---|
+| Debug | 约 0.8 秒 | 约 59 秒 |
+| **Release** | **约 0.1 秒** | **约 15 秒** |
+
+Release 下 105ms/次，与旧版 Node 的 `crypto.scryptSync`（80–120ms）同一量级；
+Debug 关掉了优化，慢约 8 倍。安全相关的用例要跑几十次派生，差别就很明显了。
+
+`dotnet test` 默认用 Debug，所以门禁命令显式写 `-c Release`。
+调试单个用例时仍可用 Debug（慢一点无所谓）。
 
 ## 目录与依赖方向
 
