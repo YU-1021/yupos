@@ -20,6 +20,7 @@ public static class Tables
 {
     public static readonly TableSpec Category = new(typeof(Category), "category", "id");
     public static readonly TableSpec CategoryPrinter = new(typeof(CategoryPrinter), "category_printer", "category_id");
+    public static readonly TableSpec DiningTable = new(typeof(DiningTable), "dining_table", "id");
     public static readonly TableSpec Dish = new(typeof(Dish), "dish", "id");
     public static readonly TableSpec Operator = new(typeof(Operator), "operator", "id");
     public static readonly TableSpec Order = new(typeof(Order), "order", "id");
@@ -36,6 +37,7 @@ public static class Tables
     [
         Category,
         CategoryPrinter,
+        DiningTable,
         Dish,
         Operator,
         Order,

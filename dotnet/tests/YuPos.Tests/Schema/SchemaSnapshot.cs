@@ -5,19 +5,24 @@ using Microsoft.Data.Sqlite;
 namespace YuPos.Tests.Schema;
 
 /// <summary>
-/// 把 SQLite 库的**结构**规范化成确定性文本，用于新旧版本比对。
+/// 把 SQLite 库的**结构**规范化成确定性文本，作为结构基准。
 ///
 /// <para>为什么不用二进制库当基准：现场库含真实经营数据，不能入库；
 /// 而"结构有没有漂移"完全可以用纯文本表达。规范化成文本后可以入库，
 /// CI 上也能验证，且不含任何经营数据。</para>
 ///
-/// <para><b>规范化规则必须与 <c>scripts/make-db-fixture.mjs</c> 里的 <c>snapshot()</c> 完全一致</b>，
-/// 否则会出现"其实一样却判定不同"的假失败。改任何一边都要同步改另一边：</para>
+/// <para><b>规范化必须确定性</b>，否则会出现"其实一样却判定不同"的假失败。
+/// 规则如下，改动这里等于改动基准的含义，要连基准文件一起更新：</para>
 /// <list type="bullet">
 ///   <item>表按名字排序；列按 cid；外键按 id 再 seq；索引按名字；索引列按 seqno</item>
 ///   <item>默认值为 NULL 时写 <c>NULL</c>，否则原样写 SQLite 返回的字符串</item>
 ///   <item>每行一条固定格式记录，避免空白差异造成假失败</item>
 /// </list>
+///
+/// <para>
+/// 基准文件由 <c>UPDATE_SCHEMA_BASELINE=1 dotnet test</c> 生成
+/// （见 <see cref="SchemaBaseline"/>）。
+/// </para>
 /// </summary>
 internal static class SchemaSnapshot
 {

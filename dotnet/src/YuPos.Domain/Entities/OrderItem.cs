@@ -56,6 +56,9 @@ public sealed class OrderItem
 
     public long AmountCent { get; set; }
 
+    /// <summary>下单时的单位快照（份 / 斤 / 例）。小票上按它显示数量单位</summary>
+    public string Unit { get; set; } = "份";
+
     /// <summary>菜品备注（少辣 / 免葱），会打到厨房单上</summary>
     public string? Remark { get; set; }
 

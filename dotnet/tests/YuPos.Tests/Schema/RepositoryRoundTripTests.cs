@@ -49,8 +49,24 @@ public class RepositoryRoundTripTests : IDisposable
     {
         _connection = SqliteDatabaseFactory.OpenReadWrite(_tempDbPath);
         DatabaseMigrator.Migrate(_connection);
-        return new Repositories(_connection);
+
+        var repos = new Repositories(_connection);
+
+        // 预先放一个操作员：新结构给 order_item.changed_by 加了外键
+        // （"谁改的单"必须指向真实操作员），所以测试不能再用一个假的 id。
+        OperatorId = repos.Operators.Insert(new Operator
+        {
+            Name = "测试收银员",
+            Role = OperatorRole.Cashier,
+            IsEnabled = true,
+            CreatedAt = "2026-10-31 12:00:00"
+        });
+
+        return repos;
     }
+
+    /// <summary>本库里的测试操作员 id（<c>changed_by</c> 等外键要用它）</summary>
+    private long OperatorId { get; set; }
 
     [Fact]
     public void 菜品往返_布尔与可空字段都要保住()
@@ -145,7 +161,7 @@ public class RepositoryRoundTripTests : IDisposable
             AmountCent = 1200,
             ChangeType = ItemChangeType.Add,
             ChangeQty = 1,
-            ChangedBy = 1,
+            ChangedBy = OperatorId,
             ChangedAt = "2026-10-31 12:05:00",
             CreatedAt = "2026-10-31 12:05:00"
         });

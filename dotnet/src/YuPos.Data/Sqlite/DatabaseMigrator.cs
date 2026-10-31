@@ -69,14 +69,16 @@ public static class DatabaseMigrator
 
         var from = GetSchemaVersion(connection);
 
-        // 库比程序新：说明装的是旧版程序、库却是新版建的。
-        // 这时候绝不能"当作没事继续跑" —— 新版本可能新增了非空列，
-        // 旧代码插入时会给不出值，会产生难查的写入失败。
+        // 库比程序新：可能是"装了旧版程序却连着新版数据库"，
+        // 也可能是**旧谱系的库**（2026-11-01 把 6 个迁移合并成了 v1 基线，
+        // 所以现场的 v6 库比新基线"新"，但结构其实完全不同）。
+        // 两种情况都不能当没事继续跑：表与列对不上，会产生难查的写入失败。
         if (from > Migrations.LatestVersion)
         {
             throw new InvalidOperationException(
                 $"数据库版本 v{from} 高于本程序支持的 v{Migrations.LatestVersion}，" +
-                "通常是装了旧版程序却连着新版数据库。请安装匹配的版本，不要用低版本程序继续写这个库。");
+                "若这是旧版程序建的库（结构已合并重构），需要重建数据库：" +
+                "用 YuPos.App --reset-db 重建（会先自动备份），或直接删除数据库文件。");
         }
 
         var applied = new List<string>();

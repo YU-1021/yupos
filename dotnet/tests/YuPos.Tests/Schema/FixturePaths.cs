@@ -3,31 +3,46 @@ using System.Text;
 namespace YuPos.Tests.Schema;
 
 /// <summary>
-/// 定位仓库里的基准文件。
-///
-/// <para>测试是从 <c>bin/Debug/net10.0/</c> 运行的，所以要向上找到仓库根。
-/// 找法：从程序集所在目录逐级上溯，找含 <c>dotnet/tests/fixtures</c> 的目录。
-/// 比硬编码相对层数可靠（换 TFM 或改输出目录都不会失效）。</para>
+/// 测试夹具的路径与读写。
 /// </summary>
-internal static class FixturePaths
+/// <remarks>
+/// <b>2026-11-01 变更</b>：原先的夹具（expected-schema-v6.txt、reference-v6.db）
+/// 是"用旧版 Node 迁移生成、用来证明 C# 与旧版结构逐字一致"的产物。
+/// 旧版已不再使用、结构也已合并成新的干净基线，所以那批夹具被删掉，
+/// 改为**由 C# 迁移自己生成**结构基准（见 SchemaBaseline）。
+/// </remarks>
+public static class FixturePaths
 {
-    /// <summary>期望结构快照（入库，可 CI 比对）</summary>
-    public static string ExpectedSchemaV6 => Path.Combine(FixturesDir, "expected-schema-v6.txt");
+    /// <summary>结构基准文件（由 UPDATE_SCHEMA_BASELINE=1 dotnet test 生成/更新）</summary>
+    public static string ExpectedSchema => Path.Combine(FixturesDir, "expected-schema.txt");
 
-    /// <summary>现场数据库夹具（不入库；没有时依赖它的测试会跳过并给出提示）</summary>
+    /// <summary>含真实经营数据的库（本地复核用，已 gitignore；不存在时相关测试跳过）</summary>
     public static string ProductionDatabase => Path.Combine(FixturesDir, "production.db");
 
     public static string FixturesDir { get; } = LocateFixturesDir();
 
     public static bool HasFile(string path) => !string.IsNullOrEmpty(path) && File.Exists(path);
 
+    /// <summary>读取结构基准（按行）</summary>
+    public static string[] ReadExpectedSchemaLines() =>
+        SplitLines(File.ReadAllText(ExpectedSchema, Encoding.UTF8));
+
+    /// <summary>写入结构基准</summary>
+    public static void WriteExpectedSchema(string snapshot) =>
+        File.WriteAllText(ExpectedSchema, snapshot, new UTF8Encoding(false));
+
+    public static string[] SplitLines(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
     private static string LocateFixturesDir()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
+
         while (dir is not null)
         {
-            var candidate = Path.Combine(dir.FullName, "dotnet", "tests", "fixtures");
-            if (Directory.Exists(candidate))
+            var candidate = Path.Combine(dir.FullName, "fixtures");
+            if (File.Exists(Path.Combine(candidate, "README.md")))
             {
                 return candidate;
             }
@@ -35,19 +50,6 @@ internal static class FixturePaths
             dir = dir.Parent;
         }
 
-        // 找不到就返回一个不存在的路径，让依赖它的测试给出明确失败信息
-        return Path.Combine(AppContext.BaseDirectory, "fixtures-not-found");
+        throw new InvalidOperationException($"未能从 {AppContext.BaseDirectory} 向上找到 fixtures 目录");
     }
-
-    /// <summary>读取期望快照并按行拆分，方便逐行比对给出精确差异</summary>
-    public static string[] ReadExpectedSchemaLines()
-    {
-        var text = File.ReadAllText(ExpectedSchemaV6, Encoding.UTF8);
-        return SplitLines(text);
-    }
-
-    public static string[] SplitLines(string text) =>
-        text.Replace("\r\n", "\n", StringComparison.Ordinal)
-            .TrimEnd('\n')
-            .Split('\n');
 }

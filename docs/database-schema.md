@@ -1,0 +1,186 @@
+# 数据库结构
+
+> 结构版本：**v1**（`PRAGMA user_version`）
+> 基准快照：`dotnet/tests/fixtures/expected-schema.txt`
+> 定义位置：`dotnet/src/YuPos.Data/Sqlite/Migrations.cs`
+
+---
+
+## 一、2026-11-01 的结构重整（重要）
+
+### 做了什么
+
+把原先**从旧版 Node 逐字抄来的 6 个迁移**合并成**一份干净基线（v1）**。
+
+| 项目 | 重整前 | 重整后 |
+|---|---|---|
+| 迁移数量 | 6 个（v1~v6） | **1 个**（v1 基线） |
+| 累计方式 | 逐次 `ALTER TABLE` 加列 | 列直接写在 `CREATE TABLE` 里 |
+| 外键 | `print_ticket` / `print_log` / `pay_log` 没有外键 | 补齐 |
+| 索引 | 缺 `order_item.ref_item_id` | 补齐（共 23 个） |
+| 枚举列 | 无约束，写错值也存得进去 | 加 `CHECK` 约束 |
+| 表数 | 13 | **14**（新增 `dining_table`） |
+
+### 为什么可以这么做
+
+- **尚未进入正式生产**：现场那份库里的 20 条订单是调试数据，已确认可清（原件已备份到 `桌面\yupos-诊断\db-backup-20261101-002911`）。
+- **旧版 Node 程序不再使用**：C# 版是唯一方向，不必再迁就旧版的列名与语义。
+
+### 代价与注意
+
+> ⚠️ **旧版 Node 程序不能再读这个库。**
+> 而且因为基线版本号变成 v1，现场的 v6 库在版本号上"比程序新"，
+> 程序会**明确拒绝打开**并提示重建 —— 这是刻意的，
+> 避免在表结构对不上的情况下继续读写。
+
+需要重建时：
+
+```powershell
+YuPos.App.exe --reset-db          # 先自动备份到 桌面\yupos-诊断\db-reset-*，再删除
+```
+
+改结构后要同步更新基准：
+
+```powershell
+cd dotnet
+$env:UPDATE_SCHEMA_BASELINE = "1"; dotnet test; Remove-Item Env:\UPDATE_SCHEMA_BASELINE
+```
+
+---
+
+## 二、本轮新增的数据类型
+
+### 1. `dining_table`（桌台）— 新增表
+
+支撑"桌台图"与"桌台管理"。
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `name` | TEXT NOT NULL **UNIQUE** | 桌名。**同时就是订单里的 `order.table_no`** |
+| `area` | TEXT NOT NULL DEFAULT '大厅' | 区域：大厅 / 房间 / …（可自由扩展，故**不加 CHECK**） |
+| `sort_no` | INTEGER NOT NULL DEFAULT 0 | 同区域内展示顺序 |
+| `is_enabled` | INTEGER NOT NULL DEFAULT 1 | 停用的桌台不出现在桌台图上 |
+| `created_at` / `updated_at` | TEXT | |
+
+索引：`ix_table_area(area, sort_no)`。
+
+**为什么订单关联"桌名"而不是"桌台 id"**：桌名是店主与客人都看得懂的东西，
+历史单据、小票、对账都直接显示它；用 id 就得在每处再查一次名字，
+而且桌台被删掉后历史单据会失去可读性。
+代价是改名后旧单仍显示旧名 —— 这恰恰是我们要的（单据要反映当时的事实）。
+因此**刻意不加外键**。
+
+### 2. `order_item.unit`（单位快照）— 新增列
+
+下单时的单位（份 / 斤 / 瓶）。小票上"数量（一斤）"靠它显示。
+存快照而不是实时查 `dish.unit`：菜品的单位改了，历史小票不该跟着变。
+
+`dish.unit` 本来就存在，这次给小票用上了。
+
+### 3. 补齐的外键（原先缺失）
+
+| 表 | 列 | 指向 | 为什么重要 |
+|---|---|---|---|
+| `print_ticket` | `order_id` | `order(id)` | 工单必须挂在真单上，否则补打会指向不存在的单 |
+| `print_log` | `order_id` | `order(id)` | 同上 |
+| `pay_log` | `transaction_id` | `pay_transaction(id)` | 微信报文留痕必须挂到具体流水，对账才有意义 |
+| `order_item` | `changed_by` | `operator(id)` | "谁改的单"必须指向真实操作员（审计要求） |
+| `order_item` | `ref_item_id` | `order_item(id)` | 退菜行必须指向被退的那一行 |
+
+> 加了 `changed_by` 外键之后，**测试里原来那个假的 `ChangedBy = 1` 立刻失败了** ——
+> 这正是加约束的价值：不合法的数据在写入时就被拦住，而不是等到审计时才发现查不到人。
+
+### 4. 新增的 `CHECK` 约束
+
+取值封闭的枚举列全部加了约束。**让"写错一个状态值"在落库时就被拦住**，
+而不是等到报表里出现一个谁也不认识的状态。
+
+| 表.列 | 允许值 |
+|---|---|
+| `order.status` | PENDING / PAID / MAKING / DONE / CANCELLED |
+| `order.pay_method` | NULL / CASH / WX_MICROPAY |
+| `order_item.change_type` | NORMAL / ADD / VOID |
+| `printer.usage` | receipt / kitchen |
+| `printer.cut_mode` | 0 / 1 |
+| `pay_transaction.status` | INIT / WAITING / SUCCESS / FAIL / TIMEOUT / REVERSED |
+| `pay_transaction.method` | CASH / WX_MICROPAY |
+| `print_ticket.ticket_type` | NORMAL / ADD / VOID |
+| `print_ticket.print_mode` | AUTO / MANUAL / REPRINT |
+| `print_ticket.status` | PENDING / SUCCESS / FAIL |
+| `print_log.job_type` | receipt / kitchen / slip |
+| `print_log.status` | SUCCESS / FAIL |
+| `operator.role` | cashier / manager |
+| 各布尔列 | 0 / 1 |
+
+**这些约束都有测试验证真的在拦**（`SchemaBaselineTests.枚举列的非法取值必须被拒绝`）——
+加了约束却没人验证，等于没加。
+
+### 5. 顺带修掉的并发缺陷
+
+`ColumnConvention.MappableProperties` 的反射缓存原本是普通 `Dictionary`，
+多线程首次访问同一类型时会抛"集合状态已损坏"。
+应用里会有后台线程（支付轮询、打印队列）与界面线程同时用仓储，
+所以这是个真实隐患，已改为 `ConcurrentDictionary`。
+（是并行跑测试时暴露出来的。）
+
+---
+
+## 三、全部 14 张表
+
+| 表 | 作用 | 关键点 |
+|---|---|---|
+| `category` | 菜品分类 | `name` 唯一；出菜单按 `sort_no` 分组 |
+| `printer` | 打印机 | 区分 `receipt`（小票 58mm）/ `kitchen`（厨房 80mm）；`paper_cols` 32/48 |
+| `dish` | 菜品 | `unit` 支持按斤卖；`print_kitchen` 控制是否上厨房单；同分类内菜名唯一 |
+| `category_printer` | 分类→出品口 | 一个分类可映射多台，实现一菜多打 |
+| `operator` | 操作员 | 口令 scrypt 哈希；空表示免口令 |
+| **`dining_table`** | **桌台** | **本轮新增**；分区域；桌名即订单的 `table_no` |
+| `order` | 订单 | `created_at`=开台时间、`paid_at`=结单时间；`order` 是保留字，SQL 必须加引号 |
+| `order_item` | 订单明细 | **追加式留痕**：NORMAL 原始 / ADD 加菜 / VOID 退菜；不改写历史行 |
+| `pay_transaction` | 支付流水 | `pay_no` 唯一；付款码只存后 4 位 |
+| `pay_log` | 微信报文留痕 | 45 秒超时争议与对账的唯一证据 |
+| `print_log` | 打印日志 | 每次投递一条 |
+| `print_ticket` | 厨房工单 | 补打以工单为单位；`items_json` 存菜品快照 |
+| `setting` | 键值设置 | 值是 JSON 或纯文本 |
+| `order_seq` | 单号流水 | 按营业日累计，避免"查最大值 +1"撞号 |
+
+---
+
+## 四、结构性约定
+
+1. **金额一律整数分**，列名以 `_cent` 结尾；
+2. **时间一律 TEXT**，本地时间 `YYYY-MM-DD HH:mm:ss`（便于按日期区间做字符串比较）；
+3. **明细保存名称快照**（菜名、分类名、单位），避免改名后历史小票失真；
+4. **布尔用 INTEGER 0/1**；
+5. **`order` 是 SQL 保留字**，任何语句里都必须写成 `"order"`；
+6. **迁移 SQL 必须写死**（不拼字符串、不按条件生成）——
+   SQLite 会把 `CREATE TABLE` 原文存进 `sqlite_master`，文本一变结构比对就报漂移；
+7. **改结构用追加迁移，不改基线**：新库从基线建，已有库靠追加迁移升上来。
+
+---
+
+## 五、改结构时的同步清单
+
+漏一处就会在运行期炸：
+
+- [ ] `Migrations.cs` —— 追加新迁移（**不要改基线**）
+- [ ] `YuPos.Domain/Entities/` —— 实体类
+- [ ] `Tables.cs` —— 注册表（`EntityColumnCoverageTests` 会检查表与实体一一对应）
+- [ ] 基准快照 —— `UPDATE_SCHEMA_BASELINE=1 dotnet test` 重新生成，并把 diff 一起提交
+- [ ] 本文档
+
+---
+
+## 六、初始数据
+
+空库是"用不了"的状态（没操作员进不去、没桌台主页是空的），
+所以迁移完立刻补齐缺失数据（`DatabaseSeeder`）：**只补缺的、不覆盖已有的**。
+
+| 数据 | 初始内容 |
+|---|---|
+| 操作员 | 收银员（免口令） |
+| 桌台 | 大厅 1~12、包间 1~4 |
+| 分类与菜品 | 热菜 / 凉菜 / 主食 / 酒水饮料，共 10 道**示例菜** |
+
+> 示例菜单只是为了让程序一开始就能跑通，**正式使用前请在「菜单管理」里改成自家菜单**。

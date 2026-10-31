@@ -139,6 +139,10 @@ public sealed class AppServices : IDisposable
                 ? $"数据库结构已是最新 v{result.To}"
                 : $"数据库结构已从 v{result.From} 升级到 v{result.To}");
 
+            // 空库是用不了的状态（没操作员就登录不了、没桌台主页就是空的），
+            // 所以迁移完立刻补齐缺失的初始数据（只补缺的，不覆盖已有的）
+            DatabaseSeeder.Seed(connection, log: log);
+
             var services = new AppServices(settings, connection);
             services._bootWarnings.AddRange(warnings);
             return services;

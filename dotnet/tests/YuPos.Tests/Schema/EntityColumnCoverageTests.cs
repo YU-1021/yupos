@@ -101,7 +101,7 @@ public class EntityColumnCoverageTests : IDisposable
             registeredButMissing.Length == 0,
             $"这些表登记了但库里不存在（迁移漏了？）：{string.Join(", ", registeredButMissing)}");
 
-        Assert.Equal(13, actualTables.Count);
+        Assert.Equal(14, actualTables.Count);
     }
 
     /// <summary>

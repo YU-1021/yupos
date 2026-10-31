@@ -17,7 +17,7 @@ namespace YuPos.Data.Sqlite;
 /// </summary>
 public static class ColumnConvention
 {
-    private static readonly Dictionary<Type, PropertyInfo[]> PropertyCache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, PropertyInfo[]> PropertyCache = new();
 
     /// <summary>属性名 → 列名</summary>
     public static string ToColumn(string propertyName)
@@ -49,22 +49,26 @@ public static class ColumnConvention
         return builder.ToString();
     }
 
-    /// <summary>可读写的公开实例属性（缓存，避免每次映射都反射）</summary>
+    /// <summary>
+    /// 可读写的公开实例属性（缓存，避免每次映射都反射）。
+    /// </summary>
+    /// <remarks>
+    /// <b>缓存必须是线程安全的</b>：这个方法在每次读写库时都会走，
+    /// 而应用里会有后台线程（支付轮询、打印队列）与界面线程同时用仓储。
+    /// 早先用普通 <c>Dictionary</c> 当缓存，多线程首次访问同一类型时
+    /// 会抛"集合状态已损坏"（并发写把内部结构搞坏了）——
+    /// 这是并行跑测试时暴露出来的真实缺陷。
+    /// 用 <c>ConcurrentDictionary</c> 的 GetOrAdd 保证只算一次且不出错。
+    /// </remarks>
     public static PropertyInfo[] MappableProperties(Type type)
     {
-        if (PropertyCache.TryGetValue(type, out var cached))
-        {
-            return cached;
-        }
+        ArgumentNullException.ThrowIfNull(type);
 
-        var properties = type
+        return PropertyCache.GetOrAdd(type, static t => t
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => p.CanRead && p.CanWrite)
             .OrderBy(p => p.Name, StringComparer.Ordinal)
-            .ToArray();
-
-        PropertyCache[type] = properties;
-        return properties;
+            .ToArray());
     }
 
     /// <summary>该类型上所有属性对应的列名集合</summary>

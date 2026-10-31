@@ -1,5 +1,7 @@
+using System.IO;
 using System.Windows;
 using YuPos.App.Services;
+using YuPos.Hardware.Printing;
 
 namespace YuPos.App;
 
@@ -30,6 +32,13 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // 调试开关：重建数据库（会先把现有库备份到统一输出目录）
+        if (e.Args.Any(a => string.Equals(a, "--reset-db", StringComparison.OrdinalIgnoreCase)))
+        {
+            ResetDatabase();
+            return;
+        }
 
         var log = new List<string>();
 
@@ -63,4 +72,68 @@ public partial class App : System.Windows.Application
         _services?.Dispose();
         base.OnExit(e);
     }
-}
+
+    /// <summary>
+    /// 重建数据库：备份现有库 → 删除 → 退出。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么要有这个开关</b>：结构还在频繁变动，每次都让人手动去
+    /// <c>%APPDATA%</c> 里找文件删掉既麻烦又容易删错。
+    /// 更重要的是：<b>它先备份再删</b> —— 调试期也难免想找回上一次的数据。
+    /// 删除只针对<b>数据库文件</b>，不动配置、不动诊断目录。
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "重建数据库是调试工具，任何失败（权限、文件被占用、磁盘满）都要" +
+                        "原样告诉使用者，而不是让程序静默退出。")]
+    private void ResetDatabase()
+    {
+        var dbFile = AppServices.DatabaseFile;
+        var backupDir = Path.Combine(
+            OutputPaths.Resolve(),
+            $"db-reset-{DateTime.Now:yyyyMMdd-HHmmss}");
+
+        try
+        {
+            if (File.Exists(dbFile))
+            {
+                Directory.CreateDirectory(backupDir);
+                foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
+                {
+                    var source = dbFile + suffix;
+                    if (File.Exists(source))
+                    {
+                        File.Copy(source, Path.Combine(backupDir, Path.GetFileName(source)), overwrite: true);
+                    }
+                }
+
+                foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
+                {
+                    var target = dbFile + suffix;
+                    if (File.Exists(target))
+                    {
+                        File.Delete(target);
+                    }
+                }
+            }
+
+            MessageBox.Show(
+                $"数据库已重建，下次启动会按最新结构新建。\n\n" +
+                $"数据库：{dbFile}\n" +
+                $"原库备份：{(Directory.Exists(backupDir) ? backupDir : "（原先没有数据库文件）")}",
+                "yupos 重建数据库",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"重建数据库失败：{ex.Message}\n\n数据库：{dbFile}",
+                "yupos 重建失败",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+
+        Shutdown(0);
+    }}
