@@ -1,0 +1,115 @@
+# yupos C# 重构 —— 代码风格规约
+#
+# 这份文件是"逻辑清晰"的落地手段之一：把风格变成可被 dotnet build 检查的规则，
+# 而不是靠人自觉。只把**真正影响可读性**的规则设为 warning（配合
+# Directory.Build.props 的 TreatWarningsAsErrors，warning 即失败），
+# 其余保持 suggestion，避免一上来就淹没在格式告警里。
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+
+[*.{cs,csx}]
+indent_size = 4
+max_line_length = 120
+
+[*.{xml,xaml,csproj,props,targets,editorconfig}]
+indent_size = 2
+
+[*.{json,yml,yaml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+# ───────────────────────── C# 语言风格 ─────────────────────────
+
+[*.cs]
+
+# 命名空间用文件作用域（少一层缩进，diff 更干净）
+csharp_style_namespace_declarations = file_scoped:warning
+
+# 能推断类型时不要显式写类型，但保持建议级（团队习惯差异大，不强推）
+csharp_style_var_for_built_in_types = false:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_style_var_elsewhere = false:suggestion
+
+# 表达式体成员：短小成员用它更清爽
+csharp_style_expression_bodied_methods = when_on_single_line:suggestion
+csharp_style_expression_bodied_properties = true:suggestion
+csharp_style_expression_bodied_accessors = true:suggestion
+
+# 现代化写法
+csharp_style_prefer_pattern_matching = true:suggestion
+csharp_style_prefer_switch_expression = true:suggestion
+csharp_style_prefer_null_check_over_conditional_accessor = true:suggestion
+
+# 禁止把可能为 null 的东西当成非空用（配合 Nullable enable，这是本次重构的重点之一）
+csharp_style_throw_expression = true:suggestion
+csharp_style_conditional_delegate_call = true:suggestion
+
+# using 指令放在命名空间外
+csharp_using_directive_placement = outside_namespace:warning
+
+# 未使用的 using 视为提示，但构建时会由编译器 IDE0005 报出；这里设为 warning
+dotnet_diagnostic.IDE0005.severity = warning
+
+# ───────────────────────── .NET 代码风格 ─────────────────────────
+
+# 明确 this 不写（构造函数与同名参数除外由编译器处理）
+dotnet_style_qualification_for_field = false:suggestion
+dotnet_style_qualification_for_property = false:suggestion
+dotnet_style_qualification_for_method = false:suggestion
+dotnet_style_qualification_for_event = false:suggestion
+
+# 预定义类型用关键字（int 而不是 Int32）
+dotnet_style_predefined_type_for_locals_parameters_members = true:suggestion
+dotnet_style_predefined_type_for_member_access = true:suggestion
+
+# 只读字段尽量 readonly
+dotnet_style_readonly_field = true:warning
+
+# 对象初始化器优先
+dotnet_style_object_initializer = true:suggestion
+dotnet_style_collection_initializer = true:suggestion
+
+# 字符串比较显式传 StringComparison（中文环境下忽略大小写/区域性差异会导致诡异 bug）
+dotnet_diagnostic.CA1310.severity = warning
+dotnet_diagnostic.CA1307.severity = warning
+# 不要用 CultureInfo 相关的隐式转换做数值解析
+dotnet_diagnostic.CA1305.severity = warning
+
+# 空 catch 吞异常是重点防范对象（旧版就吃过"异常被静默吞掉"的亏）
+dotnet_diagnostic.CA1031.severity = warning
+
+# ───────────────────────── 命名 ─────────────────────────
+
+dotnet_naming_rule.private_fields_underscore.severity = warning
+dotnet_naming_rule.private_fields_underscore.symbols = private_fields
+dotnet_naming_rule.private_fields_underscore.style = underscore_camel
+
+dotnet_naming_symbols.private_fields.applicable_kinds = field
+dotnet_naming_symbols.private_fields.applicable_accessibilities = private
+
+dotnet_naming_style.underscore_camel.required_prefix = _
+dotnet_naming_style.underscore_camel.capitalization = camel_case
+
+dotnet_naming_rule.interfaces_start_with_i.severity = warning
+dotnet_naming_rule.interfaces_start_with_i.symbols = interfaces
+dotnet_naming_rule.interfaces_start_with_i.style = i_pascal
+
+dotnet_naming_symbols.interfaces.applicable_kinds = interface
+
+dotnet_naming_style.i_pascal.required_prefix = I
+dotnet_naming_style.i_pascal.capitalization = pascal_case
+
+# ───────────────────────── 测试工程 ─────────────────────────
+
+[tests/**/*.cs]
+# 测试方法名用下划线分段更可读：有效数量_退菜后_应扣减
+dotnet_naming_rule.test_methods.severity = silent

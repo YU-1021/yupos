@@ -149,7 +149,7 @@ CANCELLED→ （终态）
 
 ## 五、阶段清单
 
-### [ ] P0 立项与骨架（0.5 天）—— 环境已就绪，可开工
+### [x] P0 立项与骨架（已完成）
 
 **交付物**
 - .editorconfig（`Warning` 视为错误）；SDK 已装好，无需再动环境
@@ -159,9 +159,10 @@ CANCELLED→ （终态）
 - 旧版参考代码**原样保留**在 `src/`、`shared/`、`scripts/`，作为对照基线
 
 **验收**
-- `dotnet build -warnaserror` 零警告
-- `dotnet test` 空跑通过
-- 分支已推送
+- `dotnet build YuPos.sln -warnaserror`：**0 警告 0 错误**（5 个项目）
+- `dotnet test YuPos.sln -warnaserror`：**9 项通过**
+- 依赖方向守卫测试就位（Domain 不得引界面/数据库/网络）
+- 环境门禁测试就位（GB18030 可用、运行时为 .NET 10、64 位进程）
 
 ### [ ] P1 数据层（2–3 天）
 
@@ -196,7 +197,7 @@ CANCELLED→ （终态）
 
 **交付物**
 - ESC/POS 构造器（初始化 / 汉字模式 / 对齐 / 字号 / 切纸 / 钱箱脉冲）
-- GB18030 编码（`Encoding.GetEncoding(936)`）
+- GB18030 编码：**P0 已铺好** `YuPos.Hardware.Printing.Gb18030`（注册 provider 的坑已填，见 dotnet/README）
 - 四种模板：**顾客小票**（结算后，带价格）/ **出菜单**（按分类分组 + 多份按份拆行 + 无价格）/
   **加菜单**（只列本次新增）/ **厨房单**（首单/加/退，无价格，长菜名不截断）
 - RAW 投递：P/Invoke `winspool.drv`，直连打印机

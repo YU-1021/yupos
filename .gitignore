@@ -22,3 +22,20 @@ cert/*
 !cert/README.md
 config/app.config.local.json
 config/wxpay.local.json
+
+# ── C# 重构（dotnet/ 目录）──
+# 编译中间产物与输出一律不入库
+dotnet/**/bin/
+dotnet/**/obj/
+# 测试与覆盖率产物
+dotnet/**/TestResults/
+dotnet/**/*.coverage
+# 现场数据库夹具：含真实经营数据，只在本机使用，绝不入库
+dotnet/tests/fixtures/*.db
+dotnet/tests/fixtures/*.db-wal
+dotnet/tests/fixtures/*.db-shm
+!dotnet/tests/fixtures/README.md
+# 本地 IDE / 用户设置
+dotnet/**/*.user
+dotnet/**/.vs/
+

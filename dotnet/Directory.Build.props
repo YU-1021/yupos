@@ -1,0 +1,48 @@
+<Project>
+
+  <!--
+    全解决方案统一规约。
+    放在这里而不是每个 csproj 里各写一份：改一处即可影响所有项目，
+    避免"这个项目严、那个项目松"的漂移。
+  -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!--
+      零警告是硬门禁。把警告当错误，避免"先欠着"变成永远欠着 ——
+      旧版 Node 侧就是因为没有这道门禁，才留了一堆只有跑起来才暴露的问题。
+    -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+
+    <!--
+      必须保留完整全球化支持：小票中文要按 GB18030（代码页 936）编码。
+      开了 InvariantGlobalization 会拿不到 936，打印直接出乱码。
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+
+    <!-- 版本与旧版对齐，便于双轨比对与升级路径说明 -->
+    <Version>0.1.2</Version>
+    <Product>大排档收银</Product>
+    <Company>yupos</Company>
+
+    <!-- 确定性输出：同一份源码编译结果可复现，便于比对发布物 -->
+    <Deterministic>true</Deterministic>
+
+    <!-- 分析器开在推荐档，但只报建议，不升级成错误（门禁靠 TreatWarningsAsErrors 的编译警告） -->
+    <AnalysisLevel>latest</AnalysisLevel>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+
+    <!--
+      打开 XML 文档生成：Roslyn 只有在生成文档文件时才会上报 IDE0005（多余的 using），
+      而"清掉没用的 using"是可读性的一部分。
+      同时压掉 CS1591（缺少公共成员注释）—— 我们不需要每个成员都写注释，
+      注释该写在"为什么这么做"的地方，不是形式化的每处都写。
+    -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+</Project>

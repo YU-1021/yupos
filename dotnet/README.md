@@ -1,0 +1,82 @@
+# yupos C# 版（重构中）
+
+这是收银系统的 C# 重构工程。**同一仓库、同一分支（`csharp-rewrite`）、同一个数据库**。
+
+- 工作清单与阶段验收：`../docs/csharp-rewrite-plan.md`
+- 旧版（Node + Electron）代码保留在仓库根目录的 `src/`、`shared/`、`scripts/`，
+  作为**对照基线与回滚参照**，不要删
+
+## 环境要求
+
+| 项 | 版本 | 说明 |
+|---|---|---|
+| .NET SDK | **10.0.x** | `dotnet --version` 必须 >= 10。.NET 8/9 都在 2026-11 到期 |
+| OS | Windows 10 IoT Enterprise LTSC 2021+ | 主流支持到 2027-01，扩展支持到 2032-01 |
+
+`global.json` 已把 SDK 钉在 10.0.403（`rollForward: latestFeature`），
+所以装了更新补丁也不会莫名换大版本。
+
+## 构建与测试
+
+```bash
+cd dotnet
+
+# 构建（警告即错误，这是硬门禁）
+dotnet build YuPos.sln -warnaserror
+
+# 单测
+dotnet test YuPos.sln -warnaserror
+
+# 只跑某一类
+dotnet test YuPos.sln --filter "FullyQualifiedName~Architecture"
+```
+
+**提交前必须两条都绿。** 半成品不提交。
+
+## 目录与依赖方向
+
+```
+dotnet/
+├── YuPos.sln
+├── global.json                  # SDK 版本钉死
+├── Directory.Build.props        # 全解决方案统一规约（Nullable / 警告即错误 / 版本号）
+├── .editorconfig                # 代码风格（可被构建检查）
+├── src/
+│   ├── YuPos.Domain/            # 领域模型 + 业务规则 —— 不依赖任何东西
+│   ├── YuPos.Data/              # SQLite 仓储与迁移 —— 依赖 Domain
+│   ├── YuPos.Hardware/          # 打印/钱箱/秤/客显 抽象与实现 —— 依赖 Domain
+│   └── YuPos.App/               # WPF 界面与启动编排 —— 依赖以上全部
+└── tests/
+    ├── YuPos.Tests/             # xUnit
+    └── fixtures/                # 现场数据库夹具（不入库，见该目录 README）
+```
+
+依赖方向**只能单向**，由 `Architecture/LayerDependencyTests` 守卫：
+
+```
+Domain  ←  Data
+   ↑    ←  Hardware
+   └────── App
+```
+
+## 三条硬规矩
+
+1. **业务规则只允许出现在 `YuPos.Domain`**。
+   旧版把 59 处规则散在 IPC 层，换个入口就绕过规则 —— 这是本次重构要修掉的核心问题。
+2. **订单状态走显式状态机**，不再到处写 `status == "PAID"`。
+3. **明细保持追加式留痕**（`NORMAL`/`ADD`/`VOID`，加菜也能退，不物理删除）。
+   这是旧版二十多个提交踩坑换来的，不要"优化"掉。
+
+## 打印相关的两个坑（已填，别再踩）
+
+1. **GB18030 需要显式注册 provider**：.NET Core 起不再默认提供遗留代码页，
+   `Encoding.GetEncoding(936)` 会抛 `NotSupportedException`。
+   统一走 `YuPos.Hardware.Printing.Gb18030`，不要自己 `GetEncoding`。
+2. **不能开 `InvariantGlobalization`**：开了就拿不到代码页 936，中文小票直接乱码，
+   而且本机单测看不出来（要实机才炸）。`EnvironmentTests` 会拦住这个改动。
+
+## 数据
+
+- 库路径与旧版**完全相同**：`%APPDATA%\yupos\data\yupos.db`
+- **schema 冻结**：一张表、一个字段都不新增或改名。新功能走新迁移，迁移前自动快照
+- 所以"升级"只是换程序、不动数据；出问题卸回旧版，库仍然能读
