@@ -1,6 +1,7 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <ProjectReference Include="..\YuPos.Application\YuPos.Application.csproj" />
     <ProjectReference Include="..\YuPos.Domain\YuPos.Domain.csproj" />
     <ProjectReference Include="..\YuPos.Data\YuPos.Data.csproj" />
     <ProjectReference Include="..\YuPos.Hardware\YuPos.Hardware.csproj" />

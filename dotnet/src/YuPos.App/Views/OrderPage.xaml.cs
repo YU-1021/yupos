@@ -242,10 +242,15 @@ public partial class OrderPage : UserControl
     {
         try
         {
-            _cart.EnsureValidForCheckout();
+            var order = _services.Orders.CreateOrder(
+                _cart,
+                _services.Session.RequireOperatorId(),
+                _services.Settings.App.OrderNoPrefix);
 
-            // 落库编排（开单 + 序号 + 出单）在下一步接上；这里先把校验与界面走通
-            ShowMessage($"已备好 {_cart.TotalQty} 件、合计 {TotalText}（落库在下一步接上）", isError: false);
+            _cart.ClearLinesOnly();
+            RefreshCart();
+
+            ShowMessage($"已开单 {order.OrderNo}（{order.TableNo ?? "打包"}），合计 {Money.ToYuanWithSymbol(order.TotalCent)}", isError: false);
         }
         catch (DomainException ex)
         {

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\YuPos.Domain\YuPos.Domain.csproj" />
+    <ProjectReference Include="..\YuPos.Data\YuPos.Data.csproj" />
+    <ProjectReference Include="..\YuPos.Hardware\YuPos.Hardware.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="YuPos.Tests" />
+  </ItemGroup>
+
+</Project>

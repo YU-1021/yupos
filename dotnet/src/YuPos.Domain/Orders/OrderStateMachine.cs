@@ -72,6 +72,24 @@ public static class OrderStateMachine
                next.Contains(to, StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// 状态的中文显示名。
+    /// </summary>
+    /// <remarks>
+    /// 界面上给收银员看的文案不能出现 <c>PENDING</c> 这种裸英文 ——
+    /// 收银员不该被要求记住内部状态码。放在领域层是为了让
+    /// 界面、日志、报错信息用同一套叫法。
+    /// </remarks>
+    public static string TextOf(string? status) => status switch
+    {
+        OrderStatus.Pending => "待支付",
+        OrderStatus.Paid => "已支付",
+        OrderStatus.Making => "制作中",
+        OrderStatus.Done => "已完成",
+        OrderStatus.Cancelled => "已作废",
+        _ => status ?? string.Empty
+    };
+
     /// <summary>校验迁移是否合法，非法则抛出 <see cref="InvalidOrderTransitionException"/></summary>
     public static void EnsureCanTransition(string from, string to)
     {

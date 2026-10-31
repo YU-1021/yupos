@@ -1,5 +1,6 @@
 using System.IO;
 using Microsoft.Data.Sqlite;
+using YuPos.Application.Orders;
 using YuPos.Data.Repositories;
 using YuPos.Data.Settings;
 using YuPos.Data.Sqlite;
@@ -44,6 +45,7 @@ public sealed class AppServices : IDisposable
             settings.Printer.SimulateDir);
 
         Session = new SessionService(Repositories);
+        Orders = new OrderService(Repositories);
     }
 
     /// <summary>应用设置（与旧版共用 app.config.json）</summary>
@@ -60,6 +62,9 @@ public sealed class AppServices : IDisposable
 
     /// <summary>当前会话（操作员）</summary>
     public SessionService Session { get; }
+
+    /// <summary>订单编排（开单 / 加菜 / 退菜 / 出单 / 结算）</summary>
+    public OrderService Orders { get; }
 
     /// <summary>统一输出目录（诊断 / 备份 / 模拟小票）</summary>
     public string OutputDir { get; }

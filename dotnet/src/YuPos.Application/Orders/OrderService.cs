@@ -1,0 +1,494 @@
+using Microsoft.Data.Sqlite;
+using YuPos.Data.Repositories;
+using YuPos.Domain;
+using YuPos.Domain.Entities;
+using YuPos.Domain.Orders;
+using YuPos.Domain.Runtime;
+
+namespace YuPos.Application.Orders;
+
+/// <summary>订单详情：订单头 + 算好有效数量的明细。</summary>
+public sealed record OrderDetail(Order Order, OrderLineSet Lines);
+
+/// <summary>出单结果。</summary>
+/// <param name="Plan">本次要出的内容（首单 / 加菜 / 退菜）</param>
+/// <param name="MarkedRowIds">已被标记为"已派发"的明细行 id</param>
+public sealed record KitchenDispatchResult(KitchenTicketPlan Plan, IReadOnlyList<long> MarkedRowIds)
+{
+    public bool HasAnything => !Plan.IsEmpty;
+}
+
+/// <summary>
+/// 订单编排：把领域规则、仓储、打印串成一条完整的业务动作。
+///
+/// <para>
+/// <b>为什么单独一层</b>：旧版把这些写在 IPC 处理函数里 ——
+/// 界面上点一下就走一遍，脚本或其它入口想复用就得复制粘贴，
+/// 于是"退菜要不要重算总额"这种规则就会有两份实现，迟早不一致。
+/// 收到这一层之后，界面只负责收集输入与展示结果。
+/// </para>
+///
+/// <para>
+/// <b>每个改动都在一个事务里</b>：明细与订单总额必须一起成功或一起失败。
+/// 中途断电只写了明细、没更新总额，就会出现"明细加起来 100、订单总额 80"，
+/// 这种账最难查（表面上都能读，就是不对）。
+/// </para>
+///
+/// <para>
+/// <b>时间是注入的</b>：测试传固定时间，不依赖"今天是几号" ——
+/// 否则跨日跑测试会得到不同结果（单号流水按营业日分组，跨日就是新的一天）。
+/// </para>
+/// </summary>
+public sealed class OrderService
+{
+    private readonly Repositories _repos;
+    private readonly SqliteConnection _connection;
+    private readonly Func<DateTime> _now;
+
+    public OrderService(Repositories repositories, Func<DateTime>? now = null)
+    {
+        _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
+        _connection = repositories.Connection;
+        _now = now ?? (() => AppTime.Now);
+    }
+
+    // ─────────────────────────── 开单 ───────────────────────────
+
+    /// <summary>
+    /// 用购物车开一张待支付单。
+    /// </summary>
+    /// <param name="cart">购物车（会先校验：不能为空、金额必须大于 0）</param>
+    /// <param name="operatorId">经手人</param>
+    /// <param name="orderNoPrefix">单号前缀（门店自定义）</param>
+    public Order CreateOrder(DraftCart cart, long operatorId, string orderNoPrefix = OrderNumber.DefaultPrefix)
+    {
+        ArgumentNullException.ThrowIfNull(cart);
+        cart.EnsureValidForCheckout();
+
+        var now = _now();
+        var createdAt = AppTime.ToDbText(now);
+
+        using var transaction = _connection.BeginTransaction();
+
+        var orderNo = NextOrderNo(orderNoPrefix, now);
+
+        var order = new Order
+        {
+            OrderNo = orderNo,
+            TableNo = cart.TableNo,
+            PeopleCount = cart.PeopleCount,
+            TotalCent = cart.TotalCent,
+            PaidCent = 0,
+            Status = OrderStatus.Pending,
+            OperatorId = operatorId,
+            Remark = cart.Remark,
+            CreatedAt = createdAt
+        };
+
+        var orderId = _repos.Orders.Insert(order);
+        order.Id = orderId;
+
+        foreach (var row in cart.ToOrderItems())
+        {
+            row.OrderId = orderId;
+            row.CreatedAt = createdAt;
+            row.ChangedBy = operatorId;
+            _repos.OrderItems.Insert(row);
+        }
+
+        transaction.Commit();
+        return order;
+    }
+
+    /// <summary>
+    /// 生成当天的下一个单号。
+    /// </summary>
+    /// <remarks>
+    /// 流水号按**营业日**分组存在 <c>order_seq</c> 表里，与旧版一致。
+    /// 不用"查当天最大单号 +1"：并发或补录时会撞号，
+    /// 而单号是顾客与账目的唯一凭据，不能重复。
+    /// </remarks>
+    private string NextOrderNo(string prefix, DateTime now)
+    {
+        var bizDate = AppTime.ToBizDate(now);
+        var existing = _repos.OrderSeqs.GetByKey(bizDate);
+        var next = (existing?.Seq ?? 0) + 1;
+
+        var row = new OrderSeq { BizDate = bizDate, Seq = next };
+        if (existing is null)
+        {
+            _repos.OrderSeqs.Insert(row);
+        }
+        else
+        {
+            _repos.OrderSeqs.Update(row, bizDate);
+        }
+
+        return OrderNumber.Build(AppTime.ToCompactDate(now), (int)next, prefix);
+    }
+
+    // ─────────────────────────── 查询 ───────────────────────────
+
+    /// <summary>取订单详情（明细已算好有效数量）</summary>
+    public OrderDetail? GetDetail(long orderId)
+    {
+        var order = _repos.Orders.GetByKey(orderId);
+        if (order is null)
+        {
+            return null;
+        }
+
+        return new OrderDetail(order, OrderLineCalculator.Decorate(_repos.OrderItems.ListByOrder(orderId)));
+    }
+
+    /// <summary>取订单详情；不存在则抛异常（写操作用它，避免空引用）</summary>
+    private OrderDetail RequireDetail(long orderId) =>
+        GetDetail(orderId) ?? throw new DomainNotFoundException($"订单 {orderId} 不存在");
+
+    /// <summary>当前未结账的挂单（按桌号筛选用）</summary>
+    public IReadOnlyList<Order> ListPending(string? tableNo = null) => _repos.Orders.ListPending(tableNo);
+
+    // ─────────────────────────── 加菜 ───────────────────────────
+
+    /// <summary>
+    /// 给已存在的订单加菜。
+    /// </summary>
+    /// <remarks>
+    /// 加菜记成 <c>ADD</c> 行而不是改原行的数量 ——
+    /// 客人第二次点的与第一次点的是两件事，厨房要分别出单、
+    /// 退菜时也要能只退掉后加的那份。这是旧版踩过坑之后定下的模型。
+    /// </remarks>
+    public Order AddDishes(long orderId, DraftCart additions, long operatorId)
+    {
+        ArgumentNullException.ThrowIfNull(additions);
+
+        if (additions.IsEmpty)
+        {
+            throw new DomainValidationException("没有要加的菜");
+        }
+
+        var detail = RequireDetail(orderId);
+        OrderStateMachine.EnsureEditable(detail.Order);
+
+        var now = _now();
+        var changedAt = AppTime.ToDbText(now);
+
+        using var transaction = _connection.BeginTransaction();
+
+        foreach (var line in additions.Lines)
+        {
+            _repos.OrderItems.Insert(new OrderItem
+            {
+                OrderId = orderId,
+                DishId = line.DishId,
+                DishName = line.DishName,
+                CategoryName = line.CategoryName,
+                PriceCent = line.PriceCent,
+                // 加菜行的 qty 与 amount 留 0：有效数量只看 change_qty，
+                // 否则同一份菜会被算两次（一次通过 qty、一次通过 change_qty）
+                Qty = 0,
+                AmountCent = 0,
+                Remark = line.Remark,
+                PrintKitchen = line.PrintKitchen,
+                KitchenPrinterId = line.Dish?.KitchenPrinterId,
+                IsCustom = line.IsCustom,
+                ChangeType = ItemChangeType.Add,
+                ChangeQty = line.Qty,
+                Seq = line.IsCustom ? -1 : 0,
+                ChangePrinted = false,
+                ChangedBy = operatorId,
+                ChangedAt = changedAt,
+                CreatedAt = changedAt
+            });
+        }
+
+        var total = RecomputeTotals(orderId, operatorId, changedAt);
+        transaction.Commit();
+
+        return total;
+    }
+
+    // ─────────────────────────── 退菜 ───────────────────────────
+
+    /// <summary>
+    /// 退菜：写一条 <c>VOID</c> 留痕行指向被退的那行。
+    /// </summary>
+    /// <param name="orderId">订单</param>
+    /// <param name="itemId">被退的明细行 id（可以是原始行，也可以是加菜行）</param>
+    /// <param name="qty">退几份；为空表示全退</param>
+    /// <param name="operatorId">经手人</param>
+    public Order VoidItem(long orderId, long itemId, long? qty, long operatorId)
+    {
+        var detail = RequireDetail(orderId);
+        OrderStateMachine.EnsureEditable(detail.Order);
+
+        var line = ItemChangeRules.RequireLine(detail.Lines, itemId);
+
+        // 规则层负责"能退几份 / 不能退退菜留痕"这些判断，编排层不重复实现
+        var voidQty = ItemChangeRules.ValidateVoid(new VoidRequest(line, qty));
+
+        var now = _now();
+        var changedAt = AppTime.ToDbText(now);
+
+        using var transaction = _connection.BeginTransaction();
+
+        _repos.OrderItems.Insert(new OrderItem
+        {
+            OrderId = orderId,
+            DishId = line.Item.DishId,
+            DishName = line.DishName,
+            CategoryName = line.CategoryName,
+            PriceCent = line.PriceCent,
+            Qty = 0,
+            AmountCent = 0,
+            Remark = line.Remark,
+            // 退菜也要通知厨房（停做），所以沿用原行的厨房标记
+            PrintKitchen = line.PrintKitchen,
+            KitchenPrinterId = line.KitchenPrinterId,
+            IsCustom = line.IsCustom,
+            ChangeType = ItemChangeType.Void,
+            ChangeQty = voidQty,
+            RefItemId = itemId,
+            Seq = 0,
+            ChangePrinted = false,
+            ChangedBy = operatorId,
+            ChangedAt = changedAt,
+            CreatedAt = changedAt
+        });
+
+        var total = RecomputeTotals(orderId, operatorId, changedAt);
+        transaction.Commit();
+
+        return total;
+    }
+
+    /// <summary>
+    /// 撤销一次退菜（客人又反悔说"这道还是要"）。
+    /// </summary>
+    /// <remarks>
+    /// 直接删掉那条退菜留痕行，而不是再记一条"反撤销" ——
+    /// 留痕是为了让厨房知道"退了"，撤销等于那次通知从未发生。
+    /// 再记一条会让明细越滚越长且语义含混。
+    /// </remarks>
+    public Order UndoVoid(long orderId, long voidRowId, long operatorId)
+    {
+        var detail = RequireDetail(orderId);
+        OrderStateMachine.EnsureEditable(detail.Order);
+
+        var voidRow = ItemChangeRules.RequireVoidRow(detail.Lines, voidRowId);
+        var now = _now();
+        var changedAt = AppTime.ToDbText(now);
+
+        using var transaction = _connection.BeginTransaction();
+
+        _repos.OrderItems.Delete(voidRow.Id);
+        var total = RecomputeTotals(orderId, operatorId, changedAt);
+        transaction.Commit();
+
+        return total;
+    }
+
+    // ─────────────────────────── 出单 ───────────────────────────
+
+    /// <summary>
+    /// 规划本次要送厨房的内容（不改数据）。
+    /// </summary>
+    /// <remarks>
+    /// 只返回计划，不动 <c>printed_qty</c>。真正标记放在
+    /// <see cref="MarkKitchenDispatched"/> 里 ——
+    /// 因为"已派发"要**先投递再标记**：先标记后投递的话，
+    /// 打印机卡纸就会永久丢掉这张单（标记说已出、实际没出）。
+    /// </remarks>
+    public KitchenTicketPlan PlanKitchen(long orderId) =>
+        KitchenTicketPlanner.Plan(RequireDetail(orderId).Lines);
+
+    /// <summary>
+    /// 标记这些明细行已派发到厨房。
+    /// </summary>
+    /// <remarks>
+    /// <b>无论打印成功与否都要标记</b>（与旧版一致）：
+    /// 打印机没纸时若不算已派发，收银员每点一次"出单"都会重打一遍，
+    /// 厨房会收到好几张同样的单。宁可漏一张让人工补，
+    /// 也不要重复轰炸厨房 —— 这个取舍是刻意的。
+    /// </remarks>
+    public int MarkKitchenDispatched(long orderId, IReadOnlyList<long> rowIds, long? ticketId = null)
+    {
+        ArgumentNullException.ThrowIfNull(rowIds);
+
+        if (rowIds.Count == 0)
+        {
+            return 0;
+        }
+
+        var detail = RequireDetail(orderId);
+
+        using var transaction = _connection.BeginTransaction();
+
+        var affected = 0;
+        foreach (var line in detail.Lines.Lines.Where(l => rowIds.Contains(l.Id)))
+        {
+            var item = line.Item;
+
+            if (item.ChangeType == ItemChangeType.Void)
+            {
+                // 退菜行标记"已通知厨房停做"
+                item.ChangePrinted = true;
+                item.PrintedTicketId = ticketId;
+            }
+            else
+            {
+                // 原始行与加菜行记已派发份数
+                item.PrintedQty = item.ChangeType == ItemChangeType.Add
+                    ? item.ChangeQty
+                    : Math.Max(item.PrintedQty, line.EffectiveQty + line.VoidedQty);
+                item.PrintedTicketId = ticketId;
+                item.ChangePrinted = true;
+            }
+
+            _repos.OrderItems.Update(item, item.Id);
+            affected++;
+        }
+
+        transaction.Commit();
+        return affected;
+    }
+
+    // ─────────────────────────── 结算 / 作废 ───────────────────────────
+
+    /// <summary>
+    /// 现金结算。
+    /// </summary>
+    /// <param name="orderId">订单</param>
+    /// <param name="operatorId">收款人</param>
+    /// <remarks>
+    /// 只处理现金；微信付款码走收款编排（P6），成功后调用
+    /// <see cref="MarkPaid"/>，这条路径是共用的。
+    /// </remarks>
+    public Order CheckoutCash(long orderId, long operatorId)
+    {
+        var detail = RequireDetail(orderId);
+
+        if (detail.Order.TotalCent <= 0)
+        {
+            throw new DomainValidationException("订单金额为 0，无法结算");
+        }
+
+        var now = _now();
+        var paidAt = AppTime.ToDbText(now);
+
+        using var transaction = _connection.BeginTransaction();
+
+        var order = MarkPaid(orderId, PaymentMethod.Cash, detail.Order.TotalCent, operatorId, paidAt);
+
+        // pay_no 是 NOT NULL + UNIQUE 的本地支付流水号。
+        // 早先漏写它 → 第二次收款就撞唯一约束（SQLite Error 19），
+        // 而且报错发生在收款路径上，属于"钱已收、流水写不进"的严重问题。
+        // 这个缺陷是单元测试抓出来的。
+        var payNo = PayNumbers.Next(_now(), candidate =>
+            _repos.PayTransactions.All().Any(t => string.Equals(t.PayNo, candidate, StringComparison.Ordinal)));
+
+        _repos.PayTransactions.Insert(new PayTransaction
+        {
+            OrderId = orderId,
+            PayNo = payNo,
+            Method = PaymentMethod.Cash,
+            AmountCent = detail.Order.TotalCent,
+            Status = PayStatus.Success,
+            OperatorId = operatorId,
+            ConfirmedBy = operatorId,
+            CreatedAt = paidAt,
+            FinishedAt = paidAt
+        });
+
+        transaction.Commit();
+        return order;
+    }
+
+    /// <summary>
+    /// 把订单标记为已支付（现金与微信共用）。
+    /// </summary>
+    private Order MarkPaid(long orderId, string payMethod, long amountCent, long operatorId, string paidAt)
+    {
+        var order = _repos.Orders.GetByKey(orderId)
+            ?? throw new DomainNotFoundException($"订单 {orderId} 不存在");
+
+        // **必须先显式判断"订单还是待支付"**，不能只靠 EnsureCanTransition：
+        // 状态机为了支持幂等保存，把"同状态迁移"视为合法，
+        // 于是 PAID → PAID 会被放行 —— 结果是**已支付的订单能再收一次款**，
+        // 多写一条支付流水。这是资金安全问题，单元测试抓出来的。
+        // "能不能收款"是业务前置条件，不是通用的状态迁移。
+        if (!string.Equals(order.Status, OrderStatus.Pending, StringComparison.Ordinal))
+        {
+            throw new DomainStateException(
+                $"订单当前是「{OrderStateMachine.TextOf(order.Status)}」，不能再次收款");
+        }
+
+        OrderStateMachine.EnsureCanTransition(order.Status, OrderStatus.Paid);
+
+        order.Status = OrderStatus.Paid;
+        order.PayMethod = payMethod;
+        order.PaidCent = amountCent;
+        order.PaidAt = paidAt;
+        order.ConfirmedBy = operatorId;
+        order.UpdatedAt = paidAt;
+
+        _repos.Orders.Update(order, orderId);
+        return order;
+    }
+
+    /// <summary>作废订单（必须填原因）</summary>
+    public Order Cancel(long orderId, string reason, long operatorId)
+    {
+        var detail = RequireDetail(orderId);
+        var validReason = ItemChangeRules.ValidateCancelReason(reason);
+
+        // 同样的道理：状态机允许"同状态迁移"，所以必须显式拦住重复作废 ——
+        // 否则第二次作废会把第一次的原因覆盖掉，事后查不清是谁为什么撤的单。
+        if (OrderStateMachine.IsTerminal(detail.Order.Status))
+        {
+            throw new DomainStateException(
+                $"订单已是「{OrderStateMachine.TextOf(detail.Order.Status)}」，不能重复作废");
+        }
+
+        OrderStateMachine.EnsureCanTransition(detail.Order.Status, OrderStatus.Cancelled);
+
+        var order = detail.Order;
+        var now = AppTime.ToDbText(_now());
+
+        order.Status = OrderStatus.Cancelled;
+        order.CancelReason = validReason;
+        order.CancelledAt = now;
+        order.ConfirmedBy = operatorId;
+        order.UpdatedAt = now;
+
+        _repos.Orders.Update(order, orderId);
+        return order;
+    }
+
+    // ─────────────────────────── 内部 ───────────────────────────
+
+    /// <summary>
+    /// 按当前明细重算订单总额并写回。
+    /// </summary>
+    /// <remarks>
+    /// 每次改单都**整单重算**，而不是"在旧总额上加减" ——
+    /// 增量更新一旦有一次算错，误差会一直累积且无人发现；
+    /// 整单重算的代价只是多读一次明细，换来的是随时可以从明细复原总额。
+    /// </remarks>
+    private Order RecomputeTotals(long orderId, long operatorId, string updatedAt)
+    {
+        var rows = _repos.OrderItems.ListByOrder(orderId);
+        var set = OrderLineCalculator.Decorate(rows);
+        var total = set.Effective.Sum(l => l.EffectiveAmountCent);
+
+        var order = _repos.Orders.GetByKey(orderId)
+            ?? throw new DomainNotFoundException($"订单 {orderId} 不存在");
+
+        order.TotalCent = total;
+        order.UpdatedAt = updatedAt;
+        order.ConfirmedBy ??= operatorId;
+
+        _repos.Orders.Update(order, orderId);
+        return order;
+    }
+}

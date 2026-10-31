@@ -83,6 +83,77 @@ public class LayerDependencyTests
             name => name.StartsWith("YuPos.", StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// 编排层不得引用界面。
+    /// </summary>
+    /// <remarks>
+    /// <b>这条最要紧</b>：编排层（开单 / 退菜 / 出单 / 结算）之所以要独立成一层，
+    /// 就是为了能被单元测试直接跑。一旦它引用了 WPF，
+    /// 测试就得起窗口才能跑业务逻辑，那这层就白分了。
+    /// </remarks>
+    [Fact]
+    public void Application_不得引用界面()
+    {
+        var referenced = ReferencedAssemblyNames("YuPos.Application");
+
+        var violations = referenced
+            .Where(name => UiAssemblies.Contains(name, StringComparer.OrdinalIgnoreCase))
+            .ToArray();
+
+        Assert.True(
+            violations.Length == 0,
+            $"YuPos.Application 不允许引用：{string.Join(", ", violations)}。" +
+            "编排层必须能脱离界面被单测直接调用。");
+    }
+
+    /// <summary>编排层只能向下依赖（领域 / 数据 / 硬件），不得引用外壳项目。</summary>
+    [Fact]
+    public void Application_不得引用外壳项目()
+    {
+        var referenced = ReferencedAssemblyNames("YuPos.Application");
+
+        Assert.DoesNotContain(referenced, name => name.Equals("YuPos.App", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// 编排层必须真的用到领域与数据 —— 否则它没法把规则与仓储串起来。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 这条是"正向"断言：与上面几条相反，这里确认依赖确实存在，
+    /// 免得某次误删引用只在运行期才炸。
+    /// </para>
+    /// <para>
+    /// <b>刻意不要求引用 YuPos.Hardware</b>：编译器会把"没被使用的引用"从程序集元数据里剔除，
+    /// 而编排层目前还没有打印逻辑（打印编排在后续阶段接上）。
+    /// 断言一个尚未使用的引用会让测试因为"编译器优化"而红，那是假问题。
+    /// Hardware 一旦被真正用到，这条自然就不需要了。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void Application_必须引用领域与数据()
+    {
+        var referenced = ReferencedAssemblyNames("YuPos.Application");
+
+        foreach (var required in new[] { "YuPos.Domain", "YuPos.Data" })
+        {
+            Assert.True(
+                referenced.Contains(required, StringComparer.OrdinalIgnoreCase),
+                $"YuPos.Application 应引用 {required}（编排层负责把领域规则与仓储串起来）");
+        }
+    }
+
+    /// <summary>硬件层不得引用编排层（打印只管字节，不管业务流程）</summary>
+    [Fact]
+    public void Hardware_不得引用编排层()
+    {
+        var referenced = ReferencedAssemblyNames("YuPos.Hardware");
+
+        Assert.DoesNotContain(
+            referenced,
+            name => name.Equals("YuPos.Application", StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string[] ReferencedAssemblyNames(string assemblySimpleName)
     {
         var assembly = Assembly.Load(assemblySimpleName);

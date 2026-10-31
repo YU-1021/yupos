@@ -17,7 +17,7 @@ namespace YuPos.App;
 /// 收银机上"打不开"必须一眼看出为什么，不能让人对着黑屏猜。
 /// </para>
 /// </summary>
-public partial class App : Application
+public partial class App : System.Windows.Application
 {
     private AppServices? _services;
 
