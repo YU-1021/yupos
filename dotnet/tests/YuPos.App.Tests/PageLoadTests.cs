@@ -57,65 +57,21 @@ public class PageLoadTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    /// <summary>在 STA 线程上跑一段代码并把异常带回（xUnit 的工作线程是 MTA）</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage(
-        "Design",
-        "CA1031:Do not catch general exception types",
-        Justification = "本方法就是要在工作线程上兜住任意异常并带回主线程断言；" +
-                        "漏掉某类异常会让测试假通过，那才是真正的问题。")]
-    private static void RunSta(Action action)
-    {
-        Exception? captured = null;
-
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                captured = ex;
-            }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        if (captured is not null)
-        {
-            throw new InvalidOperationException($"在 STA 线程上执行失败：{captured.Message}", captured);
-        }
-    }
-
     /// <summary>
-    /// 准备好 WPF 应用资源（页面里的 <c>{StaticResource ...}</c> 要靠它解析）。
+    /// 在共享的 WPF 测试宿主上执行（STA + 单一 Application）。
+    /// 见 <see cref="WpfTestHost"/> 里对这两条 WPF 硬性约束的说明。
     /// </summary>
-    private static void EnsureApplicationResources()
+    internal static void RunSta(Action action) => WpfTestHost.Run(action);
+
+    /// <summary>资源由 <see cref="WpfTestHost"/> 在启动 UI 线程时合并好，这里无需再做</summary>
+    internal static void EnsureApplicationResources()
     {
-        if (System.Windows.Application.Current is null)
-        {
-            _ = new System.Windows.Application();
-        }
-
-        var resources = System.Windows.Application.Current!.Resources;
-
-        if (resources.MergedDictionaries.Count > 0)
-        {
-            return;
-        }
-
-        foreach (var name in new[] { "Tokens", "Controls", "Shell" })
-        {
-            resources.MergedDictionaries.Add(new ResourceDictionary
-            {
-                Source = new Uri($"pack://application:,,,/YuPos.App;component/Themes/{name}.xaml", UriKind.Absolute)
-            });
-        }
+        // 故意留空：宿主已经装好 Application 与 AppTheme。
+        // 保留这个方法名是为了让调用点的意图清晰（"确保资源就绪"）。
     }
-
     /// <summary>建一个带基础数据的临时库并装配服务</summary>
+    internal AppServices CreateServicesForTest() => CreateServices();
+
     private AppServices CreateServices()
     {
         using (var connection = SqliteDatabaseFactory.OpenReadWrite(_dbFile))
@@ -190,8 +146,7 @@ public class PageLoadTests : IDisposable
                 (AppPages.Menu, s => new PlaceholderPage("菜单管理")),
                 (AppPages.Printers, s => new PlaceholderPage("打印机设置")),
                 (AppPages.Settings, s => new PlaceholderPage("系统设置")),
-                (AppPages.Dashboard, s => new PlaceholderPage("自检面板")),
-                ("style-gallery", _ => new StyleGalleryPage())
+                (AppPages.Dashboard, s => new PlaceholderPage("自检面板"))
             };
 
             var failures = new List<string>();

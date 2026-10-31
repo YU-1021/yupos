@@ -1,7 +1,5 @@
-using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using YuPos.App.Input;
 using YuPos.App.Services;
 using YuPos.App.Views;
@@ -14,8 +12,14 @@ namespace YuPos.App;
 ///
 /// <para>
 /// 页面切换用最直白的做法（按需 new 一个 UserControl 放进 ContentControl），
-/// 不引入 MVVM 框架：九个页面、每个页面状态都不复杂，
-/// 引进框架带来的间接层反而让"这个按钮到底连到哪"更难查。
+/// 不引入 MVVM 框架：页面不多、状态都不复杂，
+/// 引进框架的间接层反而让"这个按钮到底连到哪"更难查。
+/// </para>
+///
+/// <para>
+/// 顶栏文字直接写进具名控件，不走数据绑定 ——
+/// 这些值只在"登录状态变化/切页"时更新，用绑定反而多一层
+/// "改了属性忘了通知"的风险。
 /// </para>
 ///
 /// <para>
@@ -23,11 +27,12 @@ namespace YuPos.App;
 /// 没登录就能开单会让事后追责断链。
 /// </para>
 /// </summary>
-public partial class MainWindow : Window, INotifyPropertyChanged
+public partial class MainWindow : Window
 {
     private readonly AppServices _services;
     private readonly ShortcutRouter _shortcuts = new();
     private readonly Dictionary<string, Func<UserControl>> _pageFactories = new(StringComparer.Ordinal);
+    private readonly LoginPage _loginPage;
 
     private string _currentPageKey = AppPages.DefaultPage;
     private UserControl? _currentPage;
@@ -37,54 +42,25 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _services = services ?? throw new ArgumentNullException(nameof(services));
 
         InitializeComponent();
-        DataContext = this;
 
         _pageFactories[AppPages.Order] = () => new OrderPage(_services);
         _pageFactories[AppPages.Cashier] = () => new CashierPage(_services);
 
         NavList.ItemsSource = AppPages.NavItems;
 
-        LoginGate.Attach(_services);
+        _loginPage = new LoginPage(_services);
+        _loginPage.SignedIn += OnSignedIn;
+        LoginHost.Content = _loginPage;
+
         _services.Session.Changed += OnSessionChanged;
-        LoginGate.SignedIn += OnSignedIn;
 
         RefreshChrome();
         ShowDefaultPage();
     }
 
-    public event PropertyChangedEventHandler? PropertyChanged;
+    // ─────────────────────── 页面切换 ───────────────────────
 
-    // ─────────────────────── 顶栏绑定 ───────────────────────
-
-    public string ShopName => _services.Settings.App.ShopName;
-
-    public string MachineText => $"机器号 {_services.Settings.App.MachineNo}";
-
-    public string OperatorText => _services.Session.IsSignedIn
-        ? $"操作员 {_services.Session.DisplayName}"
-        : "未登录";
-
-    public string CurrentPageTitle => AppPages.Find(_currentPageKey)?.Title ?? string.Empty;
-
-    public bool IsSimulating => _services.IsSimulating;
-
-    public string ModeText => IsSimulating ? "模拟模式（不会真实扣款与打印）" : "生产模式";
-
-    public string ModeTagText => IsSimulating ? "模拟模式" : "生产模式";
-
-    public Brush ModeDotBrush => (Brush)FindResource(IsSimulating ? "Brush.DotDev" : "Brush.DotOn");
-
-    public Brush ModeTagBrush => (Brush)FindResource(IsSimulating ? "Brush.WarnDim" : "Brush.SuccessDim");
-
-    public Brush ModeTagTextBrush => (Brush)FindResource(IsSimulating ? "Brush.Warn" : "Brush.Success");
-
-    public Visibility SignOutVisibility => _services.Session.IsSignedIn ? Visibility.Visible : Visibility.Collapsed;
-
-    public Visibility LoginVisibility => _services.Session.IsSignedIn ? Visibility.Collapsed : Visibility.Visible;
-
-    public Visibility ContentVisibility => _services.Session.IsSignedIn ? Visibility.Visible : Visibility.Collapsed;
-
-    /// <summary>页面切换（供登录后自动进入默认页、以及导航点击调用）</summary>
+    /// <summary>切到某个页面</summary>
     public void Navigate(string pageKey)
     {
         if (AppPages.Find(pageKey) is null)
@@ -94,20 +70,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         _currentPageKey = pageKey;
 
-        if (_pageFactories.TryGetValue(pageKey, out var factory))
-        {
-            _currentPage = factory();
-        }
-        else
-        {
+        _currentPage = _pageFactories.TryGetValue(pageKey, out var factory)
+            ? factory()
             // 尚未实现的页面给出明确占位，而不是空白 ——
             // 空白会让人以为"点坏了"，占位能说明"还没做"。
-            _currentPage = new PlaceholderPage(AppPages.Find(pageKey)!.Value.Title);
-        }
+            : new PlaceholderPage(AppPages.Find(pageKey)!.Value.Title);
 
         PageHost.Content = _currentPage;
 
-        // 导航高亮跟随（自检面板等被跳过时不强改选中项，避免高亮与实际不符）
+        // 导航高亮跟随（隐藏页不强改选中项，避免高亮与实际不符）
         var target = AppPages.NavItems.FirstOrDefault(p => p.Key == pageKey);
         if (target.Title is not null && !Equals(NavList.SelectedItem, target))
         {
@@ -127,6 +98,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
+    // ─────────────────────── 登录状态 ───────────────────────
+
     private void OnSessionChanged()
     {
         RefreshChrome();
@@ -141,7 +114,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         RefreshChrome();
         ShowDefaultPage();
-        LoginGate.Reset();
+        _loginPage.Reset();
     }
 
     private void OnSignOut(object sender, RoutedEventArgs e)
@@ -149,33 +122,38 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _services.Session.SignOut();
         _currentPage = null;
         PageHost.Content = null;
+        RefreshChrome();
     }
+
+    // ─────────────────────── 顶栏 ───────────────────────
 
     private void RefreshChrome()
     {
-        OnPropertyChanged(nameof(ShopName));
-        OnPropertyChanged(nameof(MachineText));
-        OnPropertyChanged(nameof(OperatorText));
-        OnPropertyChanged(nameof(CurrentPageTitle));
-        OnPropertyChanged(nameof(ModeText));
-        OnPropertyChanged(nameof(ModeTagText));
-        OnPropertyChanged(nameof(ModeDotBrush));
-        OnPropertyChanged(nameof(ModeTagBrush));
-        OnPropertyChanged(nameof(ModeTagTextBrush));
-        OnPropertyChanged(nameof(SignOutVisibility));
-        OnPropertyChanged(nameof(LoginVisibility));
-        OnPropertyChanged(nameof(ContentVisibility));
+        var signedIn = _services.Session.IsSignedIn;
+        var simulating = _services.IsSimulating;
+
+        ShopNameText.Text = _services.Settings.App.ShopName;
+        PageTitleText.Text = AppPages.Find(_currentPageKey)?.Title ?? string.Empty;
+        MachineText.Text = $"机器号 {_services.Settings.App.MachineNo}";
+        OperatorText.Text = signedIn ? $"操作员 {_services.Session.DisplayName}" : "未登录";
+
+        // 模式用文字 + 颜色，不用自定义徽标控件（保持原生）
+        ModeText.Text = simulating ? "模拟模式（不会真实扣款与打印）" : "生产模式";
+        ModeText.Foreground = (System.Windows.Media.Brush)FindResource(simulating ? "Danger" : "Ok");
+
+        SignOutButton.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
+        LoginGate.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
+        PageHost.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void OnPropertyChanged(string name) =>
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    // ─────────────────────── 快捷键 ───────────────────────
 
     /// <summary>
     /// 挂上快捷键。
     /// </summary>
     /// <remarks>
     /// 只注册当前窗口能处理的动作；没有对应命令的动作会被 <see cref="ShortcutRouter"/>
-    /// 跳过（不同页面能做的事不一样），不用为每个页面重新挂一遍。
+    /// 跳过（不同页面能做的事不一样），不必为每个页面重新挂一遍。
     /// </remarks>
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -192,6 +170,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     protected override void OnClosed(EventArgs e)
     {
         _services.Session.Changed -= OnSessionChanged;
+        _loginPage.SignedIn -= OnSignedIn;
         base.OnClosed(e);
     }
 }

@@ -11,26 +11,12 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <!--
-                    合并顺序有讲究：令牌必须先于控件样式加载，
-                    因为 Controls.xaml 里用 StaticResource 引用了令牌。
-                    反过来的话会在启动时抛"找不到资源"。
+                    极简主题：只有 Setter，没有自定义 ControlTemplate。
+                    控件的模板（外观、悬停、DPI 自适应）全部交给系统默认实现 ——
+                    这是"不错位、能适配"的最稳做法。
                 -->
-                <ResourceDictionary Source="Themes/Tokens.xaml" />
-                <ResourceDictionary Source="Themes/Controls.xaml" />
-                <ResourceDictionary Source="Themes/Shell.xaml" />
+                <ResourceDictionary Source="Themes/AppTheme.xaml" />
             </ResourceDictionary.MergedDictionaries>
-
-            <!--
-                默认样式（不带 x:Key 的隐式样式）：让页面里直接写 <Button/> 就有统一外观，
-                不必每处都写 Style="{StaticResource ...}"。
-                旧版是靠全局 CSS 达到同样效果的。
-            -->
-            <Style BasedOn="{StaticResource Button.Default}" TargetType="Button" />
-            <Style BasedOn="{StaticResource Field.TextBox}" TargetType="TextBox" />
-            <Style BasedOn="{StaticResource Field.PasswordBox}" TargetType="PasswordBox" />
-            <Style BasedOn="{StaticResource Field.ComboBox}" TargetType="ComboBox" />
-            <Style BasedOn="{StaticResource Field.CheckBox}" TargetType="CheckBox" />
-            <Style BasedOn="{StaticResource Grid.Table}" TargetType="DataGrid" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

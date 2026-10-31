@@ -15,13 +15,7 @@ public partial class PlaceholderPage : UserControl
     {
         InitializeComponent();
 
-        Title = title;
-        Message = $"「{title}」还没做";
-
-        DataContext = this;
+        TitleText.Text = title;
+        MessageText.Text = $"「{title}」还没做";
     }
-
-    public string Title { get; }
-
-    public string Message { get; }
 }

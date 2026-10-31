@@ -32,6 +32,13 @@ public partial class LoginPage : UserControl
         InitializeComponent();
     }
 
+    /// <summary>带服务的构造（外壳用这个）</summary>
+    public LoginPage(AppServices services)
+        : this()
+    {
+        Attach(services);
+    }
+
     /// <summary>登录成功（外壳据此切到默认页）</summary>
     public event Action? SignedIn;
 
@@ -41,6 +48,7 @@ public partial class LoginPage : UserControl
         ArgumentNullException.ThrowIfNull(services);
 
         _services = services;
+        ShopNameText.Text = services.Settings.App.ShopName;
         Reload();
     }
 
@@ -123,16 +131,16 @@ public partial class LoginPage : UserControl
     private void ShowError(string message)
     {
         ErrorText.Text = message;
-        ErrorNote.Visibility = Visibility.Visible;
+        ErrorText.Visibility = Visibility.Visible;
     }
 
-    private void HideError() => ErrorNote.Visibility = Visibility.Collapsed;
+    private void HideError() => ErrorText.Visibility = Visibility.Collapsed;
 
     /// <summary>登录页展示用的操作员视图</summary>
     public sealed record OperatorView(long Id, string Name, string RoleText, bool HasPassword);
 }
 
-/// <summary>操作员角色的显示名（与旧版一致的叫法）</summary>
+/// <summary>操作员角色的显示名</summary>
 internal static class OperatorRoleText
 {
     public static string Of(string? role) => role switch

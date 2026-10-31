@@ -4,80 +4,68 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!--
-        ══════════════ 登录门 ══════════════
+        登录门：选操作员 → 需要口令就输口令 → 进入。
 
-        选操作员 → 需要口令就输口令 → 进入工作区。
-        没有设口令的操作员可以一键进入（单店常见，也与旧版一致）。
-
-        为什么必须登录：单据要记经手人（order.operator_id / confirmed_by），
-        没登录就开单会让事后追责断链。
+        用原生 StackPanel 居中，给 MinWidth/MaxWidth 而不是写死 Width ——
+        写死宽度在高 DPI 下会把中文截掉。
     -->
-    <Grid Background="{StaticResource Brush.Bg}">
-        <Border
+    <Grid>
+        <StackPanel
+            MinWidth="320"
+            MaxWidth="420"
             HorizontalAlignment="Center"
-            VerticalAlignment="Center"
-            Style="{StaticResource Login.Card}">
-            <StackPanel>
-                <TextBlock
-                    FontSize="{StaticResource Fs.Xl}"
-                    FontWeight="SemiBold"
-                    Text="{Binding ShopName}" />
-                <TextBlock
-                    Margin="{StaticResource Sp.Bottom.4}"
-                    Style="{StaticResource Text.Caption}"
-                    Text="请选择操作员" />
+            VerticalAlignment="Center">
+            <TextBlock
+                x:Name="ShopNameText"
+                HorizontalAlignment="Center"
+                Style="{StaticResource Title}" />
+            <TextBlock
+                Margin="0,0,0,8"
+                HorizontalAlignment="Center"
+                Style="{StaticResource Caption}"
+                Text="请选择操作员" />
 
-                <ListBox
-                    x:Name="OperatorList"
-                    Background="Transparent"
-                    BorderThickness="0"
-                    ItemContainerStyle="{StaticResource Login.OperatorItem}"
-                    MaxHeight="240"
-                    SelectionChanged="OnOperatorChanged">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid>
-                                <TextBlock
-                                    FontSize="{StaticResource Fs.Md}"
-                                    Text="{Binding Name}" />
-                                <TextBlock
-                                    HorizontalAlignment="Right"
-                                    Style="{StaticResource Text.Caption}"
-                                    Text="{Binding RoleText}" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
+            <ListBox
+                x:Name="OperatorList"
+                MaxHeight="240"
+                SelectionChanged="OnOperatorChanged">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel Margin="2,4">
+                            <TextBlock
+                                DockPanel.Dock="Right"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource Muted}"
+                                Text="{Binding RoleText}" />
+                            <TextBlock VerticalAlignment="Center" Text="{Binding Name}" />
+                        </DockPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
 
-                <!--  口令区：只有选中的操作员设了口令才显示  -->
-                <StackPanel
-                    x:Name="PasswordArea"
-                    Margin="{StaticResource Sp.Top.3}"
-                    Visibility="Collapsed">
-                    <TextBlock Style="{StaticResource Field.Label}" Text="口令" />
-                    <PasswordBox x:Name="PasswordInput" PasswordChanged="OnPasswordChanged" />
-                </StackPanel>
-
-                <!--  错误提示  -->
-                <Border
-                    x:Name="ErrorNote"
-                    Margin="{StaticResource Sp.Top.3}"
-                    Style="{StaticResource Note.Err}"
-                    Visibility="Collapsed">
-                    <TextBlock
-                        x:Name="ErrorText"
-                        Style="{StaticResource Note.Text}"
-                        Foreground="{StaticResource Brush.Danger}" />
-                </Border>
-
-                <Button
-                    x:Name="SignInButton"
-                    Margin="{StaticResource Sp.Top.4}"
-                    Click="OnSignIn"
-                    Content="进入"
-                    IsDefault="True"
-                    Style="{StaticResource Button.Primary}" />
+            <StackPanel
+                x:Name="PasswordArea"
+                Margin="0,12,0,0"
+                Visibility="Collapsed">
+                <TextBlock Margin="0,0,0,4" Text="口令" />
+                <PasswordBox x:Name="PasswordInput" PasswordChanged="OnPasswordChanged" />
             </StackPanel>
-        </Border>
+
+            <TextBlock
+                x:Name="ErrorText"
+                Margin="0,12,0,0"
+                Foreground="{StaticResource Danger}"
+                TextWrapping="Wrap"
+                Visibility="Collapsed" />
+
+            <Button
+                x:Name="SignInButton"
+                Margin="0,16,0,0"
+                HorizontalAlignment="Stretch"
+                Click="OnSignIn"
+                Content="进入"
+                IsDefault="True"
+                Style="{StaticResource PrimaryButton}" />
+        </StackPanel>
     </Grid>
 </UserControl>

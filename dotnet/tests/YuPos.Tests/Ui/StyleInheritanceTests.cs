@@ -6,51 +6,46 @@ namespace YuPos.Tests.Ui;
 /// 样式继承关系检查。
 ///
 /// <para>
-/// <b>为什么要专门守这条</b>：WPF 的 <c>Style.BasedOn</c> 要求基样式的
-/// <c>TargetType</c> 是派生样式 <c>TargetType</c> 的**基类**（或同一个类型）。
-/// 写成不相关的两个类型时：
+/// <b>为什么守这条</b>：WPF 的 <c>Style.BasedOn</c> 要求基样式的
+/// <c>TargetType</c> 是派生样式 <c>TargetType</c> 的**基类**（或同一类型）。
+/// 写成不相关的两个类型时：编译能过、普通单测也能过，
+/// 但样式第一次封装（<c>Seal</c>）时抛
+/// 「只能根据派生自 X 的目标类型的 Style」，<b>表现为启动即闪退</b>。
 /// </para>
-/// <list type="bullet">
-///   <item>编译**能过**；</item>
-///   <item>单元测试**也过**（不加载 WPF 资源）；</item>
-///   <item>但样式第一次被封装（<c>Seal</c>）时抛
-///     「只能根据派生自 X 的目标类型的 Style」，<b>表现为启动即闪退</b>。</item>
-/// </list>
 ///
 /// <para>
-/// 这个坑真实踩过：<c>Field.PasswordBox</c> 基于 <c>Field.TextBox</c>，
+/// 本项目真实踩过：<c>Field.PasswordBox</c> 曾基于 <c>Field.TextBox</c>，
 /// 而 <c>TextBox</c> 与 <c>PasswordBox</c> 在类型层次上互不相关。
-/// 修法是抽出共同基类 <c>Field.Base</c>（TargetType 为 <c>Control</c>）。
 /// </para>
 ///
 /// <para>
-/// 表里只列本项目实际用到的类型；<b>缺失的类型会让测试明确报错</b>而不是静默放过，
-/// 这样新增控件时会有人来补表，而不是悄悄失去保护。
+/// 现在改用原生控件外观、默认不再有 <c>BasedOn</c> 链，
+/// 但这条守卫仍然保留：<b>将来一旦有人加 BasedOn，它就会看着</b>。
+/// 表里缺的类型会让测试明确报错，而不是静默放过。
 /// </para>
 /// </summary>
 public class StyleInheritanceTests
 {
-    /// <summary>WPF 类型的直接基类（只列本项目 XAML 里出现过的 TargetType 及其祖先链）</summary>
+    /// <summary>WPF 类型的直接基类（本项目 XAML 里可能用到的 TargetType）</summary>
     private static readonly Dictionary<string, string> DirectBase = new(StringComparer.Ordinal)
     {
-        // 依赖对象与可视树主干
         ["Control"] = "FrameworkElement",
         ["FrameworkElement"] = "UIElement",
         ["UIElement"] = "DependencyObject",
         ["DependencyObject"] = "DispatcherObject",
         ["DispatcherObject"] = "Object",
+        ["Object"] = "Object",
 
-        // 内容类
         ["ContentControl"] = "Control",
         ["UserControl"] = "ContentControl",
         ["Window"] = "ContentControl",
         ["ScrollViewer"] = "ContentControl",
         ["HeaderedContentControl"] = "ContentControl",
         ["Expander"] = "HeaderedContentControl",
+        ["GroupBox"] = "HeaderedContentControl",
         ["ListBoxItem"] = "ContentControl",
         ["DataGridCell"] = "ContentControl",
 
-        // 按钮族
         ["ButtonBase"] = "ContentControl",
         ["Button"] = "ButtonBase",
         ["ToggleButton"] = "ButtonBase",
@@ -58,7 +53,6 @@ public class StyleInheritanceTests
         ["CheckBox"] = "ToggleButton",
         ["DataGridColumnHeader"] = "ButtonBase",
 
-        // 列表族
         ["ItemsControl"] = "Control",
         ["Selector"] = "ItemsControl",
         ["ListBox"] = "Selector",
@@ -66,29 +60,34 @@ public class StyleInheritanceTests
         ["MultiSelector"] = "Selector",
         ["DataGrid"] = "MultiSelector",
         ["DataGridRow"] = "Control",
+        ["ContextMenu"] = "Control",
 
-        // 文本输入族：**TextBox 与 PasswordBox 互不相关**，这是本测试存在的理由
+        // TextBox 与 PasswordBox 互不相关 —— 这是本测试存在的理由
         ["TextBoxBase"] = "Control",
         ["TextBox"] = "TextBoxBase",
         ["PasswordBox"] = "Control",
         ["TextBlock"] = "FrameworkElement",
-
-        // 形状与装饰
-        ["Shape"] = "FrameworkElement",
-        ["Ellipse"] = "Shape",
-        ["Rectangle"] = "Shape",
-        ["Decorator"] = "FrameworkElement",
+        ["Label"] = "ContentControl",
         ["Border"] = "Decorator",
+        ["Decorator"] = "FrameworkElement",
         ["Panel"] = "FrameworkElement",
         ["Grid"] = "Panel",
         ["StackPanel"] = "Panel",
         ["WrapPanel"] = "Panel",
         ["DockPanel"] = "Panel",
-
-        ["Object"] = "Object"
+        ["UniformGrid"] = "Panel",
+        ["Viewbox"] = "Decorator",
+        ["ProgressBar"] = "Control",
+        ["Separator"] = "Control",
+        ["StatusBar"] = "ItemsControl",
+        ["ToolBar"] = "Control",
+        ["Menu"] = "Control",
+        ["MenuItem"] = "HeaderedItemsControl",
+        ["HeaderedItemsControl"] = "ItemsControl",
+        ["TabControl"] = "Selector",
+        ["GridSplitter"] = "Control"
     };
 
-    /// <summary>是否是同一个类型，或 <paramref name="candidate"/> 是 <paramref name="derived"/> 的祖先</summary>
     private static bool IsBaseOfOrSame(string candidate, string derived)
     {
         var current = derived;
@@ -103,7 +102,6 @@ public class StyleInheritanceTests
 
             if (!DirectBase.TryGetValue(current, out var next))
             {
-                // 表里没有 → 明确报错，避免"静默失去保护"
                 throw new InvalidOperationException(
                     $"样式继承表缺少类型「{current}」，请补到 StyleInheritanceTests.DirectBase 里");
             }
@@ -119,18 +117,14 @@ public class StyleInheritanceTests
         throw new InvalidOperationException($"类型继承链出现过深或成环：{derived}");
     }
 
-    /// <summary>收集样式：x:Key → (TargetType, BasedOn)</summary>
     private static List<(string Key, string Target, string? BasedOn)> ReadStyles()
     {
         var result = new List<(string, string, string?)>();
-        var styleRegex = new Regex(
-            @"<Style\b(?<attrs>[^>]*)>",
-            RegexOptions.Singleline);
+        var styleRegex = new Regex(@"<Style\b(?<attrs>[^>]*)>", RegexOptions.Singleline);
 
-        foreach (var file in UiHygieneTests.ThemeFilesPublic())
+        foreach (var file in UiHygieneTests.ThemeFiles())
         {
-            // 注释掉的样式不算
-            var text = Regex.Replace(File.ReadAllText(file), "<!--.*?-->", string.Empty, RegexOptions.Singleline);
+            var text = UiHygieneTests.StripXmlComments(File.ReadAllText(file));
 
             foreach (Match match in styleRegex.Matches(text))
             {
@@ -142,19 +136,12 @@ public class StyleInheritanceTests
 
                 if (target.Length == 0)
                 {
-                    // 隐式样式（无 x:Key）用 TargetType 当标识
-                    key = target.Length > 0 ? $"<implicit {target}>" : string.Empty;
-                }
-
-                if (target.Length == 0)
-                {
                     continue;
                 }
 
-                // 形如 {x:Type Button} 的 TargetType 取类型名
                 target = Regex.Match(target, @"(?:x:Type\s+)?(?<v>[\w:]+)$").Groups["v"].Value;
 
-                result.Add((key, target, basedOn.Length == 0 ? null : basedOn));
+                result.Add((key.Length > 0 ? key : $"<implicit {target}>", target, basedOn.Length == 0 ? null : basedOn));
             }
         }
 
@@ -168,7 +155,6 @@ public class StyleInheritanceTests
         Assert.NotEmpty(styles);
 
         var byKey = styles
-            .Where(s => s.Key.Length > 0)
             .GroupBy(s => s.Key, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
@@ -176,7 +162,9 @@ public class StyleInheritanceTests
 
         foreach (var (key, target, basedOn) in styles)
         {
-            if (basedOn is null)
+            // BasedOn="{StaticResource {x:Type Button}}" 这类"基于隐式样式"的写法
+            // 不在本检查范围内（它的键不是字符串资源）
+            if (basedOn is null || basedOn.StartsWith('{'))
             {
                 continue;
             }
@@ -197,29 +185,6 @@ public class StyleInheritanceTests
 
         Assert.True(
             problems.Count == 0,
-            $"样式的 BasedOn 关系非法（这类错误编译与单测都发现不了，只在启动时炸）：\n  {string.Join("\n  ", problems)}");
-    }
-
-    /// <summary>
-    /// 输入类控件的公共样式必须挂在共同基类上。
-    /// </summary>
-    /// <remarks>
-    /// 这条把踩过的坑写成断言：<c>TextBox</c> 与 <c>PasswordBox</c> 互不相关，
-    /// 两者的公共样式只能落在 <c>Control</c> 上。
-    /// </remarks>
-    [Fact]
-    public void 输入类公共样式必须挂在Control上()
-    {
-        var styles = ReadStyles();
-        var baseStyle = styles.FirstOrDefault(s => s.Key == "Field.Base");
-
-        Assert.True(baseStyle.Target == "Control", "Field.Base 的 TargetType 必须是 Control");
-
-        foreach (var key in new[] { "Field.TextBox", "Field.PasswordBox" })
-        {
-            var style = styles.FirstOrDefault(s => s.Key == key);
-            Assert.True(style.Key == key, $"缺少样式 {key}");
-            Assert.Equal("Field.Base", style.BasedOn);
-        }
+            $"样式的 BasedOn 关系非法（这类错误编译与普通单测都发现不了，只在启动时炸）：\n  {string.Join("\n  ", problems)}");
     }
 }
