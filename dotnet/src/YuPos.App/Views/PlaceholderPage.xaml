@@ -1,0 +1,35 @@
+<UserControl
+    x:Class="YuPos.App.Views.PlaceholderPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ctl="clr-namespace:YuPos.App.Controls">
+
+    <!--
+        未实现页面的占位。
+        给出"这一页还没做"而不是空白：空白会让人以为点坏了，
+        占位能说明情况，也方便界面检查逐页走一遍时确认"页面存在但未实现"。
+    -->
+    <ctl:PageLayout>
+        <ctl:PageLayout.HeaderContent>
+            <TextBlock FontSize="{StaticResource Fs.Xl}" FontWeight="SemiBold" Text="{Binding Title}" />
+        </ctl:PageLayout.HeaderContent>
+
+        <ctl:PageLayout.MainContent>
+        <Border
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Style="{StaticResource Note.Info}">
+            <StackPanel>
+                <TextBlock
+                    FontWeight="SemiBold"
+                    Style="{StaticResource Note.Text}"
+                    Text="{Binding Message}" />
+                <TextBlock
+                    Margin="{StaticResource Sp.Bottom.1}"
+                    Style="{StaticResource Note.Text}"
+                    Text="该页面的功能正在按计划分阶段补齐。" />
+            </StackPanel>
+        </Border>
+        </ctl:PageLayout.MainContent>
+    </ctl:PageLayout>
+</UserControl>

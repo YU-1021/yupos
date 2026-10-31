@@ -44,6 +44,7 @@
         </ctl:PageLayout.ToolbarContent>
 
         <!--  ③ 主内容  -->
+        <ctl:PageLayout.MainContent>
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel>
 
@@ -356,6 +357,7 @@
 
             </StackPanel>
         </ScrollViewer>
+        </ctl:PageLayout.MainContent>
 
         <!--  ④ 操作条：主操作在右下角  -->
         <ctl:PageLayout.ActionsContent>

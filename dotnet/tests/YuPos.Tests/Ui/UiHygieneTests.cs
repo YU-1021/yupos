@@ -37,6 +37,12 @@ public class UiHygieneTests
     /// </remarks>
     private static string StripXmlComments(string xaml) =>
         Regex.Replace(xaml, "<!--.*?-->", string.Empty, RegexOptions.Singleline);
+    /// <summary>Themes 目录下的全部资源字典</summary>
+    private static IReadOnlyList<string> ThemeFiles() =>
+        Directory
+            .EnumerateFiles(Path.Combine(RepoPaths.AppRoot, "Themes"), "*.xaml", SearchOption.TopDirectoryOnly)
+            .OrderBy(f => f, StringComparer.Ordinal)
+            .ToArray();
     /// <summary>App 项目里的全部 XAML（不含生成目录）</summary>
     private static IReadOnlyList<string> AppXamlFiles() =>
         Directory
@@ -201,7 +207,9 @@ public class UiHygieneTests
     {
         var defined = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var file in new[] { RepoPaths.TokensXaml, RepoPaths.ControlsXaml })
+        // 扫整个 Themes 目录而不是写死几个文件：
+        // 新增一个资源字典（例如 Shell.xaml）时不需要回来改测试。
+        foreach (var file in ThemeFiles())
         {
             foreach (Match match in Regex.Matches(File.ReadAllText(file), @"x:Key=""(?<key>[^""]+)"""))
             {

@@ -2,18 +2,117 @@
     x:Class="YuPos.App.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:YuPos.App"
+    xmlns:runtime="clr-namespace:YuPos.Domain.Runtime;assembly=YuPos.Domain"
     xmlns:views="clr-namespace:YuPos.App.Views"
     Title="大排档收银"
-    Width="1280"
-    Height="800"
+    Width="1360"
+    Height="860"
+    MinWidth="1100"
+    MinHeight="700"
     Background="{StaticResource Brush.Bg}"
     FontFamily="{StaticResource Font.Ui}"
     FontSize="{StaticResource Fs.Base}"
     WindowStartupLocation="CenterScreen">
 
-    <!--
-        P4 阶段主窗口直接承载「样式样张页」：先确认外观，再铺 P5 的真实页面与导航。
-        P5 会把这里替换成 顶栏 + 左导航 + 内容区 的正式骨架。
-    -->
-    <views:StyleGalleryPage />
+    <Window.InputBindings>
+        <!--  快捷键由 ShortcutRouter 在启动时挂上（见 MainWindow.xaml.cs）  -->
+    </Window.InputBindings>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!--  ══════════ 顶栏 ══════════  -->
+        <Border Grid.Row="0" Style="{StaticResource Shell.Topbar}">
+            <Grid Margin="{StaticResource Sp.All.4}">
+                <StackPanel HorizontalAlignment="Left" Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Shell.Brand}" Text="{Binding ShopName}" />
+                    <TextBlock
+                        Margin="{StaticResource Sp.Left.4}"
+                        Style="{StaticResource Shell.TopbarCaption}"
+                        Text="{Binding CurrentPageTitle}" />
+                </StackPanel>
+
+                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+                    <!--  模式：状态点 + 文案 + 徽标，与旧版一致  -->
+                    <Ellipse
+                        Style="{StaticResource Shell.Dot}"
+                        Fill="{Binding ModeDotBrush}" />
+                    <TextBlock
+                        Margin="{StaticResource Sp.Left.2}"
+                        Style="{StaticResource Shell.TopbarCaption}"
+                        Text="{Binding ModeText}" />
+
+                    <Border
+                        Margin="{StaticResource Sp.Left.3}"
+                        Style="{StaticResource Shell.ModeTag}"
+                        Background="{Binding ModeTagBrush}">
+                        <TextBlock
+                            FontWeight="SemiBold"
+                            Style="{StaticResource Tag.Text}"
+                            Foreground="{Binding ModeTagTextBrush}"
+                            Text="{Binding ModeTagText}" />
+                    </Border>
+
+                    <TextBlock
+                        Margin="{StaticResource Sp.Left.4}"
+                        Style="{StaticResource Shell.TopbarCaption}"
+                        Text="{Binding MachineText}" />
+
+                    <TextBlock
+                        Margin="{StaticResource Sp.Left.4}"
+                        Style="{StaticResource Shell.TopbarCaption}"
+                        Text="{Binding OperatorText}" />
+
+                    <Button
+                        Margin="{StaticResource Sp.Left.2}"
+                        Click="OnSignOut"
+                        Content="切换"
+                        Style="{StaticResource Button.Small}"
+                        Visibility="{Binding SignOutVisibility}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!--  ══════════ 主体：左导航 + 内容 ══════════  -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource Shell.Sidebar}">
+                <DockPanel>
+                    <ListBox
+                        x:Name="NavList"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        ItemContainerStyle="{StaticResource Shell.NavItem}"
+                        SelectionChanged="OnNavChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Shell.NavIcon}" Text="{Binding Icon}" />
+                                    <TextBlock Style="{StaticResource Shell.NavText}" Text="{Binding Title}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="1" Style="{StaticResource Shell.Content}">
+                <Grid>
+                    <!--  正常内容  -->
+                    <ContentControl x:Name="PageHost" Visibility="{Binding ContentVisibility}" />
+
+                    <!--  登录门：未登录时遮住整个工作区  -->
+                    <views:LoginPage x:Name="LoginGate" Visibility="{Binding LoginVisibility}" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
 </Window>

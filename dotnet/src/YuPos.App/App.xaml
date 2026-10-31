@@ -2,8 +2,11 @@
     x:Class="YuPos.App.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="clr-namespace:YuPos.App"
-    StartupUri="MainWindow.xaml">
+    xmlns:local="clr-namespace:YuPos.App">
+    <!--
+        没有 StartupUri：窗口由 App.OnStartup 在"装配完成之后"创建。
+        详见 App.xaml.cs 的说明。
+    -->
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -14,6 +17,7 @@
                 -->
                 <ResourceDictionary Source="Themes/Tokens.xaml" />
                 <ResourceDictionary Source="Themes/Controls.xaml" />
+                <ResourceDictionary Source="Themes/Shell.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <!--

@@ -1,0 +1,76 @@
+namespace YuPos.Domain.Runtime;
+
+/// <summary>
+/// 应用页面目录。
+///
+/// <para>
+/// <b>为什么要有一张表</b>：旧版把导航散在 router 里，界面检查（guicheck）
+/// 又要按哈希逐个走一遍，两边各写一份很容易漏。
+/// 收成一张表之后，"有哪些页、标题叫什么、是否出现在导航里"只有一个来源，
+/// 界面、自检、测试都从这里取。
+/// </para>
+///
+/// <para>
+/// 与 <see cref="AppShortcuts"/> 一样放在领域层：这是**应用结构**，不是渲染细节，
+/// 放在这里可以用单元测试守住（键唯一、导航项齐全），不必起窗口。
+/// 本文件刻意不引用任何 WPF 类型（由架构测试守着）。
+/// </para>
+/// </summary>
+public static class AppPages
+{
+    /// <summary>一个页面。</summary>
+    /// <param name="Key">页面标识（导航与测试用它）</param>
+    /// <param name="Title">标题（导航项与页头显示）</param>
+    /// <param name="Icon">导航图标字符（旧版用的是同一批符号）</param>
+    /// <param name="ShowInNav">是否出现在左侧导航</param>
+    public readonly record struct Page(string Key, string Title, string Icon, bool ShowInNav);
+
+    // ── 页面标识 ──
+    public const string Dashboard = "dashboard";
+    public const string Order = "order";
+    public const string OrderDetail = "order-detail";
+    public const string Cashier = "cashier";
+    public const string Orders = "orders";
+    public const string Menu = "menu";
+    public const string Printers = "printers";
+    public const string Settings = "settings";
+
+    /// <summary>
+    /// 全量页面。顺序即导航顺序。
+    /// </summary>
+    /// <remarks>
+    /// 「订单详情」刻意不出现在导航里：它必须从某一单点进去
+    /// （没有"当前单"时打开它没有意义），这也与旧版一致。
+    /// </remarks>
+    public static readonly IReadOnlyList<Page> All =
+    [
+        new(Dashboard, "自检面板", "◎", true),
+        new(Order, "点单", "✎", true),
+        new(Cashier, "收银", "¥", true),
+        new(Orders, "订单管理", "≡", true),
+        new(Menu, "菜单管理", "☰", true),
+        new(Printers, "打印机设置", "⎙", true),
+        new(Settings, "系统设置", "⚙", true),
+
+        // 隐藏页：从订单列表点进来
+        new(OrderDetail, "订单详情", string.Empty, false)
+    ];
+
+    /// <summary>出现在左侧导航里的页面</summary>
+    public static IReadOnlyList<Page> NavItems => All.Where(p => p.ShowInNav).ToArray();
+
+    /// <summary>按标识取页面；不存在返回 null</summary>
+    public static Page? Find(string key) =>
+        All.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.Ordinal)) is { Title: not null } found
+            ? found
+            : null;
+
+    /// <summary>
+    /// 默认落地页。
+    /// </summary>
+    /// <remarks>
+    /// 落在「点单」而不是「自检面板」：收银员开机就要开单，
+    /// 自检面板是出问题时才看的（旧版默认落在自检面板，实际使用中每次都要多点一下）。
+    /// </remarks>
+    public const string DefaultPage = Order;
+}

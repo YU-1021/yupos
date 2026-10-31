@@ -1,0 +1,157 @@
+using System.IO;
+using Microsoft.Data.Sqlite;
+using YuPos.Data.Repositories;
+using YuPos.Data.Settings;
+using YuPos.Data.Sqlite;
+using YuPos.Domain.Runtime;
+using YuPos.Hardware.Printing;
+
+namespace YuPos.App.Services;
+
+/// <summary>
+/// 应用装配：把设置、数据库、仓储、打印、会话接到一起。
+///
+/// <para>
+/// 全应用只有**一个**这样的实例，在启动时建好、退出时释放。
+/// 这样"数据库连的是哪个文件""当前是什么模式""打印走真机还是模拟"
+/// 都只有一处答案，不会出现两个页面各连一个库的情况。
+/// </para>
+///
+/// <para>
+/// <b>数据库路径与旧版完全一致</b>：<c>%APPDATA%\yupos\data\yupos.db</c>。
+/// 新旧两版指的是同一个文件，所以可以并行运行、也才能做双轨比对。
+/// </para>
+///
+/// <para>
+/// <b>启动失败不吞异常</b>：数据库打不开就让调用方看到原因（界面会弹出来），
+/// 而不是"静默用内存库跑起来、单据全丢了"。
+/// </para>
+/// </summary>
+public sealed class AppServices : IDisposable
+{
+    private readonly List<string> _bootWarnings = [];
+    private bool _disposed;
+
+    private AppServices(AppSettings settings, SqliteConnection connection)
+    {
+        Settings = settings;
+        Connection = connection;
+        Repositories = new Repositories(connection);
+
+        OutputDir = OutputPaths.Resolve(settings.App.OutputDir);
+        Printer = new PrintDispatcher(
+            () => AppMode.Derive(Settings.App.Mode),
+            settings.Printer.SimulateDir);
+
+        Session = new SessionService(Repositories);
+    }
+
+    /// <summary>应用设置（与旧版共用 app.config.json）</summary>
+    public AppSettings Settings { get; }
+
+    /// <summary>数据库连接（WAL、外键开、busy_timeout=5000）</summary>
+    public SqliteConnection Connection { get; }
+
+    /// <summary>仓储集合</summary>
+    public Repositories Repositories { get; }
+
+    /// <summary>打印投递（按模式决定送真机还是写模拟文件）</summary>
+    public PrintDispatcher Printer { get; }
+
+    /// <summary>当前会话（操作员）</summary>
+    public SessionService Session { get; }
+
+    /// <summary>统一输出目录（诊断 / 备份 / 模拟小票）</summary>
+    public string OutputDir { get; }
+
+    /// <summary>启动过程中的非致命告警（配置损坏、默认值回退等），界面上可查</summary>
+    public IReadOnlyList<string> BootWarnings => _bootWarnings;
+
+    /// <summary>当前模式派生结果</summary>
+    public ModeEffects Effects() => AppMode.Derive(Settings.App.Mode);
+
+    /// <summary>是否模拟模式（顶栏徽标用）</summary>
+    public bool IsSimulating => Effects().PrinterSimulate || Effects().WxPayMock;
+
+    /// <summary>
+    /// 数据库文件路径。
+    /// </summary>
+    /// <remarks>
+    /// 可用环境变量 <c>YUPOS_DB_FILE</c> 覆盖，用于：
+    /// ① 拿现场库的**副本**做验证（不碰原件，也不影响正在营业的旧版）；
+    /// ② P9 的双轨比对（新旧两版各连一个库，跑同样操作后比对结果）；
+    /// ③ 验收演练（在副本上试升级、试回滚）。
+    /// 没有这个开关时，任何试验都只能用真库，风险太高。
+    /// </remarks>
+    public static string DatabaseFile
+    {
+        get
+        {
+            var overridden = Environment.GetEnvironmentVariable("YUPOS_DB_FILE");
+            return string.IsNullOrWhiteSpace(overridden)
+                ? Path.Combine(SettingsStore.ConfigDirectory, "data", "yupos.db")
+                : Path.GetFullPath(overridden.Trim());
+        }
+    }
+
+    /// <summary>
+    /// 启动装配。
+    /// </summary>
+    /// <param name="dbFile">数据库文件；为空则用默认路径（测试可传临时文件）</param>
+    /// <param name="log">启动日志回调</param>
+    /// <exception cref="InvalidOperationException">数据库打不开或迁移失败</exception>
+    public static AppServices Create(string? dbFile = null, Action<string>? log = null)
+    {
+        // 热敏打印机的中文编码要先注册；晚了会抛 NotSupportedException
+        Gb18030.EnsureRegistered();
+
+        var warnings = new List<string>();
+        var settings = SettingsStore.Load(warn: w =>
+        {
+            warnings.Add(w);
+            log?.Invoke(w);
+        });
+
+        var file = string.IsNullOrWhiteSpace(dbFile) ? DatabaseFile : dbFile;
+        var directory = Path.GetDirectoryName(file);
+        if (!string.IsNullOrWhiteSpace(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        SqliteConnection? connection = null;
+        try
+        {
+            connection = SqliteDatabaseFactory.OpenReadWrite(file);
+            var result = DatabaseMigrator.Migrate(connection, log);
+
+            log?.Invoke(result.From == result.To
+                ? $"数据库结构已是最新 v{result.To}"
+                : $"数据库结构已从 v{result.From} 升级到 v{result.To}");
+
+            var services = new AppServices(settings, connection);
+            services._bootWarnings.AddRange(warnings);
+            return services;
+        }
+        catch
+        {
+            // 装配失败必须把连接关掉，否则 WAL 文件会被占住，重试也打不开
+            connection?.Dispose();
+            throw;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        // 先关连接再清池：连接池会一直占着文件句柄
+        Connection.Dispose();
+        SqliteConnection.ClearAllPools();
+    }
+}

@@ -148,11 +148,13 @@
     <Thickness x:Key="Sp.All.2">8</Thickness>
     <Thickness x:Key="Sp.All.3">12</Thickness>
     <Thickness x:Key="Sp.All.4">16</Thickness>
+    <Thickness x:Key="Sp.All.6">24</Thickness>
 
     <Thickness x:Key="Sp.Left.2">8,0,0,0</Thickness>
     <Thickness x:Key="Sp.Left.3">12,0,0,0</Thickness>
     <Thickness x:Key="Sp.Left.4">16,0,0,0</Thickness>
 
+    <Thickness x:Key="Sp.Top.1">0,4,0,0</Thickness>
     <Thickness x:Key="Sp.Top.2">0,8,0,0</Thickness>
     <Thickness x:Key="Sp.Top.3">0,12,0,0</Thickness>
     <Thickness x:Key="Sp.Top.4">0,16,0,0</Thickness>
@@ -163,6 +165,7 @@
     <Thickness x:Key="Sp.Bottom.1">0,0,0,4</Thickness>
     <Thickness x:Key="Sp.Bottom.2">0,0,0,8</Thickness>
     <Thickness x:Key="Sp.Bottom.3">0,0,0,12</Thickness>
+    <Thickness x:Key="Sp.Bottom.4">0,0,0,16</Thickness>
 
     <!-- ═══════════ 圆角 ═══════════ -->
     <CornerRadius x:Key="Radius.SmValue">4</CornerRadius>
