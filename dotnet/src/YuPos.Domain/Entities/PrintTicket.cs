@@ -1,0 +1,68 @@
+namespace YuPos.Domain.Entities;
+
+/// <summary>工单打印来源。</summary>
+/// <remarks>
+/// 类名用 <c>TicketPrintMode</c> 而非 <c>PrintMode</c>：后者与
+/// <see cref="PrintTicket.PrintMode"/> 属性同名会造成引用歧义。
+/// </remarks>
+public static class TicketPrintMode
+{
+    /// <summary>开单/加菜/退菜时自动出单</summary>
+    public const string Auto = "AUTO";
+
+    /// <summary>收银员点「打加菜单 / 打退菜单」手动出单</summary>
+    public const string Manual = "MANUAL";
+
+    /// <summary>对已有工单的补打（只记日志，不改归属）</summary>
+    public const string Reprint = "REPRINT";
+}
+
+/// <summary>
+/// 厨房工单。对应表 <c>print_ticket</c>。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 为什么要独立的工单表：早期只有"某行是否打印过"的布尔标记，导致补打做不对 ——
+/// 既分不清"哪张单包含哪些菜"，也分不清"某台打印机成没成功"。
+/// 现在每生成一张单就落一行工单，<b>补打以工单为单位</b>，
+/// 语义明确且完全不改动业务数据。
+/// </para>
+/// </remarks>
+public sealed class PrintTicket
+{
+    public long Id { get; set; }
+
+    public long OrderId { get; set; }
+
+    /// <summary>工单号，唯一（补打时用于定位）</summary>
+    public string TicketNo { get; set; } = string.Empty;
+
+    /// <summary>工单类型：NORMAL 首单 / ADD 加菜单 / VOID 退菜单，见 <see cref="ItemChangeType"/></summary>
+    public string TicketType { get; set; } = string.Empty;
+
+    public long? PrinterId { get; set; }
+
+    public string? PrinterName { get; set; }
+
+    public long? PaperCols { get; set; }
+
+    public long ItemCount { get; set; }
+
+    /// <summary>菜品快照（JSON）。补打时直接用它重排，不再回头查业务表</summary>
+    public string ItemsJson { get; set; } = "[]";
+
+    /// <summary>文本快照。打印机不可用时供系统打印兜底</summary>
+    public string? Content { get; set; }
+
+    /// <summary>来源，见 <see cref="TicketPrintMode"/></summary>
+    public string PrintMode { get; set; } = TicketPrintMode.Auto;
+
+    /// <summary>SUCCESS / FAIL</summary>
+    public string Status { get; set; } = "PENDING";
+
+    public string? ErrMsg { get; set; }
+
+    public long? OperatorId { get; set; }
+
+    public string CreatedAt { get; set; } = string.Empty;
+}

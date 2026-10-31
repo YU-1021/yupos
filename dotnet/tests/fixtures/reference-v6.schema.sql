@@ -1,6 +1,6 @@
 -- 由 scripts/make-db-fixture.mjs 从真实迁移结果导出，请勿手改
 -- 迁移版本：PRAGMA user_version = 6
--- 生成时间：2026-10-31T12:02:14.042Z
+-- 生成时间：2026-10-31T12:13:20.190Z
 
 CREATE TABLE category (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,

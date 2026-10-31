@@ -109,7 +109,8 @@ const o1 = store.insert('order', {
   total_cent: 6400,
   status: 'PENDING',
   operator_id: cashier.id,
-  remark: '先上凉菜'
+  remark: '先上凉菜',
+  created_at: '2026-10-31 12:00:00'
 })
 store.insert('order_item', {
   order_id: o1.id,
@@ -199,7 +200,8 @@ const o2 = store.insert('order', {
   pay_method: 'CASH',
   operator_id: cashier.id,
   confirmed_by: cashier.id,
-  paid_at: '2026-10-31 12:30:00'
+  paid_at: '2026-10-31 12:30:00',
+  created_at: '2026-10-31 12:20:00'
 })
 store.insert('order_item', {
   order_id: o2.id,
@@ -232,7 +234,8 @@ store.insert('order', {
   total_cent: 1200,
   status: 'CANCELLED',
   cancel_reason: '客人走了',
-  operator_id: cashier.id
+  operator_id: cashier.id,
+  created_at: '2026-10-31 13:00:00'
 })
 
 // 一条支付请求日志（pay_log 是增长最快的表，要确保字段对齐）

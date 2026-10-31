@@ -30,10 +30,16 @@ dotnet/**/obj/
 # 测试与覆盖率产物
 dotnet/**/TestResults/
 dotnet/**/*.coverage
-# 现场数据库夹具：含真实经营数据，只在本机使用，绝不入库
-dotnet/tests/fixtures/*.db
-dotnet/tests/fixtures/*.db-wal
-dotnet/tests/fixtures/*.db-shm
+# ── 数据库夹具（dotnet/tests/fixtures）──
+# 现场库含真实经营数据，绝不入库
+dotnet/tests/fixtures/production.db
+# WAL 边车文件一律不入库：它们是连接期间的状态，
+# 而且**只读打开 WAL 库也会重新生成 -shm**，入库只会每次都变
+dotnet/tests/fixtures/*-wal
+dotnet/tests/fixtures/*-shm
+# 合成夹具入库：由 scripts/make-db-fixture.mjs 生成、数据全是我们自己编的，
+# 入库才能让"C# 读旧版生成的库"这条验收在 CI 上复现
+!dotnet/tests/fixtures/reference-v6.db
 !dotnet/tests/fixtures/README.md
 # 本地 IDE / 用户设置
 dotnet/**/*.user
