@@ -1,9 +1,32 @@
-﻿<Application x:Class="YuPos.App.App"
-             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:YuPos.App"
-             StartupUri="MainWindow.xaml">
+<Application
+    x:Class="YuPos.App.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:YuPos.App"
+    StartupUri="MainWindow.xaml">
     <Application.Resources>
-         
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!--
+                    合并顺序有讲究：令牌必须先于控件样式加载，
+                    因为 Controls.xaml 里用 StaticResource 引用了令牌。
+                    反过来的话会在启动时抛"找不到资源"。
+                -->
+                <ResourceDictionary Source="Themes/Tokens.xaml" />
+                <ResourceDictionary Source="Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!--
+                默认样式（不带 x:Key 的隐式样式）：让页面里直接写 <Button/> 就有统一外观，
+                不必每处都写 Style="{StaticResource ...}"。
+                旧版是靠全局 CSS 达到同样效果的。
+            -->
+            <Style BasedOn="{StaticResource Button.Default}" TargetType="Button" />
+            <Style BasedOn="{StaticResource Field.TextBox}" TargetType="TextBox" />
+            <Style BasedOn="{StaticResource Field.PasswordBox}" TargetType="PasswordBox" />
+            <Style BasedOn="{StaticResource Field.ComboBox}" TargetType="ComboBox" />
+            <Style BasedOn="{StaticResource Field.CheckBox}" TargetType="CheckBox" />
+            <Style BasedOn="{StaticResource Grid.Table}" TargetType="DataGrid" />
+        </ResourceDictionary>
     </Application.Resources>
 </Application>
