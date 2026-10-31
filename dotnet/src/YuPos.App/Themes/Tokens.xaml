@@ -161,6 +161,7 @@
 
     <Thickness x:Key="Sp.Right.2">0,0,8,0</Thickness>
     <Thickness x:Key="Sp.Right.3">0,0,12,0</Thickness>
+    <Thickness x:Key="Sp.Right.4">0,0,16,0</Thickness>
 
     <Thickness x:Key="Sp.Bottom.1">0,0,0,4</Thickness>
     <Thickness x:Key="Sp.Bottom.2">0,0,0,8</Thickness>

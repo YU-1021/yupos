@@ -71,7 +71,6 @@
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="320" />
-                    <ColumnDefinition Width="{StaticResource Sp.All.4}" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
@@ -79,6 +78,7 @@
                 <Border
                     x:Name="PendingPanel"
                     Grid.Column="0"
+                    Margin="{StaticResource Sp.Right.4}"
                     Style="{StaticResource Panel.Flush}">
                     <DockPanel>
                         <Border
@@ -149,7 +149,7 @@
                 <!--  ══ 明细与合计 ══  -->
                 <Border
                     x:Name="CartPanel"
-                    Grid.Column="2"
+                    Grid.Column="1"
                     Style="{StaticResource Panel.Flush}">
                     <DockPanel>
                         <!--  底部：合计 + 收款 -->
@@ -174,7 +174,6 @@
                                 <Grid Margin="{StaticResource Sp.Top.3}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="{StaticResource Sp.All.2}" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Button
@@ -183,7 +182,8 @@
                                         Content="扫码收款"
                                         Style="{StaticResource Button.Small}" />
                                     <Button
-                                        Grid.Column="2"
+                                        Grid.Column="1"
+                                        Margin="{StaticResource Sp.Left.2}"
                                         Click="OnCash"
                                         Content="现金收款"
                                         Style="{StaticResource Button.Primary}" />

@@ -279,4 +279,58 @@ public class UiHygieneTests
 
         Assert.True(problems.Count == 0, $"间距属性类型不匹配（启动会闪退）：\n  {string.Join("\n  ", problems)}");
     }
+
+    /// <summary>
+    /// <c>Width</c> / <c>Height</c> 不得使用 <b>Thickness 令牌</b>。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 这是上一个坑的**镜像**，同样真实踩过：
+    /// <c>Sp.All.4</c> 是 <c>Thickness</c>（"16,16,16,16"），
+    /// 而 <c>ColumnDefinition.Width</c> 要的是 <c>GridLength</c>。
+    /// 写成 <c>Width="{StaticResource Sp.All.4}"</c> 会抛
+    /// <c>ArgumentException: "16,16,16,16" 不是属性 "Width" 的有效值</c>。
+    /// </para>
+    /// <para>
+    /// <b>症状尤其恶劣</b>：编译能过、单测也过，而且它是**页面级**的 ——
+    /// 只有切到那一页时才炸。用户看到的是"点某个菜单就闪退"，
+    /// 而开发者跑一下默认页什么问题都没有。
+    /// </para>
+    /// <para>
+    /// 想表达"两栏之间留 16 的间隔"应该用 <c>Margin</c>（Thickness 的正确用途），
+    /// 而不是插一个宽度为 16 的空白列。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 宽高属性不得使用Thickness令牌()
+    {
+        var tokens = File.ReadAllText(RepoPaths.TokensXaml);
+        var thicknessKeys = Regex.Matches(tokens, @"<Thickness\s+x:Key=""(?<key>[^""]+)""")
+            .Select(m => m.Groups["key"].Value)
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.NotEmpty(thicknessKeys);
+
+        var problems = new List<string>();
+        var pattern = new Regex(@"(?<attr>\b(?:Width|Height|MinWidth|MaxWidth|MinHeight|MaxHeight))\s*=\s*""\{StaticResource (?<key>[^}]+)\}""");
+
+        foreach (var file in AppXamlFiles())
+        {
+            foreach (Match match in pattern.Matches(StripXmlComments(File.ReadAllText(file))))
+            {
+                var key = match.Groups["key"].Value.Trim();
+                if (thicknessKeys.Contains(key))
+                {
+                    problems.Add(
+                        $"{Path.GetFileName(file)} 的 {match.Groups["attr"].Value}=\"{{StaticResource {key}}}\" " +
+                        "用了 Thickness 令牌，而该属性要的是数值/GridLength —— " +
+                        "间隔请改用 Margin，或换成 Sp.1~Sp.6 这类数值令牌");
+                }
+            }
+        }
+
+        Assert.True(
+            problems.Count == 0,
+            $"宽高属性类型不匹配（切到该页时会闪退）：\n  {string.Join("\n  ", problems)}");
+    }
 }

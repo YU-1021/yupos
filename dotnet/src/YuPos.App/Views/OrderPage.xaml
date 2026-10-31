@@ -63,7 +63,6 @@
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="{StaticResource Sp.All.4}" />
                 <ColumnDefinition Width="380" />
             </Grid.ColumnDefinitions>
 
@@ -71,6 +70,7 @@
             <Border
                 x:Name="MenuBrowser"
                 Grid.Column="0"
+                Margin="{StaticResource Sp.Right.4}"
                 Style="{StaticResource Panel.Flush}">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -125,7 +125,7 @@
             <!--  ══ 购物车 ══  -->
             <Border
                 x:Name="CartPanel"
-                Grid.Column="2"
+                Grid.Column="1"
                 Style="{StaticResource Panel.Flush}">
                 <DockPanel>
                     <!--  合计 + 主操作固定在底部  -->
@@ -155,7 +155,6 @@
                             <Grid Margin="{StaticResource Sp.Top.2}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="{StaticResource Sp.All.2}" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Button
@@ -204,7 +203,6 @@
                             <Grid Margin="{StaticResource Sp.Top.2}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="{StaticResource Sp.All.2}" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Button
@@ -213,7 +211,8 @@
                                     Content="取消"
                                     Style="{StaticResource Button.Small}" />
                                 <Button
-                                    Grid.Column="2"
+                                    Grid.Column="1"
+                                    Margin="{StaticResource Sp.Left.2}"
                                     Click="OnCustomConfirm"
                                     Content="加入"
                                     Style="{StaticResource Button.SmallPrimary}" />

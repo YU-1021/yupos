@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    这是一个 **WPF 测试项目**（net10.0-windows + UseWPF），存在的唯一理由：
+    界面 XAML 的类型错误只有真正加载时才暴露 —— 编译能过、普通单测也过，
+    但用户切到那一页就闪退。真实踩过两次：
+      · Style.BasedOn 指向不相关的 TargetType（启动即崩）
+      · Thickness 令牌用在 Width 上（切到该页即崩）
+    所以"每页可达"必须用真正的 WPF 运行时来验，不能靠静态检查或启动冒烟。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\YuPos.App\YuPos.App.csproj" />
+  </ItemGroup>
+
+</Project>
