@@ -38,6 +38,8 @@ public class UiHygieneTests
     private static string StripXmlComments(string xaml) =>
         Regex.Replace(xaml, "<!--.*?-->", string.Empty, RegexOptions.Singleline);
     /// <summary>Themes 目录下的全部资源字典</summary>
+    internal static IReadOnlyList<string> ThemeFilesPublic() => ThemeFiles();
+
     private static IReadOnlyList<string> ThemeFiles() =>
         Directory
             .EnumerateFiles(Path.Combine(RepoPaths.AppRoot, "Themes"), "*.xaml", SearchOption.TopDirectoryOnly)

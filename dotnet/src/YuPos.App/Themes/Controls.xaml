@@ -196,11 +196,19 @@
     <!-- ══════════════ 输入类控件 ══════════════ -->
 
     <!--
-        文本框：边框 + 圆角 8 + 内边距 10,7。
+        输入类控件的公共外观：边框 + 圆角 8 + 内边距 10,7。
         聚焦时边框变主色并加一圈浅色光晕 —— 收银员一眼能看出光标在哪，
         键盘流操作（不碰鼠标）全靠这个反馈。
+
+        **TargetType 必须是 Control 而不是 TextBox**：
+        WPF 的 BasedOn 要求基样式的 TargetType 是派生样式的 TargetType 的**基类**。
+        TextBox 与 PasswordBox 在类型层次上**互不相关**（都只继承到 Control），
+        所以"PasswordBox 样式 BasedOn TextBox 样式"是非法的 ——
+        编译能过，但样式第一次被封装（Seal）时抛
+        「只能根据派生自 PasswordBox 的目标类型的 Style」，表现为**启动即闪退**。
+        这个坑真实踩过：改成共同基类 Control 之后，两个样式都能安全地基于它。
     -->
-    <Style x:Key="Field.TextBox" TargetType="TextBox">
+    <Style x:Key="Field.Base" TargetType="Control">
         <Setter Property="Background" Value="{StaticResource Brush.Panel}" />
         <Setter Property="BorderBrush" Value="{StaticResource Brush.Border}" />
         <Setter Property="Foreground" Value="{StaticResource Brush.Text}" />
@@ -211,7 +219,7 @@
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Template">
             <Setter.Value>
-                <ControlTemplate TargetType="TextBox">
+                <ControlTemplate TargetType="Control">
                     <Border
                         x:Name="Chrome"
                         Background="{TemplateBinding Background}"
@@ -239,8 +247,13 @@
     </Style>
 
     <Style
+        x:Key="Field.TextBox"
+        BasedOn="{StaticResource Field.Base}"
+        TargetType="TextBox" />
+
+    <Style
         x:Key="Field.PasswordBox"
-        BasedOn="{StaticResource Field.TextBox}"
+        BasedOn="{StaticResource Field.Base}"
         TargetType="PasswordBox" />
 
     <Style x:Key="Field.ComboBox" TargetType="ComboBox">
