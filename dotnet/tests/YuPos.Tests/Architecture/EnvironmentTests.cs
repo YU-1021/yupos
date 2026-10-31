@@ -11,16 +11,41 @@ namespace YuPos.Tests.Architecture;
 public class EnvironmentTests
 {
     /// <summary>
-    /// 热敏小票机走 GB18030（代码页 936）。
+    /// 热敏小票机走 GB18030。
     /// .NET Core 起该代码页需要显式注册 provider，忘了注册就是
-    /// "No data is available for encoding 936"，而本机跑单测看不出打印乱码，要实机才炸。
+    /// "No data is available for encoding …"，而本机跑单测看不出打印乱码，要实机才炸。
     /// 另外若有人为了减小体积打开 InvariantGlobalization，也会走到同一个失败。
     /// </summary>
     [Fact]
     public void GB18030_必须可用()
     {
         var gb = Gb18030.Instance;
-        Assert.Equal(936, gb.CodePage);
+        Assert.Equal(Gb18030.CodePage, gb.CodePage);
+        Assert.Equal(54936, gb.CodePage);
+    }
+
+    /// <summary>
+    /// 必须用**完整 GB18030**（54936），不能用 GBK（936）。
+    ///
+    /// <para>
+    /// 这条是逐字节比对抓出来的真实缺陷：<c>▶</c>（U+25B6）在 GBK 里编不出来，
+    /// .NET 会静默替换成 <c>?</c>，打出来是「? 少辣」。
+    /// 而旧版 iconv-lite 的 GB18030 编成四字节 <c>81 37 9C 34</c>。
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void 必须用完整GB18030而不是GBK()
+    {
+        var gb = Gb18030.Instance;
+
+        // 箭头等四字节字符必须能编出来，且与旧版一致
+        Assert.Equal(new byte[] { 0x81, 0x37, 0x9C, 0x34 }, gb.GetBytes("▶"));
+
+        // GBK（936）编不出来，会退化成 '?' —— 这正是不能用它的原因
+        var gbk = Encoding.GetEncoding(936);
+        Assert.Equal(new byte[] { 0x3F }, gbk.GetBytes("▶"));
+
+        Assert.NotEqual(gbk.CodePage, gb.CodePage);
     }
 
     [Fact]

@@ -1,0 +1,142 @@
+namespace YuPos.Hardware.Printing;
+
+/// <summary>
+/// 小票排版工具：按**显示宽度**对齐，而不是按字符个数。
+///
+/// <para>
+/// <b>为什么必须按显示宽度</b>：热敏打印机上汉字占 2 个字符位、ASCII 占 1 个。
+/// 用 <c>string.Length</c> 对齐的话，"小炒肉"（3 字符）和 "abc"（3 字符）会被当成一样宽，
+/// 打出来菜名与金额就错位 —— 58mm 小票整不整齐全看这里。
+/// </para>
+///
+/// <para>判断规则与旧版一致：CJK、全角标点算 2 列，其余算 1 列。</para>
+/// </summary>
+public static class TextLayout
+{
+    /// <summary>字符的显示宽度：CJK / 全角 = 2，其余 = 1</summary>
+    public static int Width(char ch) => IsWide(ch) ? 2 : 1;
+
+    /// <summary>字符串的显示宽度</summary>
+    public static int Width(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return 0;
+        }
+
+        var total = 0;
+        foreach (var ch in text)
+        {
+            total += Width(ch);
+        }
+
+        return total;
+    }
+
+    /// <summary>
+    /// 该字符是否占两列。
+    /// </summary>
+    /// <remarks>
+    /// 区间与旧版逐个对应，不要"顺手"改成 <c>char.IsLetter</c> 之类 ——
+    /// 那会把日文假名、韩文、全角符号的宽度算错，而这些在实际菜名里会出现
+    /// （例如全角括号「（大份）」、全角逗号）。
+    /// </remarks>
+    private static bool IsWide(char ch) =>
+        ch is >= '\u1100' and <= '\u115f' ||   // 韩文字母
+        ch is >= '\u2e80' and <= '\ua4cf' ||   // CJK 部首、假名、注音、汉字
+        ch is >= '\uac00' and <= '\ud7a3' ||   // 韩文音节
+        ch is >= '\uf900' and <= '\ufaff' ||   // CJK 兼容汉字
+        ch is >= '\ufe30' and <= '\ufe4f' ||   // CJK 兼容形式（含全角括号）
+        ch is >= '\uff00' and <= '\uff60' ||   // 全角 ASCII
+        ch is >= '\uffe0' and <= '\uffe6';     // 全角货币符号
+
+    /// <summary>按显示宽度截断（不会把汉字截成半个）</summary>
+    public static string Truncate(string? text, int maxWidth)
+    {
+        if (string.IsNullOrEmpty(text) || maxWidth <= 0)
+        {
+            return string.Empty;
+        }
+
+        var used = 0;
+        var end = 0;
+        foreach (var ch in text)
+        {
+            var w = Width(ch);
+            if (used + w > maxWidth)
+            {
+                break;
+            }
+
+            used += w;
+            end += ch.ToString().Length;
+        }
+
+        return end >= text.Length ? text : text[..end];
+    }
+
+    /// <summary>左对齐并用空格补到指定宽度</summary>
+    public static string PadRight(string? text, int width)
+    {
+        var truncated = Truncate(text, width);
+        return truncated + new string(' ', Math.Max(0, width - Width(truncated)));
+    }
+
+    /// <summary>右对齐并用空格补到指定宽度</summary>
+    public static string PadLeft(string? text, int width)
+    {
+        var truncated = Truncate(text, width);
+        return new string(' ', Math.Max(0, width - Width(truncated))) + truncated;
+    }
+
+    /// <summary>居中并用空格补齐（左侧少一个空格时靠左，与旧版一致）</summary>
+    public static string PadCenter(string? text, int width)
+    {
+        var truncated = Truncate(text, width);
+        var space = Math.Max(0, width - Width(truncated));
+        var left = space / 2;
+        return new string(' ', left) + truncated + new string(' ', space - left);
+    }
+
+    /// <summary>
+    /// 两列排版：左侧说明靠左，右侧数值靠右。
+    /// </summary>
+    public static string TwoCols(string? left, string? right, int width)
+    {
+        var r = right ?? string.Empty;
+        var rightWidth = Width(r);
+        var leftWidth = Math.Max(0, width - rightWidth);
+        return PadRight(left, leftWidth) + r;
+    }
+
+    /// <summary>三列排版：名称 / 数量 / 金额（数量 5 列、金额 10 列）</summary>
+    public static string ThreeCols(string? name, string? qty, string? amount, int width)
+    {
+        const int qtyWidth = 5;
+        const int amountWidth = 10;
+        var nameWidth = Math.Max(4, width - qtyWidth - amountWidth);
+
+        return PadRight(name, nameWidth) + PadLeft(qty, qtyWidth) + PadLeft(amount, amountWidth);
+    }
+
+    /// <summary>
+    /// 居中（左侧补空格，不补齐右侧）。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="PadCenter"/> 的区别：这个方法用于文本版小票 ——
+    /// 文本版不该在行尾留一堆空格，否则逐行比对与人工查看都很吵。
+    /// </remarks>
+    public static string CenterLeft(string? text, int width)
+    {
+        var value = text ?? string.Empty;
+        var pad = Math.Max(0, (width - Width(value)) / 2);
+        return new string(' ', pad) + value;
+    }
+
+    /// <summary>重复字符成一行分隔线</summary>
+    public static string Divider(int cols, char ch = '-') => new(ch, Math.Max(0, cols));
+
+    /// <summary>把多行文本按换行拆开（兼容 CRLF）</summary>
+    public static string[] SplitLines(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+}
