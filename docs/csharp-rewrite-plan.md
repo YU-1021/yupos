@@ -21,14 +21,31 @@
 **不做的事**：不引入 ORM 全家桶、不引入 UI 控件库（自己用令牌+样式表做）、
 不做多机联网（单机边界不变）。
 
-## 二、前置条件（开工前必须解决）
+## 二、前置条件
 
-| # | 事项 | 现状 | 动作 |
-|---|---|---|---|
-| 1 | **.NET 10 SDK** | 本机只有 **9.0.316**（STS，2026-11 到期） | 安装 .NET 10 SDK；`dotnet --list-sdks` 必须看到 10.x |
-| 2 | 旧库夹具 | 无 | 从现场导出一份 `yupos.db`（含 WAL 三件套）存到 `dotnet/tests/fixtures/`，**作为只读夹具**，全程不改动 |
-| 3 | 实机清单 | 本机只有 PDF 虚拟打印机 | 记录门店小票机/厨房机型号、纸宽、切纸方式、扫码枪型号；实机联调单独排期 |
-| 4 | 旧版基线留存 | 已在 `main` | `main` 分支保持可运行，作为**双轨比对与回滚**的参照 |
+### 环境现状（已核实）
+
+| 项 | 实测结果 |
+|---|---|
+| `.NET SDK` | **10.0.403**（机器级，`C:\Program Files\dotnet\sdk`）+ 9.0.316 |
+| `Microsoft.WindowsDesktop.App` | **10.0.14 在位**（WPF 必需） |
+| `dotnet --version` | 10.0.403（`which dotnet` → `C:\Program Files\dotnet\dotnet.exe`） |
+| WPF 工具链 | `dotnet new wpf` + `dotnet build -warnaserror` **实测通过** |
+| WebView2 Runtime | 156.0.4314.50（备选方案B才用得到） |
+| `.NET Framework csc` | 在（`v4.0.30319`，可零依赖编译小工具） |
+| 本机打印机 | **无热敏机**，只有 PDF 虚拟打印机 → 实机联调必须单独排期 |
+
+### 待办
+
+| # | 事项 | 状态 |
+|---|---|---|
+| 1 | .NET 10 SDK | `[x]` 已装（10.0.403，机器级） |
+| 2 | 旧库夹具 | `[ ]` 从现场导出一份 `yupos.db`（含 WAL 三件套）存到 `dotnet/tests/fixtures/`，**作为只读夹具**，全程不改动 |
+| 3 | 实机清单 | `[ ]` 记录门店小票机/厨房机型号、纸宽、切纸方式、扫码枪型号 |
+| 4 | 旧版基线留存 | `[x]` `main` 分支保持可运行，作为双轨比对与回滚参照 |
+
+> 环境已就绪，P0 可直接开工。**第 2 项（旧库夹具）是 P1 的输入**，
+> 没有它就只能用造的数据验证，读不到真实数据的坑（字段空值、历史脏数据）。
 
 ## 三、工程规约（对应"逻辑要清晰"）
 
@@ -132,10 +149,10 @@ CANCELLED→ （终态）
 
 ## 五、阶段清单
 
-### [ ] P0 立项与骨架（0.5 天）
+### [ ] P0 立项与骨架（0.5 天）—— 环境已就绪，可开工
 
 **交付物**
-- 装 .NET 10 SDK；`.editorconfig`（`Warning` 视为错误）
+- .editorconfig（`Warning` 视为错误）；SDK 已装好，无需再动环境
 - `dotnet/YuPos.sln` + 5 个项目（Domain / Data / Hardware / App / Tests）
 - `dotnet/Directory.Build.props`：统一 `Nullable=enable`、`LangVersion=latest`、`TreatWarningsAsErrors`
 - 目录与命名规约文档（并入本文件）
