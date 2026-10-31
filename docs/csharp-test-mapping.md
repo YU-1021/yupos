@@ -21,7 +21,7 @@
 | 打印机与厨房分单映射 | P3 | `[~]` | `PrintDispatcherTests`（投递分发、未配置打印机的明确回绝）<br/>待补：分类→打印机映射（P4/P7 接界面时） |
 | 微信支付 v2 报文与签名 | P6 | `[ ]` | 待 P6（官方向量校验签名）<br/>已完成：`MicropayClassifierTests`、`OrderQueryClassifierTests`（响应语义） |
 | 订单号生成 | P2 | `[x]` | `OrderNumberTests`（8 项：递增、补零、跨日、解析、逆运算、非法格式、out_trade_no） |
-| 建单 | P2 | `[~]` | `OrderLineCalculatorTests`、`ItemChangeRulesTests`（金额与规则）<br/>待补：落库编排（P4/P5 接界面时） |
+| 建单 | P5 | `[x]` | `OrderServiceTests` 32 项：开单落库、单号按营业日递增且跨日重置、开单失败不吃号、加菜记 ADD 行、退菜记 VOID 留痕、撤销退菜、出单规划与"已派发不重出"、现金结算写流水、作废、以及"一连串改单后总额恒等于明细合计" |
 | 点单工作台（挂单/取单/桌号） | P2 | `[x]` | `TableNumberTests`（7 项：规范化、排序按数字、打包最后、展示文案） |
 | 明细变更留痕（加菜/退菜/临时菜品） | P2 | `[x]` | `OrderLineCalculatorTests`（14 项，含**加菜被退**回归）<br/>`ItemChangeRulesTests`（19 项，含份数越界） |
 | 打印排版 | P3 | `[x]` | `PrintTemplateFixtureTests`（**逐字节与旧版完全一致**，10 个用例）+ 不含价格/分类分组/按份拆行/长菜名不截断等断言 |
@@ -45,7 +45,7 @@
 | 3) 会话与操作员 | P5 | `[~]` | **scrypt 口令校验已完成**：`ScryptCrossVerificationTests` 22 项，用 Node `crypto.scryptSync` 的 8 条向量逐字节验证（含中文/空口令/长口令/特殊字符）；`PasswordHasher` 格式与旧版一致（`scrypt$salt$hash`）<br/>待补：会话界面与操作员增删改（P5 页面） |
 | 4) 菜品分类与菜品 | P1 | `[~]` | `RepositoryRoundTripTests`、`FixtureDataTests.基础资料的数量与字段都能正确读出` |
 | 5) 打印机配置 | P3 | `[~]` | 投递层已就绪（`PrintDispatcher`/`RawPrinter`）；待补：打印机配置的增删改查（P4） |
-| 6) 建单 | P2 | `[~]` | 规则已覆盖（`ItemChangeRulesTests`）；落库编排待 P4 |
+| 6) 建单 | P5 | `[x]` | 同"建单"：`OrderServiceTests` 覆盖落库编排（事务、序号、总额重算） |
 | 7) 付款码轮询（USERPAYING → 查询 → 自动落单） | P2 | `[x]` | `MicropayClassifierTests` + `OrderQueryClassifierTests` + `MicropayPollPolicyTests` |
 | 8) 厨房出单与补打 | P2 | `[x]` | `KitchenTicketPlannerTests`（14 项：首单增量、加菜退光跳过、已出单不重出、同批合并、无时间戳必须保留） |
 | 8) 付款码链路（mock） | P2 | `[x]` | `MicropayClassifierTests`（含 mock 的尾号约定：直接成功 / 待支付 / 余额不足 / 一直等待） |
