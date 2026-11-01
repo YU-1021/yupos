@@ -36,7 +36,18 @@ public partial class LoginPage : UserControl
         Reset();
     }
 
-    /// <summary>按当前配置刷新外观（换店名、改了口令之后调用）</summary>
+    /// <summary>
+    /// 把登录门准备成"可以让人进来"的样子（换店名、清口令框、按是否设口令调整外观）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>免口令时自动放行，但只在"还没登录"时放行</b>。
+    /// 这里不加这个判断会造成无限递归 ——
+    /// 外层的 <c>SignedIn</c> 处理里如果又调 <c>Reset()</c>，
+    /// 就会"进 → 重置 → 又自动进 → 又重置"，直接栈溢出把程序打崩
+    /// （用户报的"点切换操作员再进就崩"就是这个）。
+    /// </para>
+    /// </remarks>
     public void Reset()
     {
         HideError();
@@ -57,14 +68,15 @@ public partial class LoginPage : UserControl
         // 免口令时按钮文案说清"直接进"，否则会让人以为漏填了什么
         SignInButton.Content = hasPassword ? "进入" : "直接进入";
 
-        if (!hasPassword)
-        {
-            // 免口令：不用点，直接放行
-            SignIn();
-        }
-        else
+        if (hasPassword)
         {
             PasswordInput.Focus();
+            return;
+        }
+
+        if (!_services.Session.IsSignedIn)
+        {
+            SignIn();
         }
     }
 

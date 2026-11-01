@@ -127,9 +127,11 @@ public partial class MainWindow : Window
 
     private void OnSignedIn()
     {
+        // **不要在这里调 _loginPage.Reset()**：免口令时 Reset 会自动再登一次，
+        // 于是"进 → 重置 → 又自动进"，直接栈溢出（用户报的崩溃就是这个）。
+        // 登录门的样子由登出时统一准备。
         RefreshChrome();
         ShowDefaultPage();
-        _loginPage.Reset();
     }
 
     private void OnSignOut(object sender, RoutedEventArgs e)
@@ -137,6 +139,9 @@ public partial class MainWindow : Window
         _services.Session.SignOut();
         _currentPage = null;
         PageHost.Content = null;
+
+        // 顺手把口令框清干净，下一个人不用先删掉上一个人输了一半的内容
+        _loginPage.Reset();
         RefreshChrome();
     }
 
@@ -156,7 +161,12 @@ public partial class MainWindow : Window
         ModeText.Text = simulating ? "模拟模式（不会真实扣款与打印）" : "生产模式";
         ModeText.Foreground = (System.Windows.Media.Brush)FindResource(simulating ? "Danger" : "Ok");
 
-        SignOutButton.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
+        // 「切换操作员」只在设了口令时才有意义：免口令时登出立刻又自动进去，
+        // 按钮点了跟没点一样 —— 不如不显示，免得让人以为程序坏了。
+        SignOutButton.Visibility = signedIn && _services.Session.HasPassword
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
         LoginGate.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
         PageHost.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
     }

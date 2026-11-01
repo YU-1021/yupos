@@ -144,4 +144,75 @@ public class SessionServiceTests : IDisposable
         services.Session.SignOut();
         Assert.Equal(2, count);
     }
+
+    /// <summary>
+    /// **免口令时反复 Reset 不会重复登录** —— 这条守的是一次真实崩溃。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 用户报"点切换操作员，再点进入，软件就崩了"。根因是无限递归：
+    /// </para>
+    /// <code>
+    /// 点进入 → SignIn → SignedIn 事件 → 外层处理里调 Reset()
+    ///        → 免口令自动再 SignIn → SignedIn 事件 → 又 Reset() → ……
+    /// </code>
+    /// <para>
+    /// 栈溢出，进程直接没。所以 <c>Reset()</c> 里加了"已登录就不再自动进"的判断，
+    /// 这条测试把它钉住：连续 Reset 三次只应当产生一次登录。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 免口令时反复重置登录页只登录一次()
+    {
+        PageLoadTests.RunSta(() =>
+        {
+            PageLoadTests.EnsureApplicationResources();
+            using var services = _host.CreateServicesForTest();
+
+            // 构造 LoginPage 时就会免口令放行（Attach → Reset）
+            var page = new YuPos.App.Views.LoginPage(services);
+            Assert.True(services.Session.IsSignedIn);
+
+            var signedInCount = 0;
+            page.SignedIn += () => signedInCount++;
+
+            // 已登录状态下再重置三次：一次都不该再触发登录。
+            // 老代码（无条件自动 SignIn）这里会是 3 —— 也就是那条导致栈溢出的递归路径。
+            page.Reset();
+            page.Reset();
+            page.Reset();
+
+            Assert.Equal(0, signedInCount);
+            Assert.True(services.Session.IsSignedIn);
+
+            // 登出之后再重置，才会重新放行一次 —— 这是"重新进入"的正常路径
+            services.Session.SignOut();
+            page.Reset();
+
+            Assert.Equal(1, signedInCount);
+            Assert.True(services.Session.IsSignedIn);
+        });
+    }
+
+    /// <summary>设了口令时 Reset 不会自动放行，必须真输口令。</summary>
+    [Fact]
+    public void 设了口令时重置不会自动放行()
+    {
+        PageLoadTests.RunSta(() =>
+        {
+            PageLoadTests.EnsureApplicationResources();
+            using var services = _host.CreateServicesForTest();
+            SetPassword(services, "1234");
+
+            var page = new YuPos.App.Views.LoginPage(services);
+
+            var signedIn = 0;
+            page.SignedIn += () => signedIn++;
+
+            page.Reset();
+
+            Assert.Equal(0, signedIn);
+            Assert.False(services.Session.IsSignedIn);
+        });
+    }
 }
