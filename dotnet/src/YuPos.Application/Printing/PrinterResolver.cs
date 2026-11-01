@@ -52,10 +52,7 @@ public sealed class PrinterResolver
         // 分类 → 打印机绑定：某类菜指定走某个出品口（例如烧烤走烧烤档）
         if (categoryId is { } id)
         {
-            var bound = _repos.CategoryPrinters.All()
-                .Where(cp => cp.CategoryId == id)
-                .Select(cp => cp.PrinterId)
-                .ToHashSet();
+            var bound = _repos.CategoryPrinters.PrinterIdsOf(id).ToHashSet();
 
             var boundPrinter = candidates
                 .Where(p => bound.Contains(p.Id))

@@ -18,8 +18,7 @@ public sealed class Repositories
         Connection = connection;
 
         Categories = new SqliteRepository<Category>(connection, Tables.Category.Table, Tables.Category.KeyColumn);
-        CategoryPrinters = new SqliteRepository<CategoryPrinter>(
-            connection, Tables.CategoryPrinter.Table, Tables.CategoryPrinter.KeyColumn);
+        CategoryPrinters = new CategoryPrinterRepository(connection);
         DiningTables = new SqliteRepository<DiningTable>(connection, Tables.DiningTable.Table, Tables.DiningTable.KeyColumn);
         Dishes = new SqliteRepository<Dish>(connection, Tables.Dish.Table, Tables.Dish.KeyColumn);
         Operators = new SqliteRepository<Operator>(connection, Tables.Operator.Table, Tables.Operator.KeyColumn);
@@ -40,7 +39,7 @@ public sealed class Repositories
 
     public SqliteRepository<Category> Categories { get; }
 
-    public SqliteRepository<CategoryPrinter> CategoryPrinters { get; }
+    public CategoryPrinterRepository CategoryPrinters { get; }
 
     public SqliteRepository<DiningTable> DiningTables { get; }
 

@@ -1,0 +1,217 @@
+<UserControl
+    x:Class="YuPos.App.Views.PrinterSettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        ══════════════ 打印机设置 ══════════════
+
+        左：已登记的打印机　中：登记/修改表单　右：分类 → 出品口 绑定
+
+        「测试打印」是这一页最重要的按钮：装机时纸宽填错、中文乱码、
+        打错机器，都是"纸出来了才知道"，先打一张测试页比什么都快。
+    -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MinWidth="260" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="1.6*" MinWidth="240" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="1.6*" MinWidth="240" />
+            </Grid.ColumnDefinitions>
+
+            <!--  ══ 已登记的打印机 ══  -->
+            <DockPanel Grid.Column="0">
+                <TextBlock
+                    DockPanel.Dock="Top"
+                    Margin="8"
+                    FontWeight="Bold"
+                    Text="打印机" />
+
+                <Border
+                    DockPanel.Dock="Bottom"
+                    Padding="6"
+                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderThickness="0,1,0,0">
+                    <UniformGrid Columns="2">
+                        <Button
+                            Margin="0,0,3,0"
+                            Click="OnNewPrinter"
+                            Content="新增" />
+                        <Button
+                            Margin="3,0,0,0"
+                            Click="OnSetDefault"
+                            Content="设为默认" />
+                        <Button
+                            Margin="0,3,3,0"
+                            Click="OnTogglePrinter"
+                            Content="停用/启用" />
+                        <Button
+                            Margin="3,3,0,0"
+                            Click="OnDeletePrinter"
+                            Content="删除" />
+                        <Button
+                            Grid.ColumnSpan="2"
+                            Margin="0,3,0,0"
+                            Click="OnTestPrint"
+                            Content="测试打印"
+                            Style="{StaticResource PrimaryButton}" />
+                    </UniformGrid>
+                </Border>
+
+                <DataGrid
+                    x:Name="PrinterGrid"
+                    AutoGenerateColumns="False"
+                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderThickness="0,1,1,0"
+                    IsReadOnly="True"
+                    SelectionChanged="OnPrinterChanged"
+                    SelectionMode="Single">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn
+                            Binding="{Binding Name}"
+                            Header="打印机"
+                            Width="*" />
+                        <DataGridTextColumn
+                            Binding="{Binding UsageText}"
+                            Header="用途"
+                            Width="70" />
+                        <DataGridTextColumn
+                            Binding="{Binding PaperText}"
+                            Header="纸宽"
+                            Width="80" />
+                        <DataGridTextColumn
+                            Binding="{Binding DefaultText}"
+                            Header="默认"
+                            Width="60" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+
+            <GridSplitter
+                Grid.Column="1"
+                Width="4"
+                HorizontalAlignment="Stretch"
+                Background="{x:Static SystemColors.ControlDarkBrush}"
+                ResizeBehavior="PreviousAndNext" />
+
+            <!--  ══ 表单 ══  -->
+            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="12">
+                    <TextBlock x:Name="FormTitle" Style="{StaticResource SectionTitle}" Text="新增打印机" />
+
+                    <TextBlock Margin="0,8,0,4" Text="打印机（Windows 里的名字）" />
+                    <ComboBox x:Name="NameBox" IsEditable="True" />
+                    <TextBlock
+                        x:Name="InstalledHint"
+                        Margin="0,4,0,0"
+                        Foreground="{StaticResource Muted}"
+                        TextWrapping="Wrap" />
+
+                    <TextBlock Margin="0,10,0,4" Text="用途" />
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton
+                            x:Name="ReceiptRadio"
+                            VerticalAlignment="Center"
+                            Content="小票机（58mm）"
+                            GroupName="Usage" />
+                        <RadioButton
+                            x:Name="KitchenRadio"
+                            Margin="16,0,0,0"
+                            VerticalAlignment="Center"
+                            Content="厨房机（80mm）"
+                            GroupName="Usage" />
+                    </StackPanel>
+
+                    <TextBlock Margin="0,10,0,4" Text="纸条宽度" />
+                    <ComboBox x:Name="PaperBox" />
+
+                    <TextBlock Margin="0,10,0,4" Text="切纸方式" />
+                    <ComboBox x:Name="CutBox" />
+
+                    <CheckBox
+                        x:Name="DefaultCheck"
+                        Margin="0,12,0,0"
+                        Content="设为本用途的默认机" />
+
+                    <TextBlock Margin="0,10,0,4" Text="备注（可空）" />
+                    <TextBox x:Name="RemarkBox" />
+
+                    <Button
+                        Margin="0,16,0,0"
+                        HorizontalAlignment="Stretch"
+                        Click="OnSave"
+                        Content="保存"
+                        Style="{StaticResource PrimaryButton}" />
+
+                    <TextBlock
+                        x:Name="MessageText"
+                        Margin="0,12,0,0"
+                        TextWrapping="Wrap"
+                        Visibility="Collapsed" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <GridSplitter
+                Grid.Column="3"
+                Width="4"
+                HorizontalAlignment="Stretch"
+                Background="{x:Static SystemColors.ControlDarkBrush}"
+                ResizeBehavior="PreviousAndNext" />
+
+            <!--  ══ 分类 → 出品口 ══  -->
+            <DockPanel Grid.Column="4">
+                <TextBlock
+                    DockPanel.Dock="Top"
+                    Margin="8"
+                    FontWeight="Bold"
+                    Text="分类 → 出品口" />
+                <TextBlock
+                    DockPanel.Dock="Top"
+                    Margin="8,0,8,8"
+                    Foreground="{StaticResource Muted}"
+                    Text="勾上表示这个分类的菜送这台厨房机；不勾则用默认厨房机。一个分类可以勾多台。"
+                    TextWrapping="Wrap" />
+
+                <ComboBox
+                    x:Name="CategoryBox"
+                    DockPanel.Dock="Top"
+                    Margin="8,0,8,8"
+                    SelectionChanged="OnCategoryChanged" />
+
+                <ListBox
+                    x:Name="BindingList"
+                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderThickness="1,1,1,0">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <CheckBox
+                                Margin="2,4"
+                                Click="OnBindingToggled"
+                                Content="{Binding Display}"
+                                IsChecked="{Binding IsBound, Mode=OneWay}"
+                                Tag="{Binding}" />
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Grid>
+
+        <Border
+            Grid.Row="1"
+            Padding="8"
+            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderThickness="0,1,0,0">
+            <TextBlock
+                Foreground="{StaticResource Muted}"
+                Text="同一台 Windows 打印机可以登记两次（一次小票、一次厨房）—— 只有一个出口的小店常这么做。改完记得「测试打印」确认。"
+                TextWrapping="Wrap" />
+        </Border>
+    </Grid>
+</UserControl>

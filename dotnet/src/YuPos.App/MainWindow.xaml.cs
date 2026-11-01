@@ -48,6 +48,7 @@ public partial class MainWindow : Window
         _pageFactories[AppPages.Cashier] = _ => new CashierPage(_services);
         _pageFactories[AppPages.TableAdmin] = _ => new TableAdminPage(_services);
         _pageFactories[AppPages.Menu] = _ => new MenuAdminPage(_services);
+        _pageFactories[AppPages.Printers] = _ => new PrinterSettingsPage(_services);
         _pageFactories[AppPages.Dashboard] = _ => new DashboardPage(_services);
 
         // 主页不是普通页面：它要"点桌台 → 带着桌名/订单去点单页"，
