@@ -86,8 +86,10 @@ public class PrintFormatTests
         Assert.Equal(TextLayout.Divider(32), lines[8]);
 
         Assert.Equal(TextLayout.FourCols("名称", "单价", "数量", "金额", 32), lines[9]);
-        Assert.Equal(TextLayout.FourCols("小炒肉", "28.00", "2份", "56.00", 32), lines[10]);
-        Assert.Equal(TextLayout.FourCols("蒜蓉小龙虾", "128.00", "1斤", "128.00", 32), lines[11]);
+
+        // 单位跟着菜名（小炒肉【份】），数量列只留阿拉伯数字
+        Assert.Equal(TextLayout.FourCols("小炒肉【份】", "28.00", "2", "56.00", 32), lines[10]);
+        Assert.Equal(TextLayout.FourCols("蒜蓉小龙虾【斤】", "128.00", "1", "128.00", 32), lines[11]);
 
         Assert.Equal(TextLayout.Divider(32), lines[12]);
         // 用 Money 生成金额文本，测试就不必重复"用哪个货币符号"这个决定
@@ -97,14 +99,53 @@ public class PrintFormatTests
         Assert.Equal(15, lines.Length);
     }
 
-    /// <summary>数量必须带单位 —— 按斤卖的菜只写数字，顾客看不懂是两斤还是两份。</summary>
+    /// <summary>
+    /// 单位写在名称里（<c>小炒肉【份】</c>），数量列只有数字。
+    /// </summary>
+    /// <remarks>
+    /// 用户 2026-11-01 要求。按斤卖的菜单位尤其重要 ——
+    /// 只写"1"顾客看不懂是一斤还是一份，所以单位不能丢，只是换了位置放。
+    /// </remarks>
     [Fact]
-    public void 小票数量必须带单位()
+    public void 小票名称带单位而数量只有数字()
     {
         var text = ReceiptTemplate.RenderText(Receipt());
 
-        Assert.Contains("2份", text, StringComparison.Ordinal);
-        Assert.Contains("1斤", text, StringComparison.Ordinal);
+        Assert.Contains("小炒肉【份】", text, StringComparison.Ordinal);
+
+        // 数量列干净：不再出现"2份"这种数字带单位的写法
+        Assert.DoesNotContain("2份", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("1斤", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 名称列宽度：58mm 只有 13 列，长菜名会截断；80mm 有 29 列，放得下。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 这是"四列 + 窄纸"的必然，不是 bug：58mm 上
+    /// 数量 4 + 单价 7 + 金额 8 = 19 列，只剩 13 列给名称 ——
+    /// 而"蒜蓉小龙虾【斤】"要 16 列。
+    /// </para>
+    /// <para>
+    /// <b>刻意不为了塞下长菜名去压缩金额列</b>：金额列要放得下 9999.99（7 列），
+    /// 压到 7 列以下遇到大额就会串列，那比截断一个菜名严重得多。
+    /// 想让菜名完整，登记一台 80mm 的小票机即可。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 长菜名在58mm会截断而在80mm放得下()
+    {
+        var narrow = ReceiptTemplate.RenderText(Receipt(32));
+        var wide = ReceiptTemplate.RenderText(Receipt(48));
+
+        // 58mm：截断了（带省略号），但行宽仍然守规矩
+        Assert.DoesNotContain("蒜蓉小龙虾【斤】", narrow, StringComparison.Ordinal);
+        Assert.All(narrow.Split('\n'), l => Assert.True(TextLayout.Width(l) <= 32, $"超宽行：{l}"));
+
+        // 80mm：完整显示
+        Assert.Contains("蒜蓉小龙虾【斤】", wide, StringComparison.Ordinal);
+        Assert.All(wide.Split('\n'), l => Assert.True(TextLayout.Width(l) <= 48, $"超宽行：{l}"));
     }
 
     /// <summary>退光的菜不该出现在给顾客的小票上。</summary>

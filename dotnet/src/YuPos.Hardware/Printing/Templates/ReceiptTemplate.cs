@@ -126,9 +126,12 @@ public static class ReceiptTemplate
             totalCent += row.AmountCent;
 
             lines.Add(TextLayout.FourCols(
-                row.Name,
+                // 单位跟着菜名（小炒肉【份】），数量列只留阿拉伯数字 ——
+                // 用户 2026-11-01 要求：数量里混着"份/斤"会让这一列看起来长短不一，
+                // 单位本来就是跟着菜走的，放在名称里更整齐。
+                $"{row.Name}【{row.Unit}】",
                 Money.ToYuanText(row.PriceCent),
-                $"{row.Qty}{row.Unit}",
+                row.Qty.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Money.ToYuanText(row.AmountCent),
                 cols));
         }

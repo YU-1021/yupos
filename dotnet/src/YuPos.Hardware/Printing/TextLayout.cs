@@ -137,15 +137,24 @@ public static class TextLayout
     /// 四列排版：名称 / 单价 / 数量 / 金额（消费小票用）。
     /// </summary>
     /// <remarks>
-    /// 列宽固定为 数量 5 / 单价 7 / 金额 8，剩下的都给名称。
-    /// 58mm（32 列）下名称只剩 12 列 —— 长菜名会被截断，这是"四列 + 窄纸"的必然结果；
-    /// 想让菜名完整就登记一台 80mm 的小票机（名称能拿到 28 列）。
+    /// <para>
+    /// 列宽固定为 数量 5 / 单价 7 / 金额 7，剩下的都给名称（58mm 下是 13 列）。
+    /// </para>
+    /// <para>
+    /// <b>数量给 5 列而不是 4</b>：数据只有一两位数字，但表头"数量"要 4 列 ——
+    /// 给 4 列时表头会与"单价"挤成"单价数量"，看不出是两列。
+    /// 这一列是从金额列挪过来的：金额 7 列放得下 9999.99，够用。
+    /// </para>
+    /// <para>
+    /// 长菜名在 58mm 上会被截断（带省略号），这是"四列 + 窄纸"的必然；
+    /// 想让菜名完整就登记一台 80mm 的小票机。
+    /// </para>
     /// </remarks>
     public static string FourCols(string? name, string? price, string? qty, string? amount, int width)
     {
         const int qtyWidth = 5;
         const int priceWidth = 7;
-        const int amountWidth = 8;
+        const int amountWidth = 7;
         var nameWidth = Math.Max(4, width - qtyWidth - priceWidth - amountWidth);
 
         return PadRight(TruncateEllipsis(name, nameWidth), nameWidth)
