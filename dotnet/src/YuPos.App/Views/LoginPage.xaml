@@ -4,12 +4,17 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!--
-        登录门：选操作员 → 需要口令就输口令 → 进入。
+        ══════════════ 登录门 ══════════════
 
-        用原生 StackPanel 居中，给 MinWidth/MaxWidth 而不是写死 Width ——
-        写死宽度在高 DPI 下会把中文截掉。
+        只问一个店铺口令（用户要求"不需要设置操作员，登录逻辑改为密码登录"）。
+
+        原来要"先选一个操作员、再输他的口令"，收银台上常常就一台机器一两个人，
+        那一排人是多余的一步 —— 而且人少了那个列表只有一行，看着更奇怪。
+
+        **没设口令时直接放行**：单人小店开机就该直接进，
+        不该被一个从没设过的口令挡在门外。
     -->
-    <Grid>
+    <Grid Background="{x:Static SystemColors.ControlBrush}">
         <StackPanel
             MinWidth="320"
             MaxWidth="420"
@@ -18,50 +23,33 @@
             <TextBlock
                 x:Name="ShopNameText"
                 HorizontalAlignment="Center"
-                Style="{StaticResource Title}" />
+                FontSize="24"
+                FontWeight="Bold" />
             <TextBlock
-                Margin="0,0,0,8"
+                x:Name="SubtitleText"
+                Margin="0,6,0,0"
                 HorizontalAlignment="Center"
-                Style="{StaticResource Caption}"
-                Text="请选择操作员" />
+                Foreground="{StaticResource Muted}"
+                Text="输入口令进入" />
 
-            <ListBox
-                x:Name="OperatorList"
-                MaxHeight="240"
-                SelectionChanged="OnOperatorChanged">
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <DockPanel Margin="2,4">
-                            <TextBlock
-                                DockPanel.Dock="Right"
-                                VerticalAlignment="Center"
-                                Foreground="{StaticResource Muted}"
-                                Text="{Binding RoleText}" />
-                            <TextBlock VerticalAlignment="Center" Text="{Binding Name}" />
-                        </DockPanel>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
-
-            <StackPanel
-                x:Name="PasswordArea"
-                Margin="0,12,0,0"
-                Visibility="Collapsed">
-                <TextBlock Margin="0,0,0,4" Text="口令" />
-                <PasswordBox x:Name="PasswordInput" PasswordChanged="OnPasswordChanged" />
+            <StackPanel x:Name="PasswordArea" Margin="0,20,0,0">
+                <PasswordBox
+                    x:Name="PasswordInput"
+                    HorizontalAlignment="Stretch" />
             </StackPanel>
 
             <TextBlock
                 x:Name="ErrorText"
-                Margin="0,12,0,0"
+                Margin="0,8,0,0"
+                HorizontalAlignment="Center"
                 Foreground="{StaticResource Danger}"
-                TextWrapping="Wrap"
                 Visibility="Collapsed" />
 
             <Button
                 x:Name="SignInButton"
                 Margin="0,16,0,0"
-                HorizontalAlignment="Stretch"
+                HorizontalAlignment="Center"
+                MinWidth="160"
                 Click="OnSignIn"
                 Content="进入"
                 IsDefault="True"

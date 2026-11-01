@@ -41,7 +41,7 @@ public class OrderingFlowTests : IDisposable
     /// 漏掉它测试会表现为"点了开单没反应"（其实是弹了错误提示）。
     /// </remarks>
     private static void SignIn(AppServices services) =>
-        services.Session.SignIn(services.Repositories.Operators.All()[0].Id);
+        services.Session.SignIn();
     /// <summary>按名字找具名控件</summary>
     private static T Find<T>(FrameworkElement root, string name)
         where T : FrameworkElement =>

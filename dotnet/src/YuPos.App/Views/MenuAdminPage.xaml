@@ -191,7 +191,7 @@
                         Content="送厨房（打印厨房单）" />
 
                     <TextBlock Margin="0,12,0,4" Text="指定出品口（可空 = 按分类或默认）" />
-                    <ComboBox x:Name="KitchenPrinterBox" />
+                    <ComboBox x:Name="KitchenPrinterBox" DisplayMemberPath="Display" />
 
                     <Button
                         Margin="0,16,0,0"

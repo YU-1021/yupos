@@ -195,107 +195,41 @@
                 </ScrollViewer>
             </TabItem>
 
-            <!--  ══════════ 操作员 ══════════  -->
-            <TabItem Header="操作员">
-                <Grid Margin="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*" MinWidth="260" />
-                        <ColumnDefinition Width="1.6*" MinWidth="240" />
-                    </Grid.ColumnDefinitions>
+            <!--  ══════════ 登录口令 ══════════  -->
+            <TabItem Header="登录口令">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="16" MaxWidth="560" HorizontalAlignment="Left">
 
-                    <DockPanel Grid.Column="0">
-                        <DataGrid
-                            x:Name="OperatorGrid"
-                            AutoGenerateColumns="False"
-                            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
-                            BorderThickness="1"
-                            IsReadOnly="True"
-                            SelectionChanged="OnOperatorChanged"
-                            SelectionMode="Single">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn
-                                    Binding="{Binding Name}"
-                                    Header="姓名"
-                                    Width="*" />
-                                <DataGridTextColumn
-                                    Binding="{Binding RoleText}"
-                                    Header="角色"
-                                    Width="80" />
-                                <DataGridTextColumn
-                                    Binding="{Binding PasswordText}"
-                                    Header="口令"
-                                    Width="80" />
-                                <DataGridTextColumn
-                                    Binding="{Binding StatusText}"
-                                    Header="状态"
-                                    Width="80" />
-                            </DataGrid.Columns>
-                        </DataGrid>
-                    </DockPanel>
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="进入程序的口令" />
+                        <TextBlock
+                            Margin="0,6,0,10"
+                            Foreground="{StaticResource Muted}"
+                            TextWrapping="Wrap"
+                            Text="只问一个口令，不再分操作员。留空 = 免口令：开机直接进入，不弹这个界面。单人小店建议留空。" />
 
-                    <ScrollViewer Grid.Column="1" Margin="12,0,0,0" VerticalScrollBarVisibility="Auto">
-                        <StackPanel>
-                            <TextBlock x:Name="OperatorFormTitle" Style="{StaticResource SectionTitle}" Text="新增操作员" />
+                        <TextBlock x:Name="CurrentPasswordText" Margin="0,0,0,10" FontWeight="Bold" />
 
-                            <TextBlock Margin="0,8,0,4" Text="姓名" />
-                            <TextBox x:Name="OperatorNameBox" />
+                        <TextBlock Margin="0,0,0,4" Text="新口令（留空 = 清除口令，改成免口令）" />
+                        <PasswordBox x:Name="NewPasswordBox" />
 
-                            <TextBlock Margin="0,8,0,4" Text="角色" />
-                            <StackPanel Orientation="Horizontal">
-                                <RadioButton
-                                    x:Name="CashierRadio"
-                                    VerticalAlignment="Center"
-                                    Content="收银员"
-                                    GroupName="Role" />
-                                <RadioButton
-                                    x:Name="ManagerRadio"
-                                    Margin="16,0,0,0"
-                                    VerticalAlignment="Center"
-                                    Content="店长"
-                                    GroupName="Role" />
-                            </StackPanel>
+                        <TextBlock Margin="0,8,0,4" Text="再输一遍" />
+                        <PasswordBox x:Name="ConfirmPasswordBox" />
 
-                            <TextBlock Margin="0,8,0,4" Text="口令（留空 = 免口令）" />
-                            <PasswordBox x:Name="OperatorPasswordBox" />
-                            <TextBlock
-                                Margin="0,4,0,0"
-                                Foreground="{StaticResource Muted}"
-                                TextWrapping="Wrap"
-                                Text="单人小店可以留空：开机直接进入，不弹口令。" />
+                        <Button
+                            Margin="0,16,0,0"
+                            HorizontalAlignment="Left"
+                            MinWidth="160"
+                            Click="OnSavePassword"
+                            Content="保存口令"
+                            Style="{StaticResource PrimaryButton}" />
 
-                            <Button
-                                Margin="0,16,0,0"
-                                HorizontalAlignment="Stretch"
-                                Click="OnSaveOperator"
-                                Content="保存"
-                                Style="{StaticResource PrimaryButton}" />
-
-                            <Button
-                                Margin="0,6,0,0"
-                                HorizontalAlignment="Stretch"
-                                Click="OnNewOperator"
-                                Content="改为新增" />
-
-                            <Button
-                                Margin="0,6,0,0"
-                                HorizontalAlignment="Stretch"
-                                Click="OnToggleOperator"
-                                Content="停用 / 启用" />
-
-                            <Button
-                                Margin="0,6,0,0"
-                                HorizontalAlignment="Stretch"
-                                Click="OnDeleteOperator"
-                                Content="删除" />
-
-                            <TextBlock
-                                x:Name="OperatorMessageText"
-                                Margin="0,12,0,0"
-                                TextWrapping="Wrap"
-                                Visibility="Collapsed" />
-                        </StackPanel>
-                    </ScrollViewer>
-                </Grid>
+                        <TextBlock
+                            x:Name="PasswordMessageText"
+                            Margin="0,12,0,0"
+                            TextWrapping="Wrap"
+                            Visibility="Collapsed" />
+                    </StackPanel>
+                </ScrollViewer>
             </TabItem>
         </TabControl>
 

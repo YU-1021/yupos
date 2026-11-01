@@ -27,7 +27,7 @@ public class CashierMapTests : IDisposable
     }
 
     private static void SignIn(YuPos.App.Services.AppServices services) =>
-        services.Session.SignIn(services.Repositories.Operators.All()[0].Id);
+        services.Session.SignIn();
 
     /// <summary>在可视树里找第一个桌位按钮</summary>
     private static Button? FindTableButton(DependencyObject node, string tableName)

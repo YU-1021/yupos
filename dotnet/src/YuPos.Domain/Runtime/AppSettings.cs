@@ -53,6 +53,16 @@ public sealed class AppSettings
 
         /// <summary>诊断/备份/模拟小票的输出目录；留空表示桌面下的 yupos-诊断</summary>
         public string OutputDir { get; set; } = string.Empty;
+
+        /// <summary>
+        /// 进入程序的店铺口令（scrypt 哈希，形如 <c>scrypt$salt$hash</c>）。
+        /// 空 = 免口令，开机直接进入（单人小店常见）。
+        /// </summary>
+        /// <remarks>
+        /// 放在配置里而不是数据库里：这是"这台机器谁能用"的问题，
+        /// 与经营数据无关；换台机器各设各的也合理。
+        /// </remarks>
+        public string LoginPasswordHash { get; set; } = string.Empty;
     }
 
     /// <summary>顾客小票</summary>

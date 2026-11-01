@@ -183,6 +183,7 @@
                     x:Name="CategoryBox"
                     DockPanel.Dock="Top"
                     Margin="8,0,8,8"
+                    DisplayMemberPath="Name"
                     SelectionChanged="OnCategoryChanged" />
 
                 <ListBox

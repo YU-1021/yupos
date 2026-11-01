@@ -1,11 +1,9 @@
-using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using YuPos.App.Services;
 using YuPos.Application.Settings;
 using YuPos.Domain;
-using YuPos.Domain.Entities;
 using YuPos.Domain.Runtime;
 
 namespace YuPos.App.Views;
@@ -23,9 +21,6 @@ public partial class SettingsPage : UserControl
     private readonly AppServices _services;
     private readonly SettingsService _settings;
     private readonly AppSettings _config;
-    private readonly ObservableCollection<OperatorRow> _operators = [];
-
-    private long? _editingOperatorId;
 
     public SettingsPage(AppServices services)
     {
@@ -37,13 +32,12 @@ public partial class SettingsPage : UserControl
 
         InitializeComponent();
 
-        OperatorGrid.ItemsSource = _operators;
         ReceiptPaperBox.ItemsSource = PaperOptions();
         KitchenPaperBox.ItemsSource = PaperOptions();
         WxSignTypeBox.ItemsSource = new[] { "HMAC-SHA256", "MD5" };
 
         LoadSettings();
-        ReloadOperators();
+        ReloadPasswordState();
 
         FooterText.Text = $"配置文件：{SettingsService.ConfigFile}";
     }
@@ -141,181 +135,72 @@ public partial class SettingsPage : UserControl
         }
     }
 
-    // ─────────────────────── 操作员 ───────────────────────
+    // ─────────────────────── 登录口令 ───────────────────────
 
-    private void ReloadOperators()
+    /// <summary>刷新"当前是否设了口令"的说明</summary>
+    private void ReloadPasswordState()
     {
-        var keep = _editingOperatorId;
+        var has = YuPos.Data.Security.PasswordHasher.HasPassword(_config.App.LoginPasswordHash);
 
-        _operators.Clear();
-        foreach (var op in _settings.Operators())
-        {
-            _operators.Add(new OperatorRow(
-                op.Id,
-                op.IsEnabled ? op.Name : $"{op.Name}（已停用）",
-                SettingsService.RoleText(op.Role),
-                YuPos.Data.Security.PasswordHasher.HasPassword(op.PwdHash) ? "已设置" : "免口令",
-                op.IsEnabled ? "启用" : "已停用",
-                op));
-        }
+        CurrentPasswordText.Text = has
+            ? "当前：已设口令（开机需要输入口令才能进入）"
+            : "当前：免口令（开机直接进入）";
 
-        if (keep is { } id)
+        CurrentPasswordText.Foreground = (Brush)FindResource(has ? "Ok" : "Muted");
+        NewPasswordBox.Clear();
+        ConfirmPasswordBox.Clear();
+        PasswordMessageText.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 保存登录口令。
+    /// </summary>
+    /// <remarks>
+    /// 留空 = 清除口令（改成免口令）。两次输入必须一致 ——
+    /// 口令是隐藏输入的，打错了当场看不出来，只能靠"输两遍"兜住。
+    /// </remarks>
+    private void OnSavePassword(object sender, RoutedEventArgs e)
+    {
+        try
         {
-            var row = _operators.FirstOrDefault(r => r.Id == id);
-            if (row is not null)
+            var first = NewPasswordBox.Password;
+            var second = ConfirmPasswordBox.Password;
+
+            if (first != second)
             {
-                OperatorGrid.SelectedItem = row;
-            }
-        }
-    }
-
-    private void OnOperatorChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (OperatorGrid.SelectedItem is not OperatorRow row)
-        {
-            return;
-        }
-
-        _editingOperatorId = row.Id;
-        OperatorFormTitle.Text = $"修改：{row.Operator.Name}";
-
-        OperatorNameBox.Text = row.Operator.Name;
-        CashierRadio.IsChecked = row.Operator.Role == OperatorRole.Cashier;
-        ManagerRadio.IsChecked = row.Operator.Role == OperatorRole.Manager;
-        OperatorPasswordBox.Password = string.Empty;
-
-        HideOperatorMessage();
-    }
-
-    private void OnNewOperator(object sender, RoutedEventArgs e)
-    {
-        _editingOperatorId = null;
-        OperatorFormTitle.Text = "新增操作员";
-        OperatorNameBox.Text = string.Empty;
-        CashierRadio.IsChecked = true;
-        ManagerRadio.IsChecked = false;
-        OperatorPasswordBox.Password = string.Empty;
-        HideOperatorMessage();
-        OperatorNameBox.Focus();
-    }
-
-    private void OnSaveOperator(object sender, RoutedEventArgs e)
-    {
-        RunOperator(() =>
-        {
-            var role = ManagerRadio.IsChecked == true ? OperatorRole.Manager : OperatorRole.Cashier;
-            var password = OperatorPasswordBox.Password;
-
-            if (_editingOperatorId is { } id)
-            {
-                _settings.RenameOperator(id, OperatorNameBox.Text);
-                _settings.SetRole(id, role);
-
-                // 口令留空表示"不改"（编辑时不该把已有口令清掉）
-                if (password.Length > 0)
-                {
-                    _settings.SetPassword(id, password);
-                }
-
-                ReloadOperators();
-                ShowOperatorMessage($"已保存「{OperatorNameBox.Text.Trim()}」", isError: false);
-                return;
+                throw new DomainValidationException("两次输入的口令不一致");
             }
 
-            var op = _settings.AddOperator(OperatorNameBox.Text, role, password);
+            _config.App.LoginPasswordHash = YuPos.Data.Security.PasswordHasher.Hash(first) ?? string.Empty;
+            SettingsService.Save(_config);
 
-            ReloadOperators();
-            _editingOperatorId = op.Id;
-            OperatorFormTitle.Text = $"修改：{op.Name}";
-            ShowOperatorMessage(
-                password.Length > 0
-                    ? $"已新增「{op.Name}」（已设口令）"
-                    : $"已新增「{op.Name}」（免口令，开机直接进入）",
+            ReloadPasswordState();
+            ShowPasswordMessage(
+                first.Length == 0 ? "已清除口令：以后开机直接进入" : "已设置口令：下次启动需要输入口令",
                 isError: false);
-        });
+        }
+        catch (DomainException ex)
+        {
+            ShowPasswordMessage(ex.Message, isError: true);
+        }
     }
 
-    private void OnToggleOperator(object sender, RoutedEventArgs e)
+    private void ShowPasswordMessage(string message, bool isError)
     {
-        if (OperatorGrid.SelectedItem is not OperatorRow row)
-        {
-            ShowOperatorMessage("请先选一个操作员", isError: true);
-            return;
-        }
-
-        RunOperator(() =>
-        {
-            _settings.SetEnabled(row.Id, !row.Operator.IsEnabled);
-            ReloadOperators();
-            ShowOperatorMessage($"「{row.Operator.Name}」已{(row.Operator.IsEnabled ? "停用" : "启用")}", isError: false);
-        });
-    }
-
-    private void OnDeleteOperator(object sender, RoutedEventArgs e)
-    {
-        if (OperatorGrid.SelectedItem is not OperatorRow row)
-        {
-            ShowOperatorMessage("请先选一个操作员", isError: true);
-            return;
-        }
-
-        if (MessageBox.Show(
-                $"确定删除操作员「{row.Operator.Name}」？\n\n（经手过订单的人不允许删除，只能停用）",
-                "删除操作员",
-                MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning) != MessageBoxResult.OK)
-        {
-            return;
-        }
-
-        RunOperator(() =>
-        {
-            _settings.DeleteOperator(row.Id);
-            _editingOperatorId = null;
-            OnNewOperator(sender, e);
-            ReloadOperators();
-            ShowOperatorMessage($"已删除「{row.Operator.Name}」", isError: false);
-        });
+        PasswordMessageText.Text = message;
+        PasswordMessageText.Foreground = (Brush)FindResource(isError ? "Danger" : "Ok");
+        PasswordMessageText.Visibility = Visibility.Visible;
     }
 
     // ─────────────────────── 辅助 ───────────────────────
 
     private static string[] PaperOptions() => ["32 列（58mm）", "48 列（80mm）"];
 
-    private void RunOperator(Action action)
-    {
-        try
-        {
-            action();
-        }
-        catch (DomainException ex)
-        {
-            ShowOperatorMessage(ex.Message, isError: true);
-        }
-    }
-
+    /// <summary>设置保存后的提示（店铺与运行 / 票据两页共用）</summary>
     private void ShowSettingsMessage(string message, bool isError)
     {
         SettingsMessageText.Text = message;
         SettingsMessageText.Foreground = (Brush)FindResource(isError ? "Danger" : "Ok");
         SettingsMessageText.Visibility = Visibility.Visible;
     }
-
-    private void ShowOperatorMessage(string message, bool isError)
-    {
-        OperatorMessageText.Text = message;
-        OperatorMessageText.Foreground = (Brush)FindResource(isError ? "Danger" : "Ok");
-        OperatorMessageText.Visibility = Visibility.Visible;
-    }
-
-    private void HideOperatorMessage() => OperatorMessageText.Visibility = Visibility.Collapsed;
-
-    /// <summary>操作员列表一行</summary>
-    public sealed record OperatorRow(
-        long Id,
-        string Name,
-        string RoleText,
-        string PasswordText,
-        string StatusText,
-        Operator Operator);
 }

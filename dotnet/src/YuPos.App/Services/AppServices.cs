@@ -45,7 +45,7 @@ public sealed class AppServices : IDisposable
             () => AppMode.Derive(Settings.App.Mode),
             settings.Printer.SimulateDir);
 
-        Session = new SessionService(Repositories);
+        Session = new SessionService(Repositories, settings);
         Orders = new OrderService(Repositories);
         Printing = new PrintService(Repositories, Orders, Printer, settings);
     }

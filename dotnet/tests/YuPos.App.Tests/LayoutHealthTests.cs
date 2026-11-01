@@ -273,8 +273,16 @@ public class LayoutHealthTests : IDisposable
 
             foreach (var (name, page) in new (string, FrameworkElement)[]
                      {
-                         ("点单", Layout(new YuPos.App.Views.OrderPage(services, Navigation.OrderSession.Takeaway()), 1200, 800)),
+                         // **所有页面都要在这里** —— 漏一个就意味着那页的
+                         // "列表显示成 CategoryOption{Id=1, Name=热菜}" 没人拦。
+                         // 这个 bug 已经犯过三次：分类列表、出品口下拉、分类下拉。
+                         ("点菜", Layout(new YuPos.App.Views.HomePage(services), 1200, 800)),
+                         ("点菜明细", Layout(new YuPos.App.Views.OrderPage(services, Navigation.OrderSession.Takeaway()), 1200, 800)),
                          ("收银", Layout(new YuPos.App.Views.CashierPage(services), 1200, 800)),
+                         ("桌台管理", Layout(new YuPos.App.Views.TableAdminPage(services), 1200, 800)),
+                         ("菜单管理", Layout(new YuPos.App.Views.MenuAdminPage(services), 1200, 800)),
+                         ("打印机设置", Layout(new YuPos.App.Views.PrinterSettingsPage(services), 1200, 800)),
+                         ("自检面板", Layout(new YuPos.App.Views.DashboardPage(services), 1200, 800)),
                          ("登录", Layout(new YuPos.App.Views.LoginPage(services), 600, 500))
                      })
             {
@@ -322,7 +330,7 @@ public class LayoutHealthTests : IDisposable
         cart.SetTable("6");
         var dish = repos.Dishes.All().First();
         cart.AddDish(dish, categoryName: "热菜");
-        services.Orders.CreateOrder(cart, services.Session.AvailableOperators()[0].Id);
+        services.Orders.CreateOrder(cart, services.Repositories.Operators.All()[0].Id);
     }
 
     /// <summary>遍历可视树，收集所有可见文字</summary>
