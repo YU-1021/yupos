@@ -200,6 +200,9 @@
                                             <TextBlock
                                                 Foreground="{StaticResource Muted}"
                                                 Text="{Binding Remark}" />
+                                            <TextBlock
+                                                Foreground="{StaticResource Danger}"
+                                                Text="{Binding KitchenText}" />
                                         </StackPanel>
                                     </DockPanel>
                                 </DataTemplate>
@@ -277,6 +280,10 @@
                                                 <TextBlock
                                                     Foreground="{StaticResource Muted}"
                                                     Text="{Binding RemarkText}" />
+                                                <!--  凉菜酒水这类不进厨房的菜，在点菜时就要看得见  -->
+                                                <TextBlock
+                                                    Foreground="{StaticResource Danger}"
+                                                    Text="{Binding KitchenText}" />
                                             </StackPanel>
 
                                             <!--

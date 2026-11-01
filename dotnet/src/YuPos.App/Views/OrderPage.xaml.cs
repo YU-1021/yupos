@@ -143,7 +143,8 @@ public partial class OrderPage : UserControl
             _existing.Add(new ExistingRow(
                 PortionNumber.WithLabel(line.DishName, labels[i]),
                 $"{line.EffectiveQty}{line.Unit}",
-                string.IsNullOrWhiteSpace(line.Remark) ? string.Empty : $"备注：{line.Remark}"));
+                string.IsNullOrWhiteSpace(line.Remark) ? string.Empty : $"备注：{line.Remark}",
+                line.PrintKitchen ? string.Empty : "不上厨房"));
         }
 
         ExistingArea.Visibility = _existing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -499,7 +500,8 @@ public partial class OrderPage : UserControl
     /// <param name="DishText">菜名 + 圈号（<c>小炒肉 ②</c>；单份时不带圈号）</param>
     /// <param name="Qty">份数（已带单位，如 <c>1份</c>）</param>
     /// <param name="Remark">备注（没备注时为空串）</param>
-    public sealed record ExistingRow(string DishText, string Qty, string Remark);
+    /// <param name="KitchenText">"不上厨房"提示（送厨房时为空串）</param>
+    public sealed record ExistingRow(string DishText, string Qty, string Remark, string KitchenText);
 
     /// <summary>
     /// 购物车行（**一行 = 一份**）。

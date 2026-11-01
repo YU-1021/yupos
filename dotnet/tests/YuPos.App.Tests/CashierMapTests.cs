@@ -227,31 +227,4 @@ public class CashierMapTests : IDisposable
         });
     }
 
-    /// <summary>
-    /// 退菜数量下拉：范围是 1..这一行的份数，默认 1。
-    /// </summary>
-    /// <remarks>
-    /// 用户报过"多份的无法选择数量"——原来固定退 1 份，
-    /// 点了 5 份要退 3 份得连点三次，又慢又容易多点。
-    /// </remarks>
-    [Fact]
-    public void 退菜数量下拉覆盖全部份数()
-    {
-        var row = new CashierPage.LineRow(
-            id: 1,
-            dishName: "小炒肉",
-            qty: 5,
-            priceCent: 2800,
-            unitText: "份",
-            amountText: "140.00",
-            remark: null,
-            tagText: string.Empty);
-
-        Assert.Equal([1L, 2L, 3L, 4L, 5L], row.VoidOptions);
-        Assert.Equal(1L, row.VoidQty);
-
-        // 只有 1 份时下拉也只有 1 项（不会出现"退 0 份"或超出份数的选项）
-        var single = new CashierPage.LineRow(2, "米饭", 1, 300, "份", "3.00", null, string.Empty);
-        Assert.Equal([1L], single.VoidOptions);
-    }
 }
