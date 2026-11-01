@@ -28,9 +28,6 @@ namespace YuPos.App.Views;
 /// </summary>
 public partial class OrderPage : UserControl
 {
-    /// <summary>桌号预设：1~12 号桌（与旧版一致）</summary>
-    private static readonly string[] TablePresetValues =
-        [.. Enumerable.Range(1, 12).Select(i => i.ToString(CultureInfo.InvariantCulture))];
 
     private readonly AppServices _services;
     private readonly DraftCart _cart = new();
@@ -53,7 +50,6 @@ public partial class OrderPage : UserControl
 
         InitializeComponent();
 
-        TableItems.ItemsSource = TablePresetValues;
         CategoryList.ItemsSource = _categories;
         DishList.ItemsSource = _dishes;
         CartList.ItemsSource = _rows;
@@ -78,43 +74,70 @@ public partial class OrderPage : UserControl
     {
         if (_session.IsAddMode)
         {
-            _orderId = _session.OrderId;
-
-            var detail = _services.Orders.GetDetail(_orderId!.Value);
-            if (detail is null)
-            {
-                ShowMessage("这张单已不存在，请回主页刷新", isError: true);
-                return;
-            }
-
-            _cart.SetTable(detail.Order.TableNo);
-            _cart.SetPeopleCount(detail.Order.PeopleCount);
-
-            _existing.Clear();
-            foreach (var line in detail.Lines.Effective.Where(l => l.EffectiveQty > 0))
-            {
-                _existing.Add(new ExistingRow(line.DishName, line.EffectiveQty));
-            }
-
-            ExistingArea.Visibility = _existing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            ExistingArea.Header = $"已点菜品（{_existing.Count} 项）";
-
-            SaveButton.Content = "加菜";
-            SessionText.Text = $"{TableNumber.Display(detail.Order.TableNo)}　{detail.Order.OrderNo}　加菜";
-            SendKitchenButton.IsEnabled = true;
-            PackButton.Visibility = Visibility.Collapsed;
-
+            AttachToOrder(_session.OrderId!.Value, "加菜模式：点菜后按「加菜」追加到这张单");
             return;
         }
 
-        // 新开台：桌名与人数由主页带过来
+        // 新开台：桌名与人数由主页带过来。此时还没有订单，
+        // 点完菜按「开单」才落库；落库后**同一个页面自动变成加菜模式**。
         _cart.SetTable(_session.TableName);
         _cart.SetPeopleCount(_session.PeopleCount);
 
         SaveButton.Content = "开单";
         SessionText.Text = _session.TableName is { Length: > 0 } table
-            ? $"{TableNumber.Display(table)}　{_session.PeopleCount} 人　待开台"
-            : $"打包带走　{_session.PeopleCount} 人　待开单";
+            ? $"{TableNumber.Display(table)}　{_session.PeopleCount} 人"
+            : $"打包带走　{_session.PeopleCount} 人";
+        SessionHintText.Text = "点完菜后按「开单」";
+    }
+
+    /// <summary>
+    /// 把页面挂到一张已存在的订单上（进入加菜模式）。
+    /// </summary>
+    /// <remarks>
+    /// 新开台「开单」之后也走这里 —— 这是关键：
+    /// 开完单留在同一个页面继续加菜，而不是清空购物车、
+    /// 让人以为没成功、也不知道去哪儿加菜。
+    /// </remarks>
+    private void AttachToOrder(long orderId, string hint)
+    {
+        var detail = _services.Orders.GetDetail(orderId);
+        if (detail is null)
+        {
+            ShowMessage("这张单已不存在，请回主页刷新", isError: true);
+            return;
+        }
+
+        _orderId = orderId;
+        _cart.SetTable(detail.Order.TableNo);
+        _cart.SetPeopleCount(detail.Order.PeopleCount);
+
+        LoadExisting();
+
+        SaveButton.Content = "加菜";
+        SendKitchenButton.IsEnabled = true;
+        SessionText.Text = $"{TableNumber.Display(detail.Order.TableNo)}　{detail.Order.OrderNo}";
+        SessionHintText.Text = hint;
+    }
+
+    /// <summary>重新读一遍「已点菜品」（开单与加菜后都要刷）</summary>
+    private void LoadExisting()
+    {
+        _existing.Clear();
+
+        var detail = _orderId is { } id ? _services.Orders.GetDetail(id) : null;
+        if (detail is null)
+        {
+            ExistingArea.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        foreach (var line in detail.Lines.Effective.Where(l => l.EffectiveQty > 0))
+        {
+            _existing.Add(new ExistingRow(line.DishName, line.EffectiveQty));
+        }
+
+        ExistingArea.Visibility = _existing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ExistingArea.Header = $"已点菜品（{_existing.Count} 项，退菜请到收银页）";
     }
 
     // ─────────────────────── 菜单 ───────────────────────
@@ -187,21 +210,6 @@ public partial class OrderPage : UserControl
         {
             ShowMessage(ex.Message);
         }
-    }
-
-    private void OnTableClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string tableNo })
-        {
-            _cart.SetTable(tableNo);
-            RefreshCart();
-        }
-    }
-
-    private void OnPackClick(object sender, RoutedEventArgs e)
-    {
-        _cart.SetTable(null);
-        RefreshCart();
     }
 
     private void OnClearClick(object sender, RoutedEventArgs e)
@@ -282,17 +290,22 @@ public partial class OrderPage : UserControl
         {
             var operatorId = _services.Session.RequireOperatorId();
 
-            if (_session.IsAddMode)
+            // 已经有单 → 加菜；还没有 → 开单。
+            // 用 _orderId 判断而不是会话里的初始模式：
+            // 新开台"开单"之后这个页面就变成了加菜模式，
+            // 再点菜应当追加到同一张单上。
+            if (_orderId is { } existingOrderId)
             {
-                // 加菜：往已有单上追加 ADD 行，不改动原行
-                var updated = _services.Orders.AddDishes(_orderId!.Value, _cart, operatorId);
+                var updated = _services.Orders.AddDishes(existingOrderId, _cart, operatorId);
                 _cart.ClearLinesOnly();
                 RefreshCart();
 
-                // 加完刷新"已点菜品"，让收银员看到确实加上去了
-                LoadExistingOnly();
+                // 刷"已点菜品"，让收银员看到确实加上去了
+                LoadExisting();
 
-                ShowMessage($"已加菜，当前合计 {Money.ToYuanWithSymbol(updated.TotalCent)}（记得出单到厨房）", isError: false);
+                ShowMessage(
+                    $"已加菜，当前合计 {Money.ToYuanWithSymbol(updated.TotalCent)}（记得出单到厨房）",
+                    isError: false);
                 return;
             }
 
@@ -301,47 +314,23 @@ public partial class OrderPage : UserControl
                 operatorId,
                 _services.Settings.App.OrderNoPrefix);
 
-            _orderId = order.Id;
             _cart.ClearLinesOnly();
             RefreshCart();
 
-            // 开完单才能出单到厨房
-            SendKitchenButton.IsEnabled = true;
-            SaveButton.Content = "继续加菜";
+            // 开完单**留在本页并切到加菜模式**：显示已点菜品、按钮变「加菜」。
+            // 否则清空购物车会让人以为没开成，也不知道去哪儿加菜。
+            AttachToOrder(order.Id, "已开单：继续点菜会自动加成加菜");
 
             ShowMessage(
                 $"已开单 {order.OrderNo}（{TableNumber.Display(order.TableNo)}），" +
-                $"合计 {Money.ToYuanWithSymbol(order.TotalCent)}（记得出单到厨房）",
+                $"合计 {Money.ToYuanWithSymbol(order.TotalCent)}　" +
+                "可继续点菜加菜，或按「出单到厨房」",
                 isError: false);
         }
         catch (DomainException ex)
         {
             ShowMessage(ex.Message);
         }
-    }
-
-    /// <summary>重新读一遍已有明细（加菜后用）</summary>
-    private void LoadExistingOnly()
-    {
-        if (_orderId is not { } id)
-        {
-            return;
-        }
-
-        var detail = _services.Orders.GetDetail(id);
-        if (detail is null)
-        {
-            return;
-        }
-
-        _existing.Clear();
-        foreach (var line in detail.Lines.Effective.Where(l => l.EffectiveQty > 0))
-        {
-            _existing.Add(new ExistingRow(line.DishName, line.EffectiveQty));
-        }
-
-        ExistingArea.Visibility = _existing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ExistingArea.Header = $"已点菜品（{_existing.Count} 项）";
     }
 
     /// <summary>

@@ -115,7 +115,8 @@ public class LayoutHealthTests : IDisposable
             AssertArea(page, "CartPanel", w, h);
             AssertArea(page, "CategoryList", w, h);
             AssertArea(page, "TotalText", w, h);
-            AssertArea(page, "TableItems", w, h);
+            // 顶部只显示"这是哪一桌"，不再有选桌区（桌台在主页选好了）
+            AssertArea(page, "SessionText", w, h);
         });
     }
 

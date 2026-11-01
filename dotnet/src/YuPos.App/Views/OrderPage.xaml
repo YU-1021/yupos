@@ -23,46 +23,27 @@
         </Grid.RowDefinitions>
 
         <!--  ══ 桌号 ══  -->
+        <!--
+            顶部只显示"这是哪一桌、什么单"，**不再提供选桌** ——
+            桌台在主页的桌台图上选好了，这里再摆一排桌号既冗余又让人困惑
+            （会以为要点两遍才生效）。
+        -->
         <Border
             Grid.Row="0"
-            Padding="8"
+            Padding="10,8"
             BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
             BorderThickness="0,0,0,1">
             <DockPanel>
                 <TextBlock
-                    DockPanel.Dock="Left"
-                    Margin="0,0,12,0"
-                    VerticalAlignment="Center"
-                    FontWeight="Bold"
-                    Text="桌号" />
-                <Button
-                    x:Name="PackButton"
-                    DockPanel.Dock="Right"
-                    Click="OnPackClick"
-                    Content="打包带走" />
-                <TextBlock
                     x:Name="SessionText"
-                    DockPanel.Dock="Right"
-                    Margin="0,0,12,0"
                     VerticalAlignment="Center"
+                    FontSize="16"
                     FontWeight="Bold" />
-                <ItemsControl x:Name="TableItems">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Button
-                                MinWidth="52"
-                                Margin="0,2,6,2"
-                                Click="OnTableClick"
-                                Content="{Binding}"
-                                Tag="{Binding}" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <TextBlock
+                    x:Name="SessionHintText"
+                    DockPanel.Dock="Right"
+                    VerticalAlignment="Center"
+                    Foreground="{StaticResource Muted}" />
             </DockPanel>
         </Border>
 
