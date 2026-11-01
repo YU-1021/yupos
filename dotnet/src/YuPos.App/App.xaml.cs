@@ -25,6 +25,9 @@ public partial class App : System.Windows.Application
 {
     private AppServices? _services;
 
+    /// <summary>单实例锁（进程活着就持有；退出时释放）</summary>
+    private Diagnostics.SingleInstance? _instance;
+
     /// <summary>界面线程连续出错的次数（用来判断"是不是该让人重启"）</summary>
     private int _uiExceptionCount;
 
@@ -74,6 +77,41 @@ public partial class App : System.Windows.Application
         AppLog.Init();
         AttachCrashHandlers();
 
+        // **单实例锁要早于一切数据库动作**（包括 --reset-db）：
+        // 另一个实例正在收银时去重建数据库，是最坏的一种"帮忙"。
+        _instance = Diagnostics.SingleInstance.Acquire(AppServices.DatabaseFile);
+
+        if (!_instance.IsFirst)
+        {
+            AppLog.Warn("已有实例在运行，本次启动退出");
+
+            MessageBox.Show(
+                "收银程序已经在运行了。\n\n"
+                + "同时开两个会让单号重复、两台界面各改各的，所以这里不让开第二个。\n\n"
+                + "请切换到已经开着的那个窗口；如果找不到它，"
+                + "先在任务栏里找一找，或重启电脑后再试。",
+                "yupos 已经在运行",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+
+            Shutdown(0);
+            return;
+        }
+
+        // 调试开关：重建数据库（会先把现有库备份到统一输出目录）
+        if (e.Args.Any(a => string.Equals(a, "--reset-db", StringComparison.OrdinalIgnoreCase)))
+        {
+            ResetDatabase();
+            return;
+        }
+
+        // 调试开关：只清空订单，保留菜单/桌台/操作员
+        if (e.Args.Any(a => string.Equals(a, "--reset-orders", StringComparison.OrdinalIgnoreCase)))
+        {
+            ResetOrders();
+            return;
+        }
+
         try
         {
             _services = AppServices.Create(log: log.Add);
@@ -98,6 +136,24 @@ public partial class App : System.Windows.Application
         // 保证日志与模拟打印、数据库备份落在同一个地方（出问题只让人找一个目录）。
         AppLog.Init(_services.Settings.App.OutputDir);
         AppLog.Info($"启动完成，数据库 {AppServices.DatabaseFile}，输出目录 {_services.OutputDir}");
+
+        // **开机先备份**：收银机是"开一天用一天"，开机那一刻备一份，
+        // 之后一整天的误操作都还有得救。同一天只备一次（见 DatabaseBackup 注释）。
+        var outputDir = _services.Settings.App.OutputDir;
+
+        if (DatabaseBackup.NeedsBackup(outputDir, DateTime.Now))
+        {
+            if (DatabaseBackup.Run(AppServices.DatabaseFile, outputDir, DateTime.Now) is null)
+            {
+                // 备份失败不拦启动（打不开收银是立刻的损失），但要留下痕迹，
+                // 自检面板上会显示"今天没有备份成功"
+                AppLog.Warn("开机自动备份失败，自检面板上会显示出来");
+            }
+        }
+        else
+        {
+            AppLog.Info("今天已备份过，跳过");
+        }
 
         var window = new MainWindow(_services);
         MainWindow = window;

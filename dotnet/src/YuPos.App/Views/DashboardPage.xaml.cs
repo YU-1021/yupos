@@ -60,6 +60,7 @@ public partial class DashboardPage : UserControl
         ClearOrdersButton.IsEnabled = orders > 0;
 
         ReloadLog();
+        ReloadBackup();
 
         var applied = DatabaseMigrator.GetSchemaVersion(_services.Connection);
         FooterText.Text = $"数据库结构 v{applied}　当前版本 {typeof(App).Assembly.GetName().Version}";
@@ -90,6 +91,71 @@ public partial class DashboardPage : UserControl
 
         LogList.ItemsSource = errors;
         LogEmptyText.Visibility = errors.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 刷新备份状态。
+    /// </summary>
+    /// <remarks>
+    /// 特意把"最近一份是什么时候"写出来：备份这种事最怕"以为有、其实没有"。
+    /// </remarks>
+    private void ReloadBackup()
+    {
+        var copies = YuPos.App.Diagnostics.DatabaseBackup.List(_services.Settings.App.OutputDir);
+
+        BackupText.Text = copies.Count == 0
+            ? "还没有备份 —— 点「立即备份」马上做一份"
+            : $"最近备份：{copies[0].Time:yyyy-MM-dd HH:mm}　共 {copies.Count} / {YuPos.App.Diagnostics.DatabaseBackup.KeepCopies} 份";
+
+        BackupText.Foreground = (Brush)FindResource(copies.Count == 0 ? "Danger" : "Ok");
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "界面动作：失败必须原样告诉人，不能让自检面板自己崩掉。")]
+    private void OnBackupNow(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var file = YuPos.App.Diagnostics.DatabaseBackup.Run(
+                AppServices.DatabaseFile,
+                _services.Settings.App.OutputDir,
+                DateTime.Now);
+
+            if (file is null)
+            {
+                ShowMessage("备份失败 —— 详情见运行日志", isError: true);
+            }
+            else
+            {
+                ShowMessage($"已备份到 {System.IO.Path.GetFileName(file)}", isError: false);
+            }
+
+            ReloadBackup();
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"备份失败：{ex.Message}", isError: true);
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "界面动作：失败必须原样告诉人，不能让自检面板自己崩掉。")]
+    private void OnOpenBackupDir(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dir = YuPos.App.Diagnostics.DatabaseBackup.FolderFor(_services.Settings.App.OutputDir);
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"打开备份目录失败：{ex.Message}", isError: true);
+        }
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
