@@ -79,7 +79,7 @@ public class PrintServiceTests : IDisposable
 
         Assert.True(outcome.Dispatched);
         Assert.Single(outcome.TicketIds);
-        Assert.Equal(2, outcome.Files.Count);   // 一份一张纸：小炒肉 x2 → 2 个任务
+        Assert.Single(outcome.Files);   // 同菜同备注合并成一张纸
 
         // 工单记录
         var ticket = _db.Repositories.PrintTickets.GetByKey(outcome.TicketIds[0])!;
@@ -87,7 +87,7 @@ public class PrintServiceTests : IDisposable
         Assert.Equal(ItemChangeType.Normal, ticket.TicketType);
         Assert.StartsWith("K20261031", ticket.TicketNo, StringComparison.Ordinal);
         Assert.Equal("SUCCESS", ticket.Status);
-        Assert.Equal(2, ticket.ItemCount);   // 张数 = 纸的张数（一份一张），不是明细行数
+        Assert.Equal(1, ticket.ItemCount);   // 纸的张数（同菜同备注合成一张）
 
         // 打印日志
         var logs = _db.Repositories.PrintLogs.All();
@@ -158,7 +158,7 @@ public class PrintServiceTests : IDisposable
 
         // 只出了加菜那 1 张纸
         var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
-        Assert.Equal(2, ticket.ItemCount);   // 加菜 2 份 → 2 张纸
+        Assert.Equal(1, ticket.ItemCount);   // 加菜 2 份合成一张纸
 
         var content = KitchenText();
 
@@ -239,29 +239,21 @@ public class PrintServiceTests : IDisposable
 
         var files = Directory.GetFiles(_outDir, "*kitchen*.txt");
 
-        // 一份一张纸 = 一个文件（以前同一秒同名会互相覆盖，只剩最后一个）
-        Assert.Equal(3, files.Length);   // 首菜单 2 张 + 加菜单 1 张
+        // 首菜单一张 + 加菜单一张 = 两个文件（以前同一秒同名会互相覆盖，只剩最后一个）
+        Assert.Equal(2, files.Length);
 
-        // 按文件名分成两类（add 的字母序在 first 前面，所以不能靠排序位置）
-        var firstFiles = files.Where(f => Path.GetFileName(f).Contains("kitchen-first", StringComparison.Ordinal)).ToArray();
-        var addFiles = files.Where(f => Path.GetFileName(f).Contains("kitchen-add", StringComparison.Ordinal)).ToArray();
+        var firstFile = Assert.Single(files, f => Path.GetFileName(f).Contains("kitchen-first", StringComparison.Ordinal));
+        var addFile = Assert.Single(files, f => Path.GetFileName(f).Contains("kitchen-add", StringComparison.Ordinal));
 
-        Assert.Equal(2, firstFiles.Length);
-        Assert.Single(addFiles);
+        var first = File.ReadAllText(firstFile, System.Text.Encoding.UTF8);
+        var added = File.ReadAllText(addFile, System.Text.Encoding.UTF8);
 
-        var first = firstFiles.Select(f => File.ReadAllText(f, System.Text.Encoding.UTF8)).ToArray();
-        var added = File.ReadAllText(addFiles[0], System.Text.Encoding.UTF8);
-
-        // 首菜单那两张：每张 x1份，且各自标出第几份
-        Assert.All(first, f => Assert.Contains("首菜单", f, StringComparison.Ordinal));
-        Assert.All(first, f => Assert.Contains("小炒肉", f, StringComparison.Ordinal));
-
-        // 不依赖文件顺序：两张里应当一张是第 1 份、一张是第 2 份
-        Assert.Contains(first, f => f.Contains("小炒肉 ①", StringComparison.Ordinal));
-        Assert.Contains(first, f => f.Contains("小炒肉 ②", StringComparison.Ordinal));
+        // 首菜单那张写着 2 份（原来点的两次合并成一张），加菜单那张写着 1 份
+        Assert.Contains("首菜单", first, StringComparison.Ordinal);
+        Assert.Contains("小炒肉  x2份", first, StringComparison.Ordinal);
 
         Assert.Contains("加菜单", added, StringComparison.Ordinal);
-        Assert.Contains("小炒肉 ③", added, StringComparison.Ordinal);
+        Assert.Contains("小炒肉  x1份", added, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -295,11 +287,11 @@ public class PrintServiceTests : IDisposable
     /// **同一道菜多行：逐份出纸，不再合并**（用户 2026-11-01 第二次调整）。
     /// </summary>
     /// <remarks>
-    /// 按菜名合并会把备注吃掉：一份少辣一份免葱，合并成"x3份"之后
-    /// 厨师就不知道该给哪一份少辣了。所以改成逐份出纸、各自带备注。
+    /// 分组键是（菜名 + 备注）：同菜同备注的份数合成一行，
+    /// 但备注不同必须分成两张 —— 合并成"x3份"之后厨师不知道该给哪一份少辣。
     /// </remarks>
     [Fact]
-    public void 同一道菜多行逐份出纸不合并()
+    public void 同菜同备注合并成一张而不同备注分成两张()
     {
         var cart = new Domain.Orders.DraftCart();
         cart.SetTable("6");
@@ -314,31 +306,50 @@ public class PrintServiceTests : IDisposable
 
         var outcome = CreateService().SendKitchen(order.Id, _db.OperatorId);
 
-        // 1 份 + 2 份 = 3 张纸
+        // 两道做法 → 两张纸
         var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
-        Assert.Equal(3, ticket.ItemCount);
+        Assert.Equal(2, ticket.ItemCount);
 
         var content = KitchenText();
 
-        // 每张只写自己那一份，且带圈号；绝不出现"小炒肉"不带编号的合并写法
-        Assert.Contains("小炒肉 ①", content, StringComparison.Ordinal);
-        Assert.Contains("小炒肉 ②", content, StringComparison.Ordinal);
-        Assert.Contains("小炒肉 ③", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("小炒肉 x", content, StringComparison.Ordinal);
+        // 各自的数量写在自己的纸上
+        Assert.Contains("小炒肉  x1份", content, StringComparison.Ordinal);
+        Assert.Contains("小炒肉  x2份", content, StringComparison.Ordinal);
 
-        // **各自的备注在自己的纸上** —— 这就是这次改动的全部理由
+        // **各自的备注在自己的纸上** —— 备注必须参与分组键，理由就是这个
         Assert.Contains("※ 少辣", content, StringComparison.Ordinal);
         Assert.Contains("※ 免葱", content, StringComparison.Ordinal);
     }
 
+    /// <summary>同菜同备注点两次 → 合并成一张 x2份，不拆两张。</summary>
+    [Fact]
+    public void 同菜同备注点两次合并成一张纸()
+    {
+        var cart = new DraftCart();
+        cart.SetTable("6");
+        cart.AddDish(_db.Dish("小炒肉"), qty: 1, categoryName: "热菜");
+        cart.AddDish(_db.Dish("小炒肉"), qty: 1, categoryName: "热菜");
+        var order = _db.Orders.CreateOrder(cart, _db.OperatorId);
+
+        // 购物车已经把两次点合并成一行了
+        Assert.Equal(2, _db.Orders.GetDetail(order.Id)!.Lines.Normal.Sum(l => l.EffectiveQty));
+
+        var outcome = CreateService().SendKitchen(order.Id, _db.OperatorId);
+
+        var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
+        Assert.Equal(1, ticket.ItemCount);
+
+        Assert.Contains("小炒肉  x2份", KitchenText(), StringComparison.Ordinal);
+    }
+
     /// <summary>
-    /// **原始行 + 加菜行是同一道菜 → 分开出纸**（逐份之后是 3 张）。
+    /// **原始行 + 加菜行是同一道菜也要分开出纸**（两张）。
     /// </summary>
     /// <remarks>
     /// 场景：点了小炒肉还没出单，又加了一份小炒肉。
-    /// 逐份出纸之后这是 3 张纸（首菜单 2 张 + 加菜单 1 张）：
-    /// 首菜单那两张已送过厨房，加菜单这张才是"再做一份"的指令。
-    /// 合成一张会让"首单那份是否已做完"变得说不清。
+    /// 首菜单那张已送过厨房，加菜单这张才是"再做一份"的指令；
+    /// 合成一张 x3份 会让"首单那两份是否已做完"变得说不清 ——
+    /// 所以**标题参与分组键**，首菜单与加菜单各成一张。
     /// </remarks>
     [Fact]
     public void 首菜单与加菜单里的同一道菜分开出纸()
@@ -352,19 +363,16 @@ public class PrintServiceTests : IDisposable
         var outcome = CreateService().SendKitchen(order.Id, _db.OperatorId);
 
         var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
-        Assert.Equal(3, ticket.ItemCount);   // 首菜单 2 张 + 加菜单 1 张
+        Assert.Equal(2, ticket.ItemCount);   // 首菜单 1 张 + 加菜单 1 张
 
         var content = KitchenText();
 
         Assert.Contains("首菜单", content, StringComparison.Ordinal);
         Assert.Contains("加菜单", content, StringComparison.Ordinal);
-
-        // 圈号按**整单**算：首菜单那两张是 ①②，后加的这张必须是 ③ ——
-        // 若按本批算成 ①，会跟已经在厨房手里的那张撞号
-        Assert.Contains("小炒肉 ①", content, StringComparison.Ordinal);
-        Assert.Contains("小炒肉 ②", content, StringComparison.Ordinal);
-        Assert.Contains("小炒肉 ③", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("小炒肉 x", content, StringComparison.Ordinal);
+        Assert.Contains("小炒肉  x2份", content, StringComparison.Ordinal);
+        Assert.Contains("小炒肉  x1份", content, StringComparison.Ordinal);
+        // 绝不把两批合成 x3份
+        Assert.Contains("小炒肉  x2份", content, StringComparison.Ordinal);
     }
 
     /// <summary>不同菜各出一张，互不合并（一道菜一个打印任务）。</summary>
@@ -381,18 +389,13 @@ public class PrintServiceTests : IDisposable
         var outcome = CreateService().SendKitchen(order.Id, _db.OperatorId);
 
         var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
-        Assert.Equal(3, ticket.ItemCount);   // 小炒肉 1 张 + 米饭 2 张
+        Assert.Equal(2, ticket.ItemCount);   // 小炒肉 1 张 + 米饭 1 张
 
         var content = KitchenText();
 
-        // 小炒肉只有一份 → 不带圈号（孤零零一个 ① 只是噪音）
-        Assert.Contains("小炒肉", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("小炒肉 ①", content, StringComparison.Ordinal);
-
-        // 米饭 2 份 → 两张，各带圈号
-        Assert.Contains("米饭 ①", content, StringComparison.Ordinal);
-        Assert.Contains("米饭 ②", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("米饭 x", content, StringComparison.Ordinal);
+        // 数量写在纸上（不拆张）
+        Assert.Contains("小炒肉  x1份", content, StringComparison.Ordinal);
+        Assert.Contains("米饭  x2份", content, StringComparison.Ordinal);
     }
 
     /// <summary>

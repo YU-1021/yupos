@@ -206,19 +206,10 @@ public partial class OrdersPage : UserControl
             $"{order.OrderNo}　{TableText(order.TableNo)}　{order.PeopleCount} 人　{StatusText(order.Status)}"
             + (string.IsNullOrWhiteSpace(order.CancelReason) ? string.Empty : $"（原因：{order.CancelReason}）");
 
-        // 圈号与点菜页、厨房单一致（同菜名在整单里的第几份）
-        var lines = detail.Lines.Lines
-            .Where(l => l.EffectiveQty > 0 || l.IsVoid)
-            .ToArray();
-
-        var labels = PortionNumber.Labels([.. lines.Select(l => l.DishName)]);
-
-        for (var i = 0; i < lines.Length; i++)
+        foreach (var line in detail.Lines.Lines.Where(l => l.EffectiveQty > 0 || l.IsVoid))
         {
-            var line = lines[i];
-
             _detail.Add(new DetailRow(
-                PortionNumber.WithLabel(line.DishName, labels[i]),
+                line.DishName,
                 string.IsNullOrWhiteSpace(line.Remark) ? string.Empty : $"备注：{line.Remark}",
                 ChangeText(line),
                 $"{line.EffectiveQty}{line.Unit}",

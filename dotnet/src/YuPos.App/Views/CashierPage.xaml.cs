@@ -141,17 +141,11 @@ public partial class CashierPage : UserControl
 
         _lines.Clear();
 
-        // 圈号按整单算（与点菜页、厨房单一致）—— 退菜时才能说清"退的是哪一份"
-        var active = detail.Lines.Effective.Where(l => l.EffectiveQty > 0).ToArray();
-        var labels = PortionNumber.Labels([.. active.Select(l => l.DishName)]);
-
-        for (var i = 0; i < active.Length; i++)
+        foreach (var line in detail.Lines.Effective.Where(l => l.EffectiveQty > 0))
         {
-            var line = active[i];
-
             _lines.Add(new LineRow(
                 line.Id,
-                PortionNumber.WithLabel(line.DishName, labels[i]),
+                line.DishName,
                 line.EffectiveQty,
                 line.PriceCent,
                 line.Unit,
@@ -310,9 +304,8 @@ public partial class CashierPage : UserControl
 
         try
         {
-            // 兜一层：下拉框里的值不可能是 0 或超过份数，但外部改数据后以防万一
-            // 一份一行：点这一行的「退」就是退这一份（老数据一行多份时按其份数退）
-            var qty = Math.Max(1, row.Qty);
+            // 兜一层：下拉框里的值不可能是 0 或超过数量，但外部改数据后以防万一
+            var qty = Math.Max(1, Math.Min(row.VoidQty, row.Qty));
 
             if (!ConfirmVoid(row, qty))
             {
@@ -418,21 +411,57 @@ public partial class CashierPage : UserControl
         Order Order);
 
     /// <summary>
-    /// 明细的一行（**一行 = 一份**）。
+    /// 明细的一行。
     /// </summary>
     /// <remarks>
-    /// 一份一行之后，"退"就是退这一行，不需要再选数量 ——
-    /// 所以没有数量下拉，也没有可变状态（record 即可）。
-    /// <c>Qty</c> 与 <c>PriceCent</c>、<c>UnitText</c> 保留给退菜确认框：
+    /// <para>
+    /// <c>PriceCent</c> 与 <c>UnitText</c> 是给退菜确认框用的：
     /// 确认框要算"退掉这些少收多少"，还要写清是"1 斤"还是"1 份"。
+    /// </para>
+    /// <para>
+    /// <b>这里刻意用可变类而不是 record</b>：<see cref="VoidQty"/> 要跟下拉框双向绑定，
+    /// 用户选了几份得能写回来（record 的 init-only 属性做不到）。
+    /// </para>
     /// </remarks>
-    public sealed record LineRow(
-        long Id,
-        string DishName,
-        long Qty,
-        long PriceCent,
-        string UnitText,
-        string AmountText,
-        string? Remark,
-        string TagText);
+    public sealed class LineRow
+    {
+        public LineRow(long id, string dishName, long qty, long priceCent, string unitText, string amountText, string? remark, string tagText)
+        {
+            Id = id;
+            DishName = dishName;
+            Qty = qty;
+            PriceCent = priceCent;
+            UnitText = unitText;
+            AmountText = amountText;
+            Remark = remark;
+            TagText = tagText;
+
+            // 退菜数量下拉：1 到"这一行还剩几份"。默认 1（最常见的"这份不要了"）
+            VoidOptions = [.. Enumerable.Range(1, (int)Math.Max(1, qty)).Select(i => (long)i)];
+            VoidQty = 1;
+        }
+
+        public long Id { get; }
+
+        public string DishName { get; }
+
+        /// <summary>这一行当前的数量（退菜的上限）</summary>
+        public long Qty { get; }
+
+        public long PriceCent { get; }
+
+        public string UnitText { get; }
+
+        public string AmountText { get; }
+
+        public string? Remark { get; }
+
+        public string TagText { get; }
+
+        /// <summary>可选的退菜数量（1..这一行的数量）</summary>
+        public IReadOnlyList<long> VoidOptions { get; }
+
+        /// <summary>用户选中的退菜数量（下拉框双向绑定到它）</summary>
+        public long VoidQty { get; set; }
+    }
 }

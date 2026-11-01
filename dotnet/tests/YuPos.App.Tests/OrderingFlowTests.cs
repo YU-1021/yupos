@@ -212,14 +212,14 @@ public class OrderingFlowTests : IDisposable
     }
 
     /// <summary>
-    /// 已点菜品列表里，多份的菜也要带圈号（用户 2026-11-01 要求）。
+    /// 已点菜品列表显示菜名与**数量**（同菜同备注合并成一行）。
     /// </summary>
     /// <remarks>
-    /// 加菜模式下如果只看到两行"小炒肉"，就不知道哪一份是哪一份 ——
-    /// 编号必须与点菜页的购物车、厨房单一致。
+    /// 加菜模式下要一眼看出"这道菜一共点了几份"，而不是数行数 ——
+    /// 数量口径必须与购物车、厨房单一致。
     /// </remarks>
     [Fact]
-    public void 已点菜品多份时也带圈号()
+    public void 已点菜品显示数量()
     {
         PageLoadTests.RunSta(() =>
         {
@@ -230,8 +230,7 @@ public class OrderingFlowTests : IDisposable
             var dish = services.Repositories.Dishes.All()[0];
             var cart = new YuPos.Domain.Orders.DraftCart();
             cart.SetTable("8");
-            cart.AddDish(dish, categoryName: "热菜");
-            cart.AddDish(dish, categoryName: "热菜");
+            cart.AddDish(dish, categoryName: "热菜", qty: 2);
             var order = services.Orders.CreateOrder(cart, services.Session.RequireOperatorId());
 
             var page = new OrderPage(services, OrderSession.AddTo(order.Id));
@@ -240,13 +239,16 @@ public class OrderingFlowTests : IDisposable
             page.UpdateLayout();
 
             var list = (ItemsControl)page.FindName("ExistingList")!;
-            var texts = list.Items.Cast<object>()
-                .Select(item => item.GetType().GetProperty("DishText")!.GetValue(item) as string ?? string.Empty)
-                .ToArray();
+            var rows = list.Items.Cast<object>().ToArray();
 
-            Assert.Equal(2, texts.Length);
-            Assert.Contains($"{dish.Name} ①", texts);
-            Assert.Contains($"{dish.Name} ②", texts);
+            // 点两次合并成一行，数量 2
+            Assert.Single(rows);
+
+            var name = rows[0].GetType().GetProperty("DishName")!.GetValue(rows[0]) as string;
+            var qty = rows[0].GetType().GetProperty("Qty")!.GetValue(rows[0]) as string;
+
+            Assert.Equal(dish.Name, name);
+            Assert.Equal("2份", qty);
         });
     }
 

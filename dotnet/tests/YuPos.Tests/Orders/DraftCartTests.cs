@@ -45,39 +45,38 @@ public class DraftCartTests
     }
 
     /// <summary>
-    /// **同一样菜点几次就是几行**（用户 2026-11-01 改的模型）。
+    /// **同菜同备注合并成一行、数量累加**（用户 2026-11-01 定稿）。
     /// </summary>
     /// <remarks>
-    /// 早先是"同菜同备注合并成一行、数量累加"。
-    /// 改成一份一行之后，每一份都能<b>单独写备注</b>（一份少辣、一份免葱），
-    /// 这正是用户要的：合并成"小炒肉 x2份"就没法表达"哪一份少辣"。
+    /// 收银台最常见的动作是"这个再来一份"，每次点都新起一行会让核对变成数行数。
+    /// （中途试过"一份一行、带 ①② 编号"，最后改回合并：还是数数量更顺手。）
     /// </remarks>
     [Fact]
-    public void 同菜同备注不再合并而是各占一行()
+    public void 同菜同备注合并成一行数量累加()
     {
         var cart = new DraftCart();
         var dish = MakeDish(1, "小炒肉", 2800);
 
         cart.AddDish(dish);
         cart.AddDish(dish);
-        cart.AddDish(dish);
+        cart.AddDish(dish, qty: 2);
 
-        Assert.Equal(3, cart.Lines.Count);
-        Assert.All(cart.Lines, l => Assert.Equal(1, l.Qty));
-        Assert.Equal(2800 * 3, cart.TotalCent);
+        Assert.Single(cart.Lines);
+        Assert.Equal(4, cart.Lines[0].Qty);
+        Assert.Equal(2800 * 4, cart.TotalCent);
     }
 
-    /// <summary>同菜多行的行标识不能重复 —— 写备注/删除都按行标识操作。</summary>
+    /// <summary>同菜同备注返回的是同一行 —— 界面靠它把数量加在原行上。</summary>
     [Fact]
-    public void 同菜多行的行标识不重复()
+    public void 同菜同备注返回同一行()
     {
         var cart = new DraftCart();
         var dish = MakeDish(1, "小炒肉", 2800);
 
-        cart.AddDish(dish);
-        cart.AddDish(dish);
+        var first = cart.AddDish(dish);
+        var again = cart.AddDish(dish);
 
-        Assert.NotEqual(cart.Lines[0].LineId, cart.Lines[1].LineId);
+        Assert.Equal(first.LineId, again.LineId);
     }
 
     /// <summary>备注不同是两道做法，不能合并。</summary>
@@ -95,16 +94,19 @@ public class DraftCartTests
         Assert.Equal(2800 * 3, cart.TotalCent);
     }
 
-    /// <summary>备注两侧空白会被去掉（存进库的是干净文本）。</summary>
+    /// <summary>备注两侧空白会被去掉后再比对，所以"少辣"与"  少辣  "算同一种做法。</summary>
     [Fact]
-    public void 备注两侧空白会被去掉()
+    public void 备注两侧空白被去掉后仍算同一种做法()
     {
         var cart = new DraftCart();
         var dish = MakeDish(1, "小炒肉", 2800);
 
+        cart.AddDish(dish, remark: "少辣");
         cart.AddDish(dish, remark: "  少辣  ");
 
+        Assert.Single(cart.Lines);
         Assert.Equal("少辣", cart.Lines[0].Remark);
+        Assert.Equal(2, cart.Lines[0].Qty);
     }
 
     [Fact]

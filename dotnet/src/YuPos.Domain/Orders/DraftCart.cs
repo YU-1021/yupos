@@ -122,15 +122,23 @@ public sealed class DraftCart
     /// 加入一道菜单里的菜。
     /// </summary>
     /// <param name="dish">菜品（必须启用）</param>
-    /// <param name="qty">数量（正整数）。**恒为 1**：点两次就是两行，见方法注释。</param>
+    /// <param name="qty">数量（正整数）</param>
     /// <param name="remark">菜品备注，可空</param>
     /// <param name="categoryName">
     /// 分类名快照。明细要存分类名而不是只存 id ——
     /// 分类改名后历史小票与出菜单仍要正确显示当时的分类。
     /// </param>
     /// <remarks>
-    /// <b>不再合并同菜同备注</b>（用户 2026-11-01 要求）：
-    /// 点两次同一样菜就是<b>两行</b>，各自带圈号 ①②，各自能设备注。
+    /// <para>
+    /// <b>同菜同备注合并成一行、数量累加</b>（用户 2026-11-01 定稿）：
+    /// 点两次同一样菜就是那一行的数量变 2，收银台最常见的动作是"这个再来一份"，
+    /// 每次点都新起一行会让核对变成数行数。
+    /// </para>
+    /// <para>
+    /// <b>但备注不同就各占一行</b>：那是两道做法（一份少辣、一份免葱），
+    /// 合并成"x2份"之后"哪一份少辣"这条信息就没了 ——
+    /// 厨房单也按（菜名 + 备注）分组，正是为了不把这两种做法混成一张纸。
+    /// </para>
     /// </remarks>
     public CartLine AddDish(Dish dish, long qty = 1, string? remark = null, string? categoryName = null)
     {
@@ -142,19 +150,31 @@ public sealed class DraftCart
             throw new DomainValidationException($"菜品「{dish.Name}」已停售");
         }
 
+        var normalizedRemark = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim();
+
+        // 合并键是（菜品 + 备注）：同菜同备注才累加，备注不同视为两道做法
+        var existing = _lines.FirstOrDefault(l =>
+            !l.IsCustom &&
+            l.DishId == dish.Id &&
+            string.Equals(l.Remark, normalizedRemark, StringComparison.Ordinal));
+
+        if (existing is not null)
+        {
+            existing.Qty += qty;
+            return existing;
+        }
+
         var line = new CartLine(
             _nextLineId++,
             dish,
             dish.Name,
             dish.PriceCent,
             qty,
-            string.IsNullOrWhiteSpace(remark) ? null : remark.Trim(),
+            normalizedRemark,
             string.IsNullOrWhiteSpace(categoryName) ? null : categoryName,
             dish.PrintKitchen,
             isCustom: false);
 
-        // 每次点击都追加一行，**不做任何合并** ——
-        // 合并会让人"再点一份却什么都没发生"，也没法给第二份单独写备注。
         _lines.Add(line);
         Sort();
         return line;

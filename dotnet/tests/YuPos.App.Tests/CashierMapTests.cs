@@ -94,15 +94,14 @@ public class CashierMapTests : IDisposable
 
     /// <summary>点空闲桌台不选任何单，并给出说明（不能静默无反应）</summary>
     /// <summary>
-    /// 收银页明细按**份**列出（小炒肉 ① / ②）—— 退菜时就能选退哪一份。
+    /// 收银页明细**按行列出，行上带数量**，并且退菜数量下拉覆盖 1..这一行的数量。
     /// </summary>
     /// <remarks>
-    /// 用户 2026-11-01 要求"退餐改成可以选择退哪一份（1234选择）"。
-    /// 一份一行之后，每行就是一份，点那一行的「退」就是退那一份 ——
-    /// 所以这里钉住"每一份都单独成行且带圈号"。
+    /// 用户 2026-11-01 定稿：点菜是按行合并数量的，所以退菜要能选"退几份"——
+    /// 点了 5 份要退 3 份时，连点三次既慢又容易多点。
     /// </remarks>
     [Fact]
-    public void 收银页明细按份列出并带圈号()
+    public void 收银页明细带数量且退菜可选退几份()
     {
         PageLoadTests.RunSta(() =>
         {
@@ -110,29 +109,12 @@ public class CashierMapTests : IDisposable
             using var services = _host.CreateServicesForTest();
             SignIn(services);
 
-            // 同一道菜点两次 = 两行（各自能写备注），再加一份米饭
             var hot = services.Repositories.Dishes.All()[0];
-            var rice = new YuPos.Domain.Entities.Dish
-            {
-                CategoryId = hot.CategoryId,
-                Name = "米饭",
-                PriceCent = 300,
-                Unit = "份",
-                IsEnabled = true,
-                PrintKitchen = true,
-                SortNo = 99,
-                CreatedAt = "2026-11-01 19:00:00"
-            };
-
-            rice.Id = services.Repositories.Dishes.Insert(rice);
 
             var cart = new DraftCart();
             cart.SetTable("6");
-            var second = cart.AddDish(hot, categoryName: "热菜");
-
-            cart.AddDish(hot, categoryName: "热菜");
-            cart.SetLineRemark(second.LineId, "少辣");
-            cart.AddDish(rice, categoryName: "主食");
+            cart.AddDish(hot, categoryName: "热菜", qty: 3);
+            cart.AddDish(hot, categoryName: "热菜", remark: "少辣", qty: 1);
 
             var order = services.Orders.CreateOrder(cart, services.Session.RequireOperatorId());
 
@@ -141,25 +123,34 @@ public class CashierMapTests : IDisposable
             page.Arrange(new Rect(0, 0, 1200, 800));
             page.UpdateLayout();
 
-            // 选中这张单
-            var methods = page.GetType().GetMethod(
+            var select = page.GetType().GetMethod(
                 "Select",
                 System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)!;
-            methods.Invoke(page, [order.Id]);
+            select.Invoke(page, [order.Id]);
             page.UpdateLayout();
 
             var lines = (ItemsControl)page.FindName("LineList")!;
-            var texts = lines.Items.Cast<object>()
-                .Select(item => item.GetType().GetProperty("DishName")!.GetValue(item) as string ?? string.Empty)
-                .ToArray();
+            var rows = lines.Items.Cast<object>().ToArray();
 
-            // 小炒肉两份 → ①②；米饭只有一份 → 不带圈号
-            Assert.Contains($"{hot.Name} ①", texts);
-            Assert.Contains($"{hot.Name} ②", texts);
-            Assert.Contains("米饭", texts);
+            // 同菜同备注合并 → 两行；备注不同的那行单独在
+            Assert.Equal(2, rows.Length);
 
-            // 三份 = 三行，逐行退就是逐份退
-            Assert.Equal(3, texts.Length);
+            var byName = rows.Select(r => new
+            {
+                Name = r.GetType().GetProperty("DishName")!.GetValue(r) as string,
+                Qty = (long)r.GetType().GetProperty("Qty")!.GetValue(r)!,
+                Options = ((System.Collections.IEnumerable)r.GetType().GetProperty("VoidOptions")!.GetValue(r)!)
+                    .Cast<long>().ToArray()
+            }).ToArray();
+
+            var three = byName.Single(r => r.Qty == 3);
+            var one = byName.Single(r => r.Qty == 1);
+
+            Assert.All(byName, r => Assert.Equal(hot.Name, r.Name));
+
+            // 退菜数量下拉：3 份的行能选 1/2/3，1 份的行只选 1
+            Assert.Equal([1L, 2L, 3L], three.Options);
+            Assert.Equal([1L], one.Options);
         });
     }
 
@@ -175,28 +166,27 @@ public class CashierMapTests : IDisposable
         var dish = services.Repositories.Dishes.All()[0];
         var cart = new DraftCart();
         cart.SetTable("6");
-        cart.AddDish(dish, categoryName: "热菜");
-        cart.AddDish(dish, categoryName: "热菜");
+        var line = cart.AddDish(dish, categoryName: "热菜", qty: 3);
         var order = services.Orders.CreateOrder(cart, services.Session.RequireOperatorId());
 
-        var lines = services.Orders.GetDetail(order.Id)!.Lines.Normal;
-        Assert.Equal(2, lines.Count);
+        // 一行 3 份
+        var rows = services.Orders.GetDetail(order.Id)!.Lines.Normal;
+        Assert.Equal(3, Assert.Single(rows).EffectiveQty);
+        Assert.Equal(dish.PriceCent * 3, order.TotalCent);
 
-        // 退掉第二份
+        // 退 2 份 → 只剩 1 份的钱
         var after = services.Orders.VoidItem(
             order.Id,
-            lines[1].Id,
-            qty: 1,
+            line.LineId,
+            qty: 2,
             services.Session.RequireOperatorId());
 
-        Assert.Equal(dish.PriceCent, after.TotalCent);   // 只剩一份的钱
+        Assert.Equal(dish.PriceCent, after.TotalCent);
 
-        // 有效行只剩一份（已退光的那行仍留痕，但不算数）
         var effective = services.Orders.GetDetail(order.Id)!.Lines.Effective
             .Where(l => l.EffectiveQty > 0).ToArray();
 
-        Assert.Single(effective);
-        Assert.Equal(lines[0].Id, effective[0].Id);
+        Assert.Equal(1, Assert.Single(effective).EffectiveQty);
     }
 
     [Fact]

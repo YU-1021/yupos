@@ -36,49 +36,37 @@ public static class KitchenSlipKind
 /// <param name="Kind">标题：首菜单 / 加菜单</param>
 /// <param name="TableText">桌台名（已格式化，如"6 号桌"）</param>
 /// <param name="DishName">菜名</param>
-/// <param name="PortionLabel">
-/// 份数编号（① ② …），可空。同一样菜只有一份时为空 ——
-/// 一张纸上孤零零一个 ① 只是噪音。
-/// </param>
+/// <param name="Qty">数量（同菜同备注的份数之和）</param>
+/// <param name="Unit">单位（份 / 斤 / 瓶）</param>
 /// <param name="Remark">备注（少辣 / 免葱），可空</param>
 public sealed record KitchenSlip(
     string Kind,
     string TableText,
     string DishName,
-    string? PortionLabel = null,
-    string? Remark = null)
-{
-    /// <summary>菜名 + 编号：<c>小炒肉 ①</c>（没编号时就是菜名）</summary>
-    public string DishLine => string.IsNullOrEmpty(PortionLabel)
-        ? DishName
-        : $"{DishName} {PortionLabel}";
-}
+    long Qty,
+    string Unit,
+    string? Remark = null);
 
 /// <summary>
-/// 厨房单：**一份菜一张纸**，靠 80mm 机的刀片切开。
+/// 厨房单：**一道菜一张纸**，靠 80mm 机的刀片切开。
 ///
-/// <para><b>格式（用户 2026-11-01 指定）</b>：</para>
+/// <para><b>格式（用户 2026-11-01 定稿）</b>：</para>
 /// <code>
 ///           首菜单
 ///          6 号桌
 /// --------------------------------
-/// 小炒肉 ①
+/// 小炒肉  x2份
 /// ※ 少辣
 /// </code>
 ///
-/// <para><b>为什么是一份一张</b>（用户第二次调整）：</para>
-/// <list type="bullet">
-///   <item>先按菜名合并时，<b>同一样菜两份不同备注就没法表达</b> ——
-///     合并成"小炒肉 x2份"之后，"哪一份少辣"这条信息就丢了，
-///     厨师只能二选一猜；</item>
-///   <item>所以改为逐份出纸：每份一张，各自带自己的备注。</item>
-/// </list>
+/// <para><b>一张纸 = 一道菜</b>：撕开之后每张对应一道菜，
+/// 服务员按纸端菜、厨师按纸出菜，不会出现"一张纸列五道菜、端到一半不知道还差哪道"。
+/// 同菜同备注的份数合成一行（<c>x2份</c>），不拆成两张 ——
+/// 一道菜做一次，拆开反而让人以为要做两次。</para>
 ///
 /// <para>
-/// <b>菜名后跟圈号</b>（<c>小炒肉 ①</c>，用户第三次调整）：
-/// 圈号与点菜页上那一份的编号一致 ——
-/// 服务员在点菜页看到"小炒肉 ②"，厨房纸上也是 ②，两边对得上。
-/// 只有一份时不编号。
+/// <b>但不同备注必须分成两张</b>：一份少辣、一份免葱合并成"x2份"，
+/// 厨师就不知道该给哪一份少辣了 —— 所以分组键是（菜名 + 备注），不是只有菜名。
 /// </para>
 ///
 /// <para>
@@ -108,7 +96,7 @@ public static class KitchenSlipTemplate
             TextLayout.CenterLeft(slip.Kind, width),
             TextLayout.CenterLeft(slip.TableText, width),
             TextLayout.Divider(width),
-            slip.DishLine
+            QtyLine(slip)
         };
 
         // 备注打在菜名下方 —— 这是这张纸存在的另一半理由
@@ -172,7 +160,7 @@ public static class KitchenSlipTemplate
 
         // 菜名正常字号：双倍会把长菜名截掉，而菜名恰恰是这张纸的内容。
         // 圈号（① ② …）跟着菜名一起打，与点菜页上那一份对得上
-        builder.Text(slip.DishLine, boldOn: true);
+        builder.Text(QtyLine(slip), boldOn: true);
 
         // 备注加粗放大一档：厨师最容易漏的就是它（漏了就得回锅）
         if (!string.IsNullOrWhiteSpace(slip.Remark))
@@ -190,6 +178,10 @@ public static class KitchenSlipTemplate
     /// 前缀 <c>※</c> 是为了让它在纸上一眼与菜名区分开 ——
     /// 光秃秃一行"少辣"容易被当成又一道菜名。
     /// </remarks>
+    /// <summary>菜名与数量一行：<c>小炒肉  x2份</c></summary>
+    private static string QtyLine(KitchenSlip slip) =>
+        $"{slip.DishName}  x{slip.Qty}{slip.Unit}";
+
     private static string RemarkLine(KitchenSlip slip, int width)
     {
         const string prefix = "※ ";

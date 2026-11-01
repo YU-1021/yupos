@@ -132,16 +132,10 @@ public partial class OrderPage : UserControl
             return;
         }
 
-        // 与点菜页、厨房单同一套编号：多份时标 ①②，单份不标
-        var active = detail.Lines.Effective.Where(l => l.EffectiveQty > 0).ToArray();
-        var labels = PortionNumber.Labels([.. active.Select(l => l.DishName)]);
-
-        for (var i = 0; i < active.Length; i++)
+        foreach (var line in detail.Lines.Effective.Where(l => l.EffectiveQty > 0))
         {
-            var line = active[i];
-
             _existing.Add(new ExistingRow(
-                PortionNumber.WithLabel(line.DishName, labels[i]),
+                line.DishName,
                 $"{line.EffectiveQty}{line.Unit}",
                 string.IsNullOrWhiteSpace(line.Remark) ? string.Empty : $"备注：{line.Remark}",
                 line.PrintKitchen ? string.Empty : "不上厨房"));
@@ -266,13 +260,26 @@ public partial class OrderPage : UserControl
         }
     }
 
-    /// <summary>
-    /// 删掉这一份。
-    /// </summary>
-    /// <remarks>
-    /// 一份一行的模型下不再需要加减号：要加一份就再点一次那道菜，
-    /// 要减一份就用这个「删」。
-    /// </remarks>
+    private void OnQtyMinus(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: CartRow row })
+        {
+            // 减到 0 由 ChangeQty 负责删行
+            _cart.ChangeQty(row.LineId, row.Qty - 1);
+            RefreshCart();
+        }
+    }
+
+    private void OnQtyPlus(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: CartRow row })
+        {
+            _cart.ChangeQty(row.LineId, row.Qty + 1);
+            RefreshCart();
+        }
+    }
+
+    /// <summary>删掉这一行（不论数量多少）</summary>
     private void OnRemoveRow(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: CartRow row })
@@ -456,20 +463,15 @@ public partial class OrderPage : UserControl
     {
         _rows.Clear();
 
-        // 圈号按"同菜名在整单里的第几份"算，与厨房单上的编号一致 ——
-        // 服务员在点菜页看到"小炒肉 ②"，厨房那张纸上也是 ②
-        var labels = PortionNumber.Labels([.. _cart.Lines.Select(l => l.DishName)]);
-
-        for (var i = 0; i < _cart.Lines.Count; i++)
+        foreach (var line in _cart.Lines)
         {
-            var line = _cart.Lines[i];
-
             _rows.Add(new CartRow(
                 line.LineId,
                 line.DishName,
+                line.Qty,
                 Money.ToYuanText(line.AmountCent),
                 line.Remark,
-                labels[i],
+                line.PrintKitchen,
                 line));
         }
 
@@ -497,39 +499,45 @@ public partial class OrderPage : UserControl
     /// <summary>
     /// 已点菜品的一行（加菜模式只读展示）。
     /// </summary>
-    /// <param name="DishText">菜名 + 圈号（<c>小炒肉 ②</c>；单份时不带圈号）</param>
-    /// <param name="Qty">份数（已带单位，如 <c>1份</c>）</param>
+    /// <param name="DishName">菜名</param>
+    /// <param name="Qty">数量（已带单位，如 <c>2份</c>）</param>
     /// <param name="Remark">备注（没备注时为空串）</param>
     /// <param name="KitchenText">"不上厨房"提示（送厨房时为空串）</param>
-    public sealed record ExistingRow(string DishText, string Qty, string Remark, string KitchenText);
+    public sealed record ExistingRow(string DishName, string Qty, string Remark, string KitchenText);
 
     /// <summary>
-    /// 购物车行（**一行 = 一份**）。
+    /// 购物车行（**一行 = 一道菜，数量另算**）。
     /// </summary>
     /// <remarks>
     /// <para>
-    /// 用户 2026-11-01 要求：点一次同一样菜就多一行，第一份标 ①、第二份标 ②，
-    /// 这样每一份能单独写备注。所以这里不再有"数量"概念 ——
-    /// 一份一行，加减号也就没有意义了（要加一份就再点一次那道菜）。
+    /// 用户 2026-11-01 定稿：点同一样菜就是那一行的数量加一，不新起一行 ——
+    /// 收银台最常见的动作是"这个再来一份"，每次点都新起一行会让核对变成数行数。
+    /// 加减号也因此有意义了（一次要三份时不用点三次）。
     /// </para>
     /// <para>
-    /// <c>DishText</c> 是"菜名 + 圈号"的成稿文本，与厨房单上的写法一致；
-    /// 整单里这道菜只有一份时不带圈号。
+    /// 备注不同仍各占一行（那是两道做法），由 <c>DraftCart</c> 的合并键保证。
     /// </para>
     /// </remarks>
     public sealed record CartRow(
         long LineId,
         string DishName,
+        long Qty,
         string AmountText,
         string? Remark,
-        string PortionLabel,
+        bool PrintKitchen,
         CartLine Line)
     {
-        /// <summary>菜名 + 圈号：<c>小炒肉 ②</c></summary>
-        public string DishText => PortionNumber.WithLabel(DishName, PortionLabel);
-
         /// <summary>备注一行（没备注时为空串，界面上那一行就是空的）</summary>
         public string RemarkText =>
             string.IsNullOrWhiteSpace(Remark) ? string.Empty : $"备注：{Remark}";
+
+        /// <summary>
+        /// 不送厨房的提示（送厨房时为空串）。
+        /// </summary>
+        /// <remarks>
+        /// 凉菜、酒水这类菜不进厨房单，但点菜页上本来与别的菜长得一样 ——
+        /// 收银员会以为"点完了厨房就会做"，结果客人等半天没上。
+        /// </remarks>
+        public string KitchenText => PrintKitchen ? string.Empty : "不上厨房";
     }
 }

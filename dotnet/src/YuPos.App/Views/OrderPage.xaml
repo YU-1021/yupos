@@ -195,8 +195,7 @@
                                             FontWeight="Bold"
                                             Text="{Binding Qty}" />
                                         <StackPanel>
-                                            <!--  多份时带圈号（与小票、厨房单一致）  -->
-                                            <TextBlock Text="{Binding DishText}" />
+                                            <TextBlock Text="{Binding DishName}" />
                                             <TextBlock
                                                 Foreground="{StaticResource Muted}"
                                                 Text="{Binding Remark}" />
@@ -274,8 +273,7 @@
                                             </Grid.ColumnDefinitions>
 
                                             <StackPanel Grid.Column="0">
-                                                <!--  菜名带圈号（同一样菜多点几次就有 ①②），与厨房单一致  -->
-                                                <TextBlock FontWeight="Bold" Text="{Binding DishText}" />
+                                                <TextBlock FontWeight="Bold" Text="{Binding DishName}" />
                                                 <!--  备注单独一行显示（没备注时这一行是空的）—— 每一份都能单独写备注  -->
                                                 <TextBlock
                                                     Foreground="{StaticResource Muted}"
@@ -286,24 +284,38 @@
                                                     Text="{Binding KitchenText}" />
                                             </StackPanel>
 
-                                            <!--
-                                                没有加减号：一份一行，要加一份就再点一次那道菜。
-                                                减号删一份、加号又加回来，等于绕一圈做同一件事。
-                                            -->
                                             <StackPanel
                                                 Grid.Column="1"
                                                 Margin="8,0,0,0"
                                                 VerticalAlignment="Center"
                                                 Orientation="Horizontal">
                                                 <Button
+                                                    MinWidth="34"
+                                                    Margin="0,0,4,0"
+                                                    Click="OnQtyMinus"
+                                                    Content="−"
+                                                    Tag="{Binding}" />
+                                                <TextBlock
+                                                    Width="32"
+                                                    VerticalAlignment="Center"
+                                                    FontWeight="Bold"
+                                                    Text="{Binding Qty}"
+                                                    TextAlignment="Center" />
+                                                <Button
+                                                    MinWidth="34"
+                                                    Margin="4,0,0,0"
+                                                    Click="OnQtyPlus"
+                                                    Content="+"
+                                                    Tag="{Binding}" />
+                                                <Button
                                                     MinWidth="40"
-                                                    Margin="0,0,0,0"
+                                                    Margin="8,0,0,0"
                                                     Click="OnEditRemark"
                                                     Content="备注"
                                                     Tag="{Binding}" />
                                                 <Button
                                                     MinWidth="34"
-                                                    Margin="6,0,0,0"
+                                                    Margin="4,0,0,0"
                                                     Click="OnRemoveRow"
                                                     Content="删"
                                                     Tag="{Binding}" />

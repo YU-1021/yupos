@@ -236,37 +236,44 @@ public class PrintFormatTests
     // ─────────────────────────── 厨房单 ───────────────────────────
 
     /// <summary>
-    /// 厨房单版式：标题 / 桌台名 / 分隔线 / <c>菜名 [圈号]</c> / <c>※ 备注</c>。
+    /// 厨房单版式：标题 / 桌台名 / 分隔线 / <c>菜名  x数量单位</c> / <c>※ 备注</c>。
     /// </summary>
     [Theory]
     [InlineData(KitchenSlipKind.First, "首菜单")]
     [InlineData(KitchenSlipKind.Added, "加菜单")]
     public void 厨房单按指定版式逐行输出(string kind, string expectedTitle)
     {
-        var slip = new KitchenSlip(kind, "6 号桌", "小炒肉");
+        var slip = new KitchenSlip(kind, "6 号桌", "小炒肉", 2, "份");
 
         var lines = KitchenSlipTemplate.RenderText(slip, 48).Split('\n').Select(l => l.TrimEnd()).ToArray();
 
         Assert.Equal(TextLayout.CenterLeft(expectedTitle, 48), lines[0]);
         Assert.Equal(TextLayout.CenterLeft("6 号桌", 48), lines[1]);
         Assert.Equal(TextLayout.Divider(48), lines[2]);
-
-        // 只有一份时不带圈号（孤零零一个 ① 只是噪音）
-        Assert.Equal("小炒肉", lines[3]);
+        Assert.Equal("小炒肉  x2份", lines[3]);
         Assert.Equal(4, lines.Length);
     }
 
-    /// <summary>菜名 + 圈号 + 备注：三样都要出现在纸上。</summary>
+    /// <summary>菜名 + 数量 + 备注：三样都要出现在纸上。</summary>
     [Fact]
-    public void 厨房单带圈号与备注时逐行输出()
+    public void 厨房单带数量与备注时逐行输出()
     {
-        var slip = new KitchenSlip(KitchenSlipKind.Added, "6 号桌", "小炒肉", "②", "少辣");
+        var slip = new KitchenSlip(KitchenSlipKind.Added, "6 号桌", "小炒肉", 3, "份", "少辣");
 
         var lines = KitchenSlipTemplate.RenderText(slip, 48).Split('\n').Select(l => l.TrimEnd()).ToArray();
 
-        Assert.Equal("小炒肉 ②", lines[3]);
+        Assert.Equal("小炒肉  x3份", lines[3]);
         Assert.Equal("※ 少辣", lines[4]);
         Assert.Equal(5, lines.Length);
+    }
+
+    /// <summary>按斤卖的数量也要带上单位：只写"x1"厨师不知道是一斤还是一份。</summary>
+    [Fact]
+    public void 厨房单数量带单位()
+    {
+        var slip = new KitchenSlip(KitchenSlipKind.First, "6 号桌", "蒜蓉小龙虾", 1, "斤");
+
+        Assert.Contains("蒜蓉小龙虾  x1斤", KitchenSlipTemplate.RenderText(slip, 48), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -282,9 +289,9 @@ public class PrintFormatTests
     {
         var slips = new[]
         {
-            new KitchenSlip(KitchenSlipKind.First, "6 号桌", "小炒肉"),
-            new KitchenSlip(KitchenSlipKind.First, "6 号桌", "米饭", "①"),
-            new KitchenSlip(KitchenSlipKind.First, "6 号桌", "冰镇啤酒", "②")
+            new KitchenSlip(KitchenSlipKind.First, "6 号桌", "小炒肉", 2, "份"),
+            new KitchenSlip(KitchenSlipKind.First, "6 号桌", "米饭", 3, "份"),
+            new KitchenSlip(KitchenSlipKind.First, "6 号桌", "冰镇啤酒", 2, "瓶")
         };
 
         foreach (var slip in slips)
@@ -295,44 +302,12 @@ public class PrintFormatTests
             Assert.Contains(slip.DishName, KitchenSlipTemplate.RenderText(slip, 48), StringComparison.Ordinal);
         }
 
-        // 一张纸一个独立任务，各自只含自己那道菜
+        // 一张纸一个独立任务，各自只含自己那道菜；数量写在纸上（不拆张）
         var texts = slips.Select(s => KitchenSlipTemplate.RenderText(s, 48)).ToArray();
-        Assert.Contains("小炒肉", texts[0], StringComparison.Ordinal);
+        Assert.Contains("小炒肉  x2份", texts[0], StringComparison.Ordinal);
         Assert.DoesNotContain("米饭", texts[0], StringComparison.Ordinal);
-        Assert.Contains("米饭 ①", texts[1], StringComparison.Ordinal);
-        Assert.Contains("冰镇啤酒 ②", texts[2], StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// 同一道菜多份 → **多张纸**，每张各带圈号。
-    /// </summary>
-    /// <remarks>
-    /// 早先是"多份不拆张、一张写 x3份"，但那样两份不同备注就没法表达，
-    /// 所以改成一份一张、各带 ①②③。
-    /// </remarks>
-    [Fact]
-    public void 多份时每份各一张纸并带圈号()
-    {
-        var labels = YuPos.Domain.Orders.PortionNumber.Labels(["米饭", "米饭", "米饭"]);
-
-        Assert.Equal(["①", "②", "③"], labels);
-
-        var texts = labels
-            .Select(l => KitchenSlipTemplate.RenderText(
-                new KitchenSlip(KitchenSlipKind.First, "6 号桌", "米饭", l), 48))
-            .ToArray();
-
-        Assert.Contains("米饭 ①", texts[0], StringComparison.Ordinal);
-        Assert.Contains("米饭 ②", texts[1], StringComparison.Ordinal);
-        Assert.Contains("米饭 ③", texts[2], StringComparison.Ordinal);
-    }
-
-    /// <summary>整单里某道菜只有一份时不编号，两份以上才编号。</summary>
-    [Fact]
-    public void 只有一份时不编号()
-    {
-        Assert.Equal([string.Empty], YuPos.Domain.Orders.PortionNumber.Labels(["小炒肉"]));
-        Assert.Equal([string.Empty, "①", "②"], YuPos.Domain.Orders.PortionNumber.Labels(["小炒肉", "米饭", "米饭"]));
+        Assert.Contains("米饭  x3份", texts[1], StringComparison.Ordinal);
+        Assert.Contains("冰镇啤酒  x2瓶", texts[2], StringComparison.Ordinal);
     }
 
     /// <summary>三种标题必须能按变更类型取到 —— 厨师靠它判断正常做/插单/停做。</summary>
@@ -350,7 +325,7 @@ public class PrintFormatTests
     [Fact]
     public void 厨房单每行都不超过纸宽()
     {
-        var slip = new KitchenSlip(KitchenSlipKind.Added, "包间1", "蒜蓉小龙虾（大份）");
+        var slip = new KitchenSlip(KitchenSlipKind.Added, "包间1", "蒜蓉小龙虾（大份）", 1, "斤");
         var text = KitchenSlipTemplate.RenderText(slip, 48);
 
         foreach (var line in text.Split('\n'))

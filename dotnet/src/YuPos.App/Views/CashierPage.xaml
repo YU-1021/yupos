@@ -238,6 +238,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
 
                                             <StackPanel Grid.Column="0">
@@ -269,14 +270,20 @@
                                             <!--
                                                 退菜：删（退）菜统一在收银页做，点菜明细页只负责往上加。
 
-                                                一份一行之后不需要数量下拉了 ——
-                                                每行就是一份，点「退」就是退这一份。
-                                                （早先是"同菜合并 + 输入退几份"，现在按份成行，下拉永远只有"1"。）
+                                                数量做成下拉而不是固定"退 1 份"——
+                                                点了 5 份要退 3 份时，连点三次既慢又容易多点。
                                             -->
-                                            <Button
+                                            <ComboBox
                                                 Grid.Column="4"
-                                                MinWidth="52"
+                                                MinWidth="56"
                                                 Margin="12,0,0,0"
+                                                VerticalAlignment="Center"
+                                                ItemsSource="{Binding VoidOptions}"
+                                                SelectedItem="{Binding VoidQty, Mode=TwoWay}" />
+                                            <Button
+                                                Grid.Column="5"
+                                                MinWidth="52"
+                                                Margin="6,0,0,0"
                                                 VerticalAlignment="Center"
                                                 Click="OnVoidLine"
                                                 Content="退"

@@ -177,23 +177,22 @@ public sealed class PrintService
     }
 
     /// <summary>
-    /// 把出单计划摊成**一份菜一张纸**。
+    /// 把出单计划摊成**一道菜一张纸**（同菜同备注的份数合成一行）。
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>一份菜一张纸，且菜名带圈号</b>（用户 2026-11-01 第三次调整）。
+    /// <b>分组键是（标题 + 菜名 + 备注）</b>（用户 2026-11-01 定稿）：
     /// </para>
-    /// <para>
-    /// 先是"按菜名合并"，会把备注吃掉：一份少辣一份免葱合并成"x2份"之后
-    /// "哪一份少辣"就丢了；于是改成逐份出纸；再往后点菜页也变成
-    /// "点一次同一样菜就多一行"，那两边的编号必须能对上 ——
-    /// 所以纸上直接印圈号（<c>小炒肉 ①</c>），与点菜页上那一份一一对应。
-    /// </para>
-    /// <para>
-    /// <b>圈号按整单算，不是按这一批算</b>：小炒肉 ① 已经出过纸、
-    /// 现在加一份，加菜单那张必须写 ② —— 若按本批算成 ①，
-    /// 服务员拿着 ① 会跟已经在厨房的那张撞号。
-    /// </para>
+    /// <list type="bullet">
+    ///   <item><b>同菜同备注合并</b>：点两次小炒肉合成一张 <c>x2份</c>，
+    ///     不拆成两张 —— 一道菜做一次，拆开反而让人以为要做两次；</item>
+    ///   <item><b>备注不同分成两张</b>：一份少辣、一份免葱合并成"x2份"之后，
+    ///     厨师就不知道该给哪一份少辣了。**备注必须参与分组键**，
+    ///     这正是当初产生歧义的根因；</item>
+    ///   <item><b>首菜单与加菜单分开</b>：小炒肉已出过首菜单、后来又加一份，
+    ///     加菜单那张是"再做一份"的指令；合成 x3 会让
+    ///     "首单那份是否已做完"变得说不清。</item>
+    /// </list>
     /// <para>
     /// <b>退菜不出纸</b>：客人退掉的菜由店家自己到厨房把那张纸拿走 ——
     /// 纸已经在厨师手上了，再补一张"退菜单"反而容易和正常单混在一起。
@@ -205,37 +204,34 @@ public sealed class PrintService
         var table = TableNumber.Display(detail.Order.TableNo);
         var slips = new List<KitchenSlip>(plan.Normal.Count + plan.Additions.Count);
 
-        var (firstOrdinal, portionCount) = AnalysePortions(detail);
+        // （标题 + 菜名 + 备注）→ 已合并到 slips 的第几张
+        var mergedAt = new Dictionary<string, int>(StringComparer.Ordinal);
 
-        // 一行 → 逐份摊开。一份一张，每张带自己的备注与圈号
-        void Expand(string kind, OrderLine line)
+        void Merge(string kind, OrderLine line)
         {
-            var count = Math.Max(1, line.EffectiveQty);
-            var start = firstOrdinal.GetValueOrDefault(line.Id, 1);
-            var total = portionCount.GetValueOrDefault(line.DishName, 1);
+            var qty = Math.Max(1, line.EffectiveQty);
+            var key = $"{kind}\u0000{line.DishName}\u0000{line.Remark}";
 
-            for (var i = 0L; i < count; i++)
+            if (mergedAt.TryGetValue(key, out var at))
             {
-                slips.Add(new KitchenSlip(
-                    kind,
-                    table,
-                    line.DishName,
-                    // 这道菜整单只有一份时不编号：孤零零一个 ① 只是噪音，
-                    // 还容易让人以为 ② 没打出来
-                    PortionLabel: total > 1 ? PortionNumber.Circled(start + i) : null,
-                    line.Remark));
+                var existing = slips[at];
+                slips[at] = existing with { Qty = existing.Qty + qty };
+                return;
             }
+
+            mergedAt[key] = slips.Count;
+            slips.Add(new KitchenSlip(kind, table, line.DishName, qty, line.Unit, line.Remark));
         }
 
         // 顺序按"首单 → 加菜"：厨师先做正菜，再看插单
         foreach (var line in plan.Normal)
         {
-            Expand(KitchenSlipKind.First, line);
+            Merge(KitchenSlipKind.First, line);
         }
 
         foreach (var line in plan.Additions)
         {
-            Expand(KitchenSlipKind.Added, line);
+            Merge(KitchenSlipKind.Added, line);
         }
 
         // 退菜行**不出纸**：店家自己到厨房把那张纸拿走（见方法注释）
@@ -252,51 +248,6 @@ public sealed class PrintService
     /// </remarks>
     private static string SlipLabel(KitchenSlip slip) =>
         slip.Kind == KitchenSlipKind.Added ? $"add-{slip.DishName}" : $"first-{slip.DishName}";
-    /// <summary>
-    /// 算出每道菜在整单里的份数与每一行的起始圈号。
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <b>按整单算，不按这一批算</b>：小炒肉 ① 已经出过纸、现在加一份，
-    /// 加菜单那张必须写 ② —— 按本批算成 ① 会跟已经在厨房的那张撞号，
-    /// 服务员没法对上。
-    /// </para>
-    /// <para>
-    /// <b>编号要稳定</b>：统计范围是"所有非退菜行"，<b>不看某一份是否已被退掉</b>。
-    /// 否则退掉 ① 之后 ② 会变成 ①，而服务员手里/厨房手上的纸还是旧号。
-    /// </para>
-    /// <para>
-    /// 自定义临时菜不送厨房（由调用方过滤），这里只是照全体算顺序。
-    /// </para>
-    /// </remarks>
-    private static (Dictionary<long, long> FirstOrdinal, Dictionary<string, long> PortionCount) AnalysePortions(
-        OrderDetail detail)
-    {
-        var rows = detail.Lines.Lines
-            .Where(l => !l.IsVoid)
-            .OrderBy(l => l.SortKey)
-            .ThenBy(l => l.Id)
-            .ToArray();
-
-        var portionCount = new Dictionary<string, long>(StringComparer.Ordinal);
-        foreach (var line in rows)
-        {
-            portionCount[line.DishName] =
-                portionCount.GetValueOrDefault(line.DishName) + Math.Max(1, line.EffectiveQty);
-        }
-
-        var firstOrdinal = new Dictionary<long, long>();
-        var seen = new Dictionary<string, long>(StringComparer.Ordinal);
-
-        foreach (var line in rows)
-        {
-            var next = seen.GetValueOrDefault(line.DishName) + 1;
-            firstOrdinal[line.Id] = next;
-            seen[line.DishName] = next + Math.Max(1, line.EffectiveQty) - 1;
-        }
-
-        return (firstOrdinal, portionCount);
-    }
 
     /// <summary>整批工单的类型：混批时按"首单优先"记，仅用于回溯</summary>
     private static string KindOf(KitchenTicketPlan plan) =>
@@ -390,26 +341,24 @@ public sealed class PrintService
 
         var table = TableNumber.Display(detail.Order.TableNo);
 
-        // 与原单同样的规矩：逐份出纸、带备注与圈号（圈号按整单算，补打才不会错号）
+        // 与原单同样的规矩：按（标题 + 菜名 + 备注）合并，同菜同备注的数量合成一行
         var slips = new List<KitchenSlip>();
-        var (firstOrdinal, portionCount) = AnalysePortions(detail);
+        var mergedAt = new Dictionary<string, int>(StringComparer.Ordinal);
 
         foreach (var l in rows)
         {
             var kind = KitchenSlipKind.Of(l.ChangeType);
-            var count = Math.Max(1, l.ChangeType == ItemChangeType.Void ? l.Item.ChangeQty : l.EffectiveQty);
-            var start = firstOrdinal.GetValueOrDefault(l.Id, 1);
-            var total = portionCount.GetValueOrDefault(l.DishName, 1);
+            var qty = Math.Max(1, l.ChangeType == ItemChangeType.Void ? l.Item.ChangeQty : l.EffectiveQty);
+            var key = $"{kind}\u0000{l.DishName}\u0000{l.Remark}";
 
-            for (var i = 0L; i < count; i++)
+            if (mergedAt.TryGetValue(key, out var at))
             {
-                slips.Add(new KitchenSlip(
-                    kind,
-                    table,
-                    l.DishName,
-                    PortionLabel: total > 1 ? PortionNumber.Circled(start + i) : null,
-                    l.Remark));
+                slips[at] = slips[at] with { Qty = slips[at].Qty + qty };
+                continue;
             }
+
+            mergedAt[key] = slips.Count;
+            slips.Add(new KitchenSlip(kind, table, l.DishName, qty, l.Unit, l.Remark));
         }
 
         var printer = _printers.Kitchen();
