@@ -89,9 +89,17 @@ public static class ReceiptTemplate
         lines.Add(TextLayout.Divider(cols));
 
         // ── 明细：名称 / 单价 / 数量（带单位）/ 金额 ──
+        //
+        // **同一道菜合并成一行**：单里同一道菜可能占好几行
+        // （加过两次、或备注不同）。顾客拿到一张写着三行"拍黄瓜"的小票会以为算错了 ——
+        // 而且 58mm 纸本来就窄，合并也让它短一截。
+        // 合并键带上单价与单位：同名不同价的菜不能相加。
         lines.Add(TextLayout.FourCols("名称", "单价", "数量", "金额", cols));
 
         var totalCent = 0L;
+        var merged = new List<(string Name, long PriceCent, string Unit, long Qty, long AmountCent)>();
+        var at = new Dictionary<string, int>(StringComparer.Ordinal);
+
         foreach (var item in data.Items)
         {
             // 退光的菜不上小票：客人看到的就是实际要付的钱
@@ -100,13 +108,28 @@ public static class ReceiptTemplate
                 continue;
             }
 
-            totalCent += item.EffectiveAmountCent;
+            var key = $"{item.DishName}\u0000{item.PriceCent}\u0000{item.Unit}";
+            if (at.TryGetValue(key, out var index))
+            {
+                var row = merged[index];
+                merged[index] = row with { Qty = row.Qty + item.EffectiveQty, AmountCent = row.AmountCent + item.EffectiveAmountCent };
+            }
+            else
+            {
+                at[key] = merged.Count;
+                merged.Add((item.DishName, item.PriceCent, item.Unit, item.EffectiveQty, item.EffectiveAmountCent));
+            }
+        }
+
+        foreach (var row in merged)
+        {
+            totalCent += row.AmountCent;
 
             lines.Add(TextLayout.FourCols(
-                item.DishName,
-                Money.ToYuanText(item.PriceCent),
-                $"{item.EffectiveQty}{item.Unit}",
-                Money.ToYuanText(item.EffectiveAmountCent),
+                row.Name,
+                Money.ToYuanText(row.PriceCent),
+                $"{row.Qty}{row.Unit}",
+                Money.ToYuanText(row.AmountCent),
                 cols));
         }
 
@@ -128,8 +151,22 @@ public static class ReceiptTemplate
         return string.Join('\n', lines);
     }
 
-    /// <summary>构建 ESC/POS 字节流（切纸后交给顾客）</summary>
-    public static byte[] BuildBuffer(ReceiptPrintData data, int cutMode = 0)
+    /// <summary>
+    /// 构建 ESC/POS 字节流。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>全部用正常字号</b>（用户 2026-11-01："字体不用这么大，确保 58mm 足够用"）：
+    /// 放大字号会把有效列数减半 —— 58mm 原本 32 列，店铺名放大后只放得下 16 列，
+    /// 四列明细也会被挤到换行。正常字号下每一行都严格不超过 32 列，58mm 一定够用。
+    /// 想突出重点靠<b>加粗</b>与居中，不靠放大。
+    /// </para>
+    /// <para>
+    /// 切纸交给打印机自己：58mm 小票机一般也带切刀，
+    /// 每完成一个打印任务切一刀（与厨房单一致，不额外发切纸指令）。
+    /// </para>
+    /// </remarks>
+    public static byte[] BuildBuffer(ReceiptPrintData data)
     {
         ArgumentNullException.ThrowIfNull(data);
 
@@ -144,19 +181,9 @@ public static class ReceiptTemplate
         {
             var line = lines[i].TrimEnd();
 
-            // 抬头两行放大居中：店铺名最大，其次"消费小票"
-            if (i == 0 && line.Length > 0)
-            {
-                builder.Text(line, TextAlign.Center, size: 0x11, boldOn: true);
-            }
-            else if (i == 1 && line.Length > 0)
-            {
-                builder.Text(line, TextAlign.Center, size: 0x01);
-            }
-            else
-            {
-                builder.Text(line);
-            }
+            // 只放大"店铺名称"一行会被 58mm 挤掉，所以整张小票统一正常字号：
+            // 靠加粗 + 居中体现层级，不靠字号
+            builder.Text(line, boldOn: i == 0);
         }
 
         builder.Blank(2);
@@ -168,7 +195,6 @@ public static class ReceiptTemplate
         }
 
         builder.Blank(2);
-        builder.Cut(cutMode);
         return builder.Build();
     }
 }

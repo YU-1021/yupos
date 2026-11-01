@@ -102,38 +102,40 @@ public static class KitchenSlipTemplate
     }
 
     /// <summary>
-    /// 构建整批厨房单的字节流：每张纸末尾带一条切纸指令。
+    /// 构建**一张**厨房单的字节流。
     /// </summary>
-    /// <param name="slips">要出的厨房单（一道菜一张）</param>
+    /// <remarks>
+    /// <para>
+    /// <b>一张纸 = 一个打印任务</b>（用户 2026-11-01："把每一样菜分别放在不同的打印任务里"）。
+    /// 所以这里只渲染一张，各张由调用方分别投递。
+    /// </para>
+    /// <para>
+    /// <b>不写切纸指令</b>（用户明确："不需要你写切线"）：
+    /// 80mm 机自带切纸，每完成一个打印任务就切一刀。
+    /// 再发一条切纸指令只会多切一刀、白费一段纸。
+    /// </para>
+    /// </remarks>
+    /// <param name="slip">要出的那一张（一道菜）</param>
     /// <param name="cols">纸宽列数</param>
-    /// <param name="cutMode">0 全切 / 1 半切；80mm 刀片机用全切</param>
-    public static byte[] BuildBatchBuffer(IReadOnlyList<KitchenSlip> slips, int cols = DefaultCols, int cutMode = 0)
+    public static byte[] BuildBuffer(KitchenSlip slip, int cols = DefaultCols)
     {
-        ArgumentNullException.ThrowIfNull(slips);
+        ArgumentNullException.ThrowIfNull(slip);
 
         var width = cols > 0 ? cols : DefaultCols;
         var builder = new EscPosBuilder(width);
 
-        foreach (var slip in slips)
-        {
-            builder.Blank(1);
+        builder.Blank(1);
 
-            // 标题（首菜单/加菜单/退菜单）双倍居中：厨师一眼看到是插单还是停做
-            builder.Text(slip.Kind, TextAlign.Center, size: 0x11, boldOn: true);
+        // 标题（首菜单/加菜单）双倍居中：厨师一眼看到是新菜还是插单
+        builder.Text(slip.Kind, TextAlign.Center, size: 0x11, boldOn: true);
 
-            // 桌台名也双倍：服务员撕下纸就能对上桌
-            builder.Text(slip.TableText, TextAlign.Center, size: 0x11, boldOn: true);
+        // 桌台名也双倍：服务员撕下纸就能对上桌
+        builder.Text(slip.TableText, TextAlign.Center, size: 0x11, boldOn: true);
 
-            builder.Divider('-');
+        builder.Divider('-');
 
-            // 菜名正常字号：双倍会把长菜名截掉，而菜名恰恰是这张纸的内容
-            builder.Text(QtyLine(slip), boldOn: true);
-
-            builder.Blank(2);
-
-            // 每张纸末尾切一刀 —— 这是"一道菜一张"能成立的关键
-            builder.Cut(cutMode);
-        }
+        // 菜名正常字号：双倍会把长菜名截掉，而菜名恰恰是这张纸的内容
+        builder.Text(QtyLine(slip), boldOn: true);
 
         return builder.Build();
     }

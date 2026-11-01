@@ -214,9 +214,16 @@ public class PrintFormatTests
         Assert.Equal(4, lines.Length);
     }
 
-    /// <summary>一道菜一张纸：每张末尾各有一条切纸指令。</summary>
+    /// <summary>
+    /// 一张纸 = 一个打印任务，且**字节流里没有切纸指令**。
+    /// </summary>
+    /// <remarks>
+    /// 用户 2026-11-01 明确两点：
+    /// 「把每一样菜分别放在不同的打印任务里」+「不需要你写切线」。
+    /// 80mm 机每完成一个任务自己切一刀，我们再发切纸指令只会多切一刀、白费一段纸。
+    /// </remarks>
     [Fact]
-    public void 每道菜一张纸且每张末尾切纸()
+    public void 厨房单不写切纸指令且一张纸一个任务()
     {
         var slips = new[]
         {
@@ -225,28 +232,29 @@ public class PrintFormatTests
             new KitchenSlip(KitchenSlipKind.First, "6 号桌", "冰镇啤酒", 2, "瓶")
         };
 
-        var buffer = KitchenSlipTemplate.BuildBatchBuffer(slips, 48);
+        foreach (var slip in slips)
+        {
+            var buffer = KitchenSlipTemplate.BuildBuffer(slip, 48);
 
-        // 全切指令 1D 56 41 00 出现几次 = 几张纸
-        Assert.Equal(3, CountCuts(buffer));
+            Assert.Equal(0, CountCuts(buffer));
+            Assert.Contains(slip.DishName, KitchenSlipTemplate.RenderText(slip, 48), StringComparison.Ordinal);
+        }
 
-        // 三张纸的文本里，每道菜都各自成段
-        var text = KitchenSlipTemplate.RenderBatchText(slips, 48);
-        Assert.Contains("小炒肉  x2份", text, StringComparison.Ordinal);
-        Assert.Contains("米饭  x3份", text, StringComparison.Ordinal);
-        Assert.Contains("冰镇啤酒  x2瓶", text, StringComparison.Ordinal);
+        // 一次出 3 道菜 = 3 个独立任务，各自只含自己那道菜
+        var texts = slips.Select(s => KitchenSlipTemplate.RenderText(s, 48)).ToArray();
+        Assert.Contains("小炒肉  x2份", texts[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("米饭", texts[0], StringComparison.Ordinal);
+        Assert.Contains("米饭  x3份", texts[1], StringComparison.Ordinal);
+        Assert.Contains("冰镇啤酒  x2瓶", texts[2], StringComparison.Ordinal);
     }
 
-    /// <summary>报名 ≠ 拆张：3 份米饭是一张纸写 x3份，不是三张纸。</summary>
+    /// <summary>多份不拆张：3 份米饭是一张纸写 x3份，不是三张纸。</summary>
     [Fact]
     public void 多份不拆成多张纸()
     {
-        var slips = new[] { new KitchenSlip(KitchenSlipKind.First, "6 号桌", "米饭", 3, "份") };
+        var slip = new KitchenSlip(KitchenSlipKind.First, "6 号桌", "米饭", 3, "份");
 
-        var buffer = KitchenSlipTemplate.BuildBatchBuffer(slips, 48);
-
-        Assert.Equal(1, CountCuts(buffer));
-        Assert.Contains("米饭  x3份", KitchenSlipTemplate.RenderText(slips[0], 48), StringComparison.Ordinal);
+        Assert.Contains("米饭  x3份", KitchenSlipTemplate.RenderText(slip, 48), StringComparison.Ordinal);
     }
 
     /// <summary>三种标题必须能按变更类型取到 —— 厨师靠它判断正常做/插单/停做。</summary>

@@ -91,8 +91,16 @@ public sealed class PrintService
     /// 出单到厨房：把"尚未派发"的菜**一道一张**打出来。
     /// </summary>
     /// <remarks>
-    /// 首单行打成「首菜单」，加菜行打成「加菜单」，退菜行打成「退菜单」。
-    /// 混在一次投递里，但每张纸的标题不同，厨师不会看错。
+    /// <para>
+    /// 首单行打成「首菜单」，加菜行打成「加菜单」，各成一张纸。
+    /// <b>同一道菜若同时出现在首菜单与加菜单里，会出两张纸</b>
+    /// （用户明确要求区分：厨师可能首单那份已经做好了）。
+    /// </para>
+    /// <para>
+    /// <b>每张纸各自是一个打印任务</b>（用户要求"把每一样菜分别放在不同的打印任务里"）：
+    /// 80mm 机每完成一个任务切一刀，所以不需要我们在数据里写切线。
+    /// 失败也不中断后面的菜 —— 一张纸没出来不该让其他菜也出不来。
+    /// </para>
     /// </remarks>
     public PrintOutcome SendKitchen(long orderId, long operatorId)
     {
@@ -127,11 +135,25 @@ public sealed class PrintService
             cols,
             operatorId);
 
-        var text = KitchenSlipTemplate.RenderBatchText(slips, cols);
-        var buffer = KitchenSlipTemplate.BuildBatchBuffer(slips, cols, (int)(printer?.CutMode ?? 0));
-
+        // 一道菜一个打印任务：逐个投递，单个失败不影响其余的菜
         var files = new List<string>();
-        var summary = Dispatch(JobKitchen, printer, buffer, text, null, cols, files);
+        var failures = new List<string>();
+
+        foreach (var slip in slips)
+        {
+            var text = KitchenSlipTemplate.RenderText(slip, cols);
+            var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols);
+            var one = Dispatch(JobKitchen, printer, buffer, text, slip.DishName, cols, files);
+
+            if (!one.Ok)
+            {
+                failures.Add($"{slip.DishName}（{one.Message}）");
+            }
+        }
+
+        var summary = failures.Count == 0
+            ? new DispatchSummary(true, string.Empty)
+            : new DispatchSummary(false, string.Join("；", failures));
 
         UpdateTicketStatus(ticketId, summary.Ok ? TicketStatusSuccess : TicketStatusFail, summary.Message);
         RecordLog(orderId, JobKitchen, printer, cols, slips.Count, summary, operatorId);
@@ -146,7 +168,7 @@ public sealed class PrintService
             true,
             summary.Ok
                 ? $"已出 {slips.Count} 张（{kinds}）到厨房"
-                : $"已记 {slips.Count} 张（{kinds}），但未送达：{summary.Message}",
+                : $"已出 {slips.Count - failures.Count}/{slips.Count} 张（{kinds}），未送达：{summary.Message}",
             [ticketId],
             files);
     }
@@ -161,18 +183,21 @@ public sealed class PrintService
     /// </para>
     /// <list type="bullet">
     ///   <item>点菜时备注不同（小炒肉·少辣 / 小炒肉·免葱）—— 购物车不会合并；</item>
-    ///   <item>首次点过之后又加了一次（原始行 + 加菜行）。</item>
+    ///   <item>同一批里同一道菜被点了两次。</item>
     /// </list>
     /// <para>
-    /// 这两种情况按行出纸就会给厨师**同一道菜好几张纸**，很容易看成"要做两遍"。
-    /// 所以这里先按菜名归并：份数相加，只出一张。
+    /// 这些按行出纸就会给厨师**同一道菜好几张纸**，很容易看成"要做两遍"。
+    /// 所以先按菜名归并：份数相加，只出一张。
     /// </para>
     /// <para>
-    /// 标题取"首菜单优先"：一道菜如果既有还没送过的原始行、又有加菜行，
-    /// 那这一张整体就是首次送厨房（厨师一次做齐）。
+    /// <b>但"首菜单"与"加菜单"里的同一道菜必须分开出纸</b>（用户明确要求）：
+    /// 归并键是<b>（标题 + 菜名）</b>而不是只有菜名。
+    /// 场景：第一次点了小炒肉并已出过首菜单，后来客人又加一份 ——
+    /// 这是<b>两张纸</b>：首菜单那张已经在厨师手上（或已做完），
+    /// 加菜单这张才是"再做一份"的指令。合起来写 x2 会让厨师以为要做两份新的。
     /// </para>
     /// <para>
-    /// 多份<b>也不拆成多张</b>：一道菜厨房只做一次，拆三张反而让人以为要做三次。
+    /// 多份<b>不拆成多张</b>：一道菜厨房只做一次，拆三张反而让人以为要做三次。
     /// 份数写在纸上（<c>x3份</c>）即可。
     /// </para>
     /// <para>
@@ -187,26 +212,22 @@ public sealed class PrintService
         var table = TableNumber.Display(detail.Order.TableNo);
         var slips = new List<KitchenSlip>(plan.Normal.Count + plan.Additions.Count);
 
-        // 菜名 → 已归并到 slips 的第几张（保持"首单在前"的出现顺序）
+        // （标题 + 菜名）→ 已归并到 slips 的第几张。标题参与归并键，
+        // 所以同一道菜在首菜单与加菜单里各有一张（见方法注释）
         var mergedAt = new Dictionary<string, int>(StringComparer.Ordinal);
 
         void Merge(string kind, OrderLine line)
         {
-            if (mergedAt.TryGetValue(line.DishName, out var at))
+            var key = $"{kind}\u0000{line.DishName}";
+
+            if (mergedAt.TryGetValue(key, out var at))
             {
                 var existing = slips[at];
-
-                // 已有一张纸 → 份数相加；标题一旦是"首菜单"就不降级
-                slips[at] = existing with
-                {
-                    Kind = existing.Kind == KitchenSlipKind.First ? KitchenSlipKind.First : kind,
-                    Qty = existing.Qty + line.EffectiveQty
-                };
-
+                slips[at] = existing with { Qty = existing.Qty + line.EffectiveQty };
                 return;
             }
 
-            mergedAt[line.DishName] = slips.Count;
+            mergedAt[key] = slips.Count;
             slips.Add(new KitchenSlip(kind, table, line.DishName, line.EffectiveQty, line.Unit));
         }
 
@@ -276,7 +297,7 @@ public sealed class PrintService
             Footer: _settings.Receipt.Footer);
 
         var text = ReceiptTemplate.RenderText(data);
-        var buffer = ReceiptTemplate.BuildBuffer(data, (int)(printer?.CutMode ?? 0));
+        var buffer = ReceiptTemplate.BuildBuffer(data);
 
         var files = new List<string>();
         var summary = Dispatch(JobReceipt, printer, buffer, text, null, cols, files);
@@ -316,29 +337,57 @@ public sealed class PrintService
         }
 
         var table = TableNumber.Display(detail.Order.TableNo);
-        var slips = rows
-            .Select(l => new KitchenSlip(
-                KitchenSlipKind.Of(l.ChangeType),
-                table,
-                l.DishName,
-                l.ChangeType == ItemChangeType.Void ? l.Item.ChangeQty : l.EffectiveQty,
-                l.Unit))
-            .ToArray();
+
+        // 与原单同样的规矩：按（标题 + 菜名）归并，一张纸一个任务
+        var slips = new List<KitchenSlip>();
+        var mergedAt = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var l in rows)
+        {
+            var kind = KitchenSlipKind.Of(l.ChangeType);
+            var qty = l.ChangeType == ItemChangeType.Void ? l.Item.ChangeQty : l.EffectiveQty;
+            var key = $"{kind}\u0000{l.DishName}";
+
+            if (mergedAt.TryGetValue(key, out var at))
+            {
+                slips[at] = slips[at] with { Qty = slips[at].Qty + qty };
+                continue;
+            }
+
+            mergedAt[key] = slips.Count;
+            slips.Add(new KitchenSlip(kind, table, l.DishName, qty, l.Unit));
+        }
 
         var printer = _printers.Kitchen();
         var cols = (int)(ticket.PaperCols ?? KitchenColumns(printer));
 
-        var text = KitchenSlipTemplate.RenderBatchText(slips, cols);
-        var buffer = KitchenSlipTemplate.BuildBatchBuffer(slips, cols, (int)(printer?.CutMode ?? 0));
-
         var files = new List<string>();
-        var summary = Dispatch(JobKitchen, printer, buffer, text, $"补打 {ticket.TicketNo}", cols, files);
-        RecordLog(ticket.OrderId, JobKitchen, printer, cols, slips.Length, summary, operatorId);
+        var failures = new List<string>();
+
+        foreach (var slip in slips)
+        {
+            var text = KitchenSlipTemplate.RenderText(slip, cols);
+            var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols);
+            var one = Dispatch(JobKitchen, printer, buffer, text, $"补打 {ticket.TicketNo}", cols, files);
+
+            if (!one.Ok)
+            {
+                failures.Add($"{slip.DishName}（{one.Message}）");
+            }
+        }
+
+        var summary = failures.Count == 0
+            ? new DispatchSummary(true, string.Empty)
+            : new DispatchSummary(false, string.Join("；", failures));
+
+        RecordLog(ticket.OrderId, JobKitchen, printer, cols, slips.Count, summary, operatorId);
 
         return new PrintOutcome(
             JobKitchen,
             true,
-            $"已补打工单 {ticket.TicketNo}（{slips.Length} 张）",
+            summary.Ok
+                ? $"已补打工单 {ticket.TicketNo}（{slips.Count} 张）"
+                : $"补打 {ticket.TicketNo} 有 {failures.Count} 张未送达：{summary.Message}",
             [ticketId],
             files);
     }

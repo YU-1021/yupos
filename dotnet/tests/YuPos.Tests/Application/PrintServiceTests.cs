@@ -107,9 +107,7 @@ public class PrintServiceTests : IDisposable
 
         service.SendKitchen(order.Id, _db.OperatorId);
 
-        var content = File.ReadAllText(
-            Directory.GetFiles(_outDir, "*.txt").Single(),
-            System.Text.Encoding.UTF8);
+        var content = KitchenText();
 
         // 厨房单不能出现价格 —— 这是硬性要求
         Assert.DoesNotContain("￥", content, StringComparison.Ordinal);
@@ -162,9 +160,7 @@ public class PrintServiceTests : IDisposable
         var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
         Assert.Equal(1, ticket.ItemCount);
 
-        var content = File.ReadAllText(
-            Directory.GetFiles(_outDir, "*.txt").Last(),
-            System.Text.Encoding.UTF8);
+        var content = KitchenText();
 
         Assert.Contains("加菜单", content, StringComparison.Ordinal);
         Assert.DoesNotContain("退菜单", content, StringComparison.Ordinal);
@@ -193,7 +189,27 @@ public class PrintServiceTests : IDisposable
         Assert.Contains("没有需要出单的菜", again.Message, StringComparison.Ordinal);
     }
 
-    // ─────────────────────── 同一道菜只出一张纸 ───────────────────────
+    /// <summary>
+    /// 读本次出单写出的**全部厨房单**文本。
+    /// </summary>
+    /// <remarks>
+    /// 一道菜一个打印任务 → 一道菜一个 txt 文件，
+    /// 所以断言"纸上有什么"必须把所有文件拼起来看，不能只看最后一个。
+    /// </remarks>
+    /// <summary>读本次写出的小票文本（小票是单个打印任务，通常只有一个文件）</summary>
+    private string ReceiptText() =>
+        string.Join(
+            "\n",
+            Directory.GetFiles(_outDir, "*receipt*.txt")
+                .OrderBy(f => f, StringComparer.Ordinal)
+                .Select(f => File.ReadAllText(f, System.Text.Encoding.UTF8)));
+    private string KitchenText() =>
+        string.Join(
+            "\n",
+            Directory.GetFiles(_outDir, "*kitchen*.txt")
+                .OrderBy(f => f, StringComparer.Ordinal)
+                .Select(f => File.ReadAllText(f, System.Text.Encoding.UTF8)));
+    // ─────────────────────── 一道菜一张纸 ───────────────────────
 
     /// <summary>
     /// **同一道菜点了两次备注不同 → 只出一张纸**，份数相加。
@@ -222,9 +238,7 @@ public class PrintServiceTests : IDisposable
         var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
         Assert.Equal(1, ticket.ItemCount);
 
-        var content = File.ReadAllText(
-            Directory.GetFiles(_outDir, "*.txt").Last(),
-            System.Text.Encoding.UTF8);
+        var content = KitchenText();
 
         // 份数相加：1 + 2 = 3
         Assert.Contains("小炒肉  x3份", content, StringComparison.Ordinal);
@@ -235,10 +249,12 @@ public class PrintServiceTests : IDisposable
     /// </summary>
     /// <remarks>
     /// 场景：点了小炒肉还没出单，又加了一份小炒肉。
-    /// 这两行都要送厨房，但厨师该看到的是"小炒肉 x3份"一张纸，不是两张。
+    /// 用户明确要求"即使是同一样菜也要区分首菜单和加菜单"，
+    /// 所以这是<b>两张纸</b>：首菜单 小炒肉 x2份 + 加菜单 小炒肉 x1份。
+    /// 合成一张 x3份 会让"首单那份是否已做完"变得说不清。
     /// </remarks>
     [Fact]
-    public void 原始行与加菜行同菜合并成一张纸()
+    public void 首菜单与加菜单里的同一道菜分开出纸()
     {
         var order = NewOrder();   // 内部已点小炒肉 x2 且**尚未出单**
 
@@ -249,19 +265,19 @@ public class PrintServiceTests : IDisposable
         var outcome = CreateService().SendKitchen(order.Id, _db.OperatorId);
 
         var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
-        Assert.Equal(1, ticket.ItemCount);   // 只有一张纸
+        Assert.Equal(2, ticket.ItemCount);   // 两张纸：首菜单一张、加菜单一张
 
-        var content = File.ReadAllText(
-            Directory.GetFiles(_outDir, "*.txt").Last(),
-            System.Text.Encoding.UTF8);
+        var content = KitchenText();
 
-        Assert.Contains("小炒肉  x3份", content, StringComparison.Ordinal);
-        // 有未派发的原始行 → 这张整体算首菜单（厨师一次做齐）
         Assert.Contains("首菜单", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("加菜单", content, StringComparison.Ordinal);
+        Assert.Contains("加菜单", content, StringComparison.Ordinal);
+        Assert.Contains("小炒肉  x2份", content, StringComparison.Ordinal);
+        Assert.Contains("小炒肉  x1份", content, StringComparison.Ordinal);
+        // 绝不能出现把两批合并起来的 x3份
+        Assert.DoesNotContain("小炒肉  x3份", content, StringComparison.Ordinal);
     }
 
-    /// <summary>不同菜各出一张，互不合并。</summary>
+    /// <summary>不同菜各出一张，互不合并（一道菜一个打印任务）。</summary>
     [Fact]
     public void 不同菜各出一张纸()
     {
@@ -277,9 +293,7 @@ public class PrintServiceTests : IDisposable
         var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
         Assert.Equal(2, ticket.ItemCount);
 
-        var content = File.ReadAllText(
-            Directory.GetFiles(_outDir, "*.txt").Last(),
-            System.Text.Encoding.UTF8);
+        var content = KitchenText();
 
         Assert.Contains("小炒肉  x1份", content, StringComparison.Ordinal);
         Assert.Contains("米饭  x2份", content, StringComparison.Ordinal);
@@ -361,9 +375,7 @@ public class PrintServiceTests : IDisposable
         var outcome = service.PrintReceipt(order.Id, _db.OperatorId);
 
         Assert.True(outcome.Dispatched);
-        var content = File.ReadAllText(
-            Directory.GetFiles(_outDir, "*.txt").Single(),
-            System.Text.Encoding.UTF8);
+        var content = ReceiptText();
 
         // 新小票版式：店名 / 消费小票 / 台号…结单时间 / 四列明细 / 合计 / 实收
         Assert.Contains("测试大排档", content, StringComparison.Ordinal);
@@ -403,7 +415,7 @@ public class PrintServiceTests : IDisposable
         // 两次打印各留一条日志
         Assert.Equal(2, _db.Repositories.PrintLogs.All().Count);
 
-        var content = File.ReadAllText(Directory.GetFiles(_outDir, "*.txt").Last(), System.Text.Encoding.UTF8);
+        var content = ReceiptText();
         Assert.Contains("消费小票", content, StringComparison.Ordinal);
         Assert.DoesNotContain("补打", content, StringComparison.Ordinal);
     }
