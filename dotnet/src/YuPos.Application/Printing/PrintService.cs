@@ -152,11 +152,27 @@ public sealed class PrintService
     }
 
     /// <summary>
-    /// 把出单计划摊成"一道菜一张"。
+    /// 把出单计划摊成**一道菜一张纸**。
     /// </summary>
     /// <remarks>
     /// <para>
-    /// 多份<b>不拆成多张</b>：一道菜厨房只做一次，拆三张反而让人以为要做三次。
+    /// <b>"每一样菜一张"是按菜名算的，不是按明细行算的</b>（用户 2026-11-01 强调）。
+    /// 同一道菜在单里可能出现好几行：
+    /// </para>
+    /// <list type="bullet">
+    ///   <item>点菜时备注不同（小炒肉·少辣 / 小炒肉·免葱）—— 购物车不会合并；</item>
+    ///   <item>首次点过之后又加了一次（原始行 + 加菜行）。</item>
+    /// </list>
+    /// <para>
+    /// 这两种情况按行出纸就会给厨师**同一道菜好几张纸**，很容易看成"要做两遍"。
+    /// 所以这里先按菜名归并：份数相加，只出一张。
+    /// </para>
+    /// <para>
+    /// 标题取"首菜单优先"：一道菜如果既有还没送过的原始行、又有加菜行，
+    /// 那这一张整体就是首次送厨房（厨师一次做齐）。
+    /// </para>
+    /// <para>
+    /// 多份<b>也不拆成多张</b>：一道菜厨房只做一次，拆三张反而让人以为要做三次。
     /// 份数写在纸上（<c>x3份</c>）即可。
     /// </para>
     /// <para>
@@ -171,15 +187,38 @@ public sealed class PrintService
         var table = TableNumber.Display(detail.Order.TableNo);
         var slips = new List<KitchenSlip>(plan.Normal.Count + plan.Additions.Count);
 
+        // 菜名 → 已归并到 slips 的第几张（保持"首单在前"的出现顺序）
+        var mergedAt = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        void Merge(string kind, OrderLine line)
+        {
+            if (mergedAt.TryGetValue(line.DishName, out var at))
+            {
+                var existing = slips[at];
+
+                // 已有一张纸 → 份数相加；标题一旦是"首菜单"就不降级
+                slips[at] = existing with
+                {
+                    Kind = existing.Kind == KitchenSlipKind.First ? KitchenSlipKind.First : kind,
+                    Qty = existing.Qty + line.EffectiveQty
+                };
+
+                return;
+            }
+
+            mergedAt[line.DishName] = slips.Count;
+            slips.Add(new KitchenSlip(kind, table, line.DishName, line.EffectiveQty, line.Unit));
+        }
+
         // 顺序按"首单 → 加菜"：厨师先做正菜，再看插单
         foreach (var line in plan.Normal)
         {
-            slips.Add(new KitchenSlip(KitchenSlipKind.First, table, line.DishName, line.EffectiveQty, line.Unit));
+            Merge(KitchenSlipKind.First, line);
         }
 
         foreach (var line in plan.Additions)
         {
-            slips.Add(new KitchenSlip(KitchenSlipKind.Added, table, line.DishName, line.EffectiveQty, line.Unit));
+            Merge(KitchenSlipKind.Added, line);
         }
 
         // 退菜行**不出纸**：店家自己到厨房把那张纸拿走（见方法注释）

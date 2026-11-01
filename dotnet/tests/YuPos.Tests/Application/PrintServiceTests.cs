@@ -193,6 +193,98 @@ public class PrintServiceTests : IDisposable
         Assert.Contains("没有需要出单的菜", again.Message, StringComparison.Ordinal);
     }
 
+    // ─────────────────────── 同一道菜只出一张纸 ───────────────────────
+
+    /// <summary>
+    /// **同一道菜点了两次备注不同 → 只出一张纸**，份数相加。
+    /// </summary>
+    /// <remarks>
+    /// 用户 2026-11-01 强调"每<b>同一样菜</b>一张纸"。
+    /// 按明细行出纸就会给厨师同一道菜两张纸，看着像要做两遍。
+    /// </remarks>
+    [Fact]
+    public void 同一道菜多行只出一张纸()
+    {
+        var cart = new Domain.Orders.DraftCart();
+        cart.SetTable("6");
+        cart.SetPeopleCount(2);
+
+        // 同一道菜、备注不同 → 购物车不会合并，会留成两行
+        cart.AddDish(_db.Dish("小炒肉"), qty: 1, categoryName: "热菜", remark: "少辣");
+        cart.AddDish(_db.Dish("小炒肉"), qty: 2, categoryName: "热菜", remark: "免葱");
+        var order = _db.Orders.CreateOrder(cart, _db.OperatorId);
+
+        Assert.Equal(2, _db.Orders.GetDetail(order.Id)!.Lines.Normal.Count);
+
+        var outcome = CreateService().SendKitchen(order.Id, _db.OperatorId);
+
+        // 两张明细行 → 但只有一张纸
+        var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
+        Assert.Equal(1, ticket.ItemCount);
+
+        var content = File.ReadAllText(
+            Directory.GetFiles(_outDir, "*.txt").Last(),
+            System.Text.Encoding.UTF8);
+
+        // 份数相加：1 + 2 = 3
+        Assert.Contains("小炒肉  x3份", content, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// **原始行 + 加菜行是同一道菜 → 还是只出一张纸**（标题按首菜单）。
+    /// </summary>
+    /// <remarks>
+    /// 场景：点了小炒肉还没出单，又加了一份小炒肉。
+    /// 这两行都要送厨房，但厨师该看到的是"小炒肉 x3份"一张纸，不是两张。
+    /// </remarks>
+    [Fact]
+    public void 原始行与加菜行同菜合并成一张纸()
+    {
+        var order = NewOrder();   // 内部已点小炒肉 x2 且**尚未出单**
+
+        var additions = new DraftCart();
+        additions.AddDish(_db.Dish("小炒肉"), qty: 1, categoryName: "热菜");
+        _db.Orders.AddDishes(order.Id, additions, _db.OperatorId);
+
+        var outcome = CreateService().SendKitchen(order.Id, _db.OperatorId);
+
+        var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
+        Assert.Equal(1, ticket.ItemCount);   // 只有一张纸
+
+        var content = File.ReadAllText(
+            Directory.GetFiles(_outDir, "*.txt").Last(),
+            System.Text.Encoding.UTF8);
+
+        Assert.Contains("小炒肉  x3份", content, StringComparison.Ordinal);
+        // 有未派发的原始行 → 这张整体算首菜单（厨师一次做齐）
+        Assert.Contains("首菜单", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("加菜单", content, StringComparison.Ordinal);
+    }
+
+    /// <summary>不同菜各出一张，互不合并。</summary>
+    [Fact]
+    public void 不同菜各出一张纸()
+    {
+        var cart = new DraftCart();
+        cart.SetTable("6");
+        cart.SetPeopleCount(2);
+        cart.AddDish(_db.Dish("小炒肉"), qty: 1, categoryName: "热菜");
+        cart.AddDish(_db.Dish("米饭"), qty: 2, categoryName: "主食");
+        var order = _db.Orders.CreateOrder(cart, _db.OperatorId);
+
+        var outcome = CreateService().SendKitchen(order.Id, _db.OperatorId);
+
+        var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
+        Assert.Equal(2, ticket.ItemCount);
+
+        var content = File.ReadAllText(
+            Directory.GetFiles(_outDir, "*.txt").Last(),
+            System.Text.Encoding.UTF8);
+
+        Assert.Contains("小炒肉  x1份", content, StringComparison.Ordinal);
+        Assert.Contains("米饭  x2份", content, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// 打印机不可用时**也必须标记已派发** ——
     /// 否则收银员每点一次"出单"都会重打，厨房收到一堆重复单。
