@@ -119,7 +119,6 @@ public class LayoutHealthTests : IDisposable
             AssertArea(page, "SessionText", w, h);
         });
     }
-
     [Fact]
     public void 收银页关键区域在最小窗口下不塌()
     {
@@ -132,7 +131,8 @@ public class LayoutHealthTests : IDisposable
             const double h = 600;
             var page = Layout(new YuPos.App.Views.CashierPage(services), w, h);
 
-            AssertArea(page, "PendingList", w, h);
+            // 左栏从"挂单列表"换成了桌台图（与点菜主页同一套控件）
+            AssertArea(page, "MapHost", w, h);
             AssertArea(page, "CartPanel", w, h);
             AssertArea(page, "ScanInput", w, h);
             AssertArea(page, "TotalText", w, h);

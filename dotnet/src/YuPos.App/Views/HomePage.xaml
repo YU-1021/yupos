@@ -4,14 +4,14 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!--
-        ══════════════ 主页（桌台图） ══════════════
+        ══════════════ 点菜（桌台图） ══════════════
 
-        按区域铺开大号桌位按钮：**绿色=空闲、红色=有人**。
-          · 点绿桌 → 弹出人数 → 进入点单页开新台
-          · 点红桌 → 直接进入点单页给那张单加菜
+        绿=空闲、红=有人。
+          · 点绿桌 → 弹出人数 → 进入点菜明细页开新台
+          · 点红桌 → 直接进入点菜明细页给那张单加菜
 
-        桌位做得大（110×88）是因为收银台常在触屏或鼠标快点，
-        小按钮在忙时容易点错桌 —— 点错桌比多点一下代价大得多。
+        桌台图本体是共用控件 TableMapView（收银页也用同一套，
+        两处长得一样、点法一样）。
     -->
     <Grid>
         <Grid.RowDefinitions>
@@ -20,7 +20,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!--  工具条：状态说明 + 刷新  -->
+        <!--  工具条：图例 + 统计 + 刷新  -->
         <Border
             Grid.Row="0"
             Padding="8"
@@ -59,70 +59,7 @@
         </Border>
 
         <!--  桌台图  -->
-        <ScrollViewer
-            Grid.Row="1"
-            Padding="12"
-            HorizontalScrollBarVisibility="Disabled"
-            VerticalScrollBarVisibility="Auto">
-            <ItemsControl x:Name="AreaList">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <StackPanel Margin="0,0,0,20">
-                            <TextBlock
-                                Margin="0,0,0,8"
-                                FontSize="16"
-                                FontWeight="Bold"
-                                Text="{Binding Area}" />
-                            <ItemsControl ItemsSource="{Binding Slots}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <WrapPanel />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button
-                                            Width="110"
-                                            Height="88"
-                                            Margin="0,0,10,10"
-                                            Background="{Binding Background}"
-                                            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
-                                            Click="OnTableClick"
-                                            Foreground="{Binding Foreground}"
-                                            Tag="{Binding}">
-                                            <StackPanel VerticalAlignment="Center">
-                                                <TextBlock
-                                                    HorizontalAlignment="Center"
-                                                    FontSize="26"
-                                                    FontWeight="Bold"
-                                                    Foreground="{Binding Foreground}"
-                                                    Text="{Binding Table.Name}" />
-                                                <TextBlock
-                                                    Margin="0,2,0,0"
-                                                    HorizontalAlignment="Center"
-                                                    FontSize="12"
-                                                    Foreground="{Binding Foreground}"
-                                                    Text="{Binding Hint}" />
-                                            </StackPanel>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
-
-        <!--  空状态提示  -->
-        <TextBlock
-            x:Name="EmptyText"
-            Grid.Row="1"
-            HorizontalAlignment="Center"
-            VerticalAlignment="Center"
-            Foreground="{StaticResource Muted}"
-            Text="还没有桌台，请到「桌台管理」里新增"
-            Visibility="Collapsed" />
+        <ContentControl x:Name="MapHost" Grid.Row="1" />
 
         <!--  底部：打包单（不开台直接点菜）  -->
         <Border

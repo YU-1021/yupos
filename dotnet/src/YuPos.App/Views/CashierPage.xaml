@@ -62,62 +62,53 @@
                 <ColumnDefinition Width="2*" MinWidth="320" />
             </Grid.ColumnDefinitions>
 
-            <!--  挂单列表  -->
+            <!--
+                左栏 = 桌台图（与点菜主页同一套控件）。
+                点有客的桌 → 直接选中那一桌的单进入收款；点空闲桌无事发生。
+                打包单不占桌，所以在下面单独一行列出。
+            -->
             <DockPanel Grid.Column="0">
                 <TextBlock
                     DockPanel.Dock="Top"
                     Margin="8"
                     FontWeight="Bold"
-                    Text="未结账挂单" />
+                    Text="点桌台进入收款" />
 
-                <TextBlock
-                    x:Name="PendingEmptyText"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Foreground="{StaticResource Muted}"
-                    Text="当前没有挂单" />
-
-                <ListBox
-                    x:Name="PendingList"
+                <Border
+                    x:Name="TakeawayPanel"
+                    DockPanel.Dock="Bottom"
+                    Padding="8"
                     BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
                     BorderThickness="0,1,1,0"
-                    SelectionChanged="OnPendingChanged">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid Margin="2,4">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+                    Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock
+                            Margin="0,0,0,4"
+                            FontWeight="Bold"
+                            Text="打包单（不占桌）" />
+                        <ItemsControl x:Name="TakeawayList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button
+                                        Margin="0,2"
+                                        HorizontalContentAlignment="Stretch"
+                                        Click="OnTakeawayClick"
+                                        Tag="{Binding}">
+                                        <DockPanel>
+                                            <TextBlock
+                                                DockPanel.Dock="Right"
+                                                Style="{StaticResource Amount}"
+                                                Text="{Binding TotalText}" />
+                                            <TextBlock Text="{Binding OrderNo}" />
+                                        </DockPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
 
-                                <TextBlock
-                                    Grid.Row="0"
-                                    Grid.Column="0"
-                                    FontWeight="Bold"
-                                    Text="{Binding TableText}" />
-                                <TextBlock
-                                    Grid.Row="0"
-                                    Grid.Column="1"
-                                    Style="{StaticResource Amount}"
-                                    Text="{Binding TotalText}" />
-                                <TextBlock
-                                    Grid.Row="1"
-                                    Grid.Column="0"
-                                    Foreground="{StaticResource Muted}"
-                                    Text="{Binding OrderNo}" />
-                                <TextBlock
-                                    Grid.Row="1"
-                                    Grid.Column="1"
-                                    Foreground="{StaticResource Muted}"
-                                    Text="{Binding CreatedAt}" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
+                <ContentControl x:Name="MapHost" />
             </DockPanel>
 
             <GridSplitter
@@ -247,6 +238,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
 
                                             <StackPanel Grid.Column="0">
@@ -275,12 +267,22 @@
                                                 Style="{StaticResource Amount}"
                                                 Text="{Binding AmountText}" />
 
-                                            <!--  退菜：删（退）菜统一在收银页做，
-                                                  点单页只负责往上加  -->
-                                            <Button
+                                            <!--
+                                                退菜：删（退）菜统一在收银页做，点菜明细页只负责往上加。
+                                                数量做成下拉而不是固定"退 1 份"——
+                                                点了 5 份要退 3 份时，连点三次既慢又容易多点。
+                                            -->
+                                            <ComboBox
                                                 Grid.Column="4"
-                                                MinWidth="52"
+                                                MinWidth="56"
                                                 Margin="12,0,0,0"
+                                                VerticalAlignment="Center"
+                                                ItemsSource="{Binding VoidOptions}"
+                                                SelectedItem="{Binding VoidQty, Mode=TwoWay}" />
+                                            <Button
+                                                Grid.Column="5"
+                                                MinWidth="52"
+                                                Margin="6,0,0,0"
                                                 VerticalAlignment="Center"
                                                 Click="OnVoidLine"
                                                 Content="退"

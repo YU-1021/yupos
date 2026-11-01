@@ -53,7 +53,7 @@ public static class AppPages
     public static readonly IReadOnlyList<Page> All =
     [
         new(Dashboard, "自检面板", "◎", true),
-        new(Home, "主页", "▦", true),
+        new(Home, "点菜", "▦", true),
         new(Cashier, "收银", "¥", true),
         new(Orders, "订单管理", "≡", true),
         new(Menu, "菜单管理", "☰", true),
@@ -62,7 +62,7 @@ public static class AppPages
         new(Settings, "系统设置", "⚙", true),
 
         // 隐藏页：从主页 / 订单列表带着上下文点进来
-        new(Ordering, "点单", "✎", false),
+        new(Ordering, "点菜明细", "✎", false),
         new(OrderDetail, "订单详情", string.Empty, false)
     ];
 

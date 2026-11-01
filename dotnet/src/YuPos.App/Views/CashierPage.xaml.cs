@@ -5,6 +5,7 @@ using System.Windows.Media;
 using YuPos.App.Services;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
+using YuPos.Application.Tables;
 using YuPos.Domain.Orders;
 
 namespace YuPos.App.Views;
@@ -29,7 +30,8 @@ namespace YuPos.App.Views;
 public partial class CashierPage : UserControl
 {
     private readonly AppServices _services;
-    private readonly ObservableCollection<PendingRow> _pending = [];
+    private readonly ObservableCollection<PendingRow> _takeaway = [];
+    private readonly TableMapView _map;
     private readonly ObservableCollection<LineRow> _lines = [];
 
     private Order? _selected;
@@ -41,8 +43,14 @@ public partial class CashierPage : UserControl
 
         InitializeComponent();
 
-        PendingList.ItemsSource = _pending;
         LineList.ItemsSource = _lines;
+        TakeawayList.ItemsSource = _takeaway;
+
+        // 左栏桌台图与点菜主页是同一个控件：
+        // 找单方式与店里一致 —— 客人在哪一桌，就点哪一桌，不用在单号里认
+        _map = new TableMapView(new TableService(_services.Repositories));
+        _map.TableChosen += OnTableChosen;
+        MapHost.Content = _map;
 
         SimulateNotice.Visibility = _services.IsSimulating ? Visibility.Visible : Visibility.Collapsed;
 
@@ -52,49 +60,66 @@ public partial class CashierPage : UserControl
     // ─────────────────────── 挂单 ───────────────────────
 
     /// <summary>重新加载挂单列表（开单或结算后调用）</summary>
+    /// <summary>
+    /// 重新加载左侧桌台图与打包单（开单或结算后调用）。
+    /// </summary>
+    /// <remarks>
+    /// 原来这里是"未结账挂单列表"。改成桌台图是因为收银员找单的方式和店里一致：
+    /// <b>客人站在哪一桌，就点哪一桌</b> —— 不用在一串单号里认。
+    /// 打包单不占桌，所以在图下面单独列一行。
+    /// </remarks>
     public void ReloadPending(long? keepSelectedId = null)
     {
         var keepId = keepSelectedId ?? _selected?.Id;
 
-        _pending.Clear();
-        foreach (var order in _services.Orders.ListPending())
+        _map.Reload();
+
+        var pending = _services.Orders.ListPending();
+
+        // 打包单（没有桌名）在桌台图上找不到，单独列出来
+        _takeaway.Clear();
+        foreach (var order in pending.Where(o => string.IsNullOrEmpty(o.TableNo)))
         {
-            _pending.Add(new PendingRow(
-                order.Id,
-                order.OrderNo,
-                TableNumber.Display(order.TableNo),
-                Money.ToYuanWithSymbol(order.TotalCent),
-                order.CreatedAt,
-                order));
+            _takeaway.Add(new PendingRow(
+                order.Id, order.OrderNo, "打包带走",
+                Money.ToYuanWithSymbol(order.TotalCent), order.CreatedAt, order));
         }
 
-        PendingCountText.Text = $"{_pending.Count} 张挂单";
-        PendingEmptyText.Visibility = _pending.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        TakeawayPanel.Visibility = _takeaway.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        // 尽量保持原来选中的那张，避免出单后列表刷新把选择弄丢
-        if (keepId is { } id)
+        var (total, busy) = _map.Counts;
+        PendingCountText.Text = total == 0
+            ? "还没有桌台"
+            : $"{busy} 桌有人　未结账 {pending.Count} 张";
+
+        // 尽量保持原来选中的那张，避免出单后刷新把选择弄丢
+        if (keepId is { } id && pending.Any(o => o.Id == id))
         {
-            var row = _pending.FirstOrDefault(r => r.Id == id);
-            if (row is not null)
-            {
-                PendingList.SelectedItem = row;
-                return;
-            }
+            Select(id);
+            return;
         }
 
-        if (_pending.Count > 0)
-        {
-            PendingList.SelectedIndex = 0;
-        }
-        else
-        {
-            ClearSelection();
-        }
+        // 没有可保持的选择（例如单已结掉、或本来就没单）→ 把右侧清成初始态。
+        // **这一步不能省**：不清的话合计栏还留着上一张单的数字，
+        // 收银员会以为"这张单还在"，照着旧金额收钱。
+        ClearSelection();
     }
 
-    private void OnPendingChanged(object sender, SelectionChangedEventArgs e)
+    /// <summary>点了某张桌：有挂单就选中它收款，空闲则提示一句</summary>
+    private void OnTableChosen(TableSlot slot)
     {
-        if (PendingList.SelectedItem is PendingRow row)
+        if (slot.IsOccupied && slot.PendingOrderId is { } orderId)
+        {
+            Select(orderId);
+            return;
+        }
+
+        ShowMessage($"「{slot.Table.Name}」没有未结账单，不用收款", isError: false);
+    }
+
+    private void OnTakeawayClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: PendingRow row })
         {
             Select(row.Id);
         }
@@ -250,22 +275,23 @@ public partial class CashierPage : UserControl
     }
 
     /// <summary>
-    /// 退菜（一次退 1 份）。
+    /// 退菜。
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>为什么删（退）菜放在收银页而不是点单页</b>：
+    /// <b>为什么删（退）菜放在收银页而不是点菜明细页</b>：
     /// 退菜是"改已经发生的事" —— 厨房可能已经做上了、钱可能已经收了。
     /// 放在收银页，旁边就是整单金额与收款按钮，退完之后金额变了多少一眼能看见；
-    /// 放在点单页则会在"只是加个菜"的心智下被误点。
+    /// 放在点菜明细页则会在"只是加个菜"的心智下被误点。
     /// </para>
     /// <para>
-    /// 每次只退 1 份（而不是弹窗问几份）：店里退菜多是"这份不要了"，
-    /// 连点几次比选数字更快。
+    /// <b>数量由用户选</b>（用户 2026-11-01 要求"多份的无法选择数量，请优化"）：
+    /// 每行带一个数量下拉（1..这一行的份数），默认 1。
+    /// 原先固定"退 1 份"，点了 5 份要退 3 份就得连点三次，又慢又容易多点。
     /// </para>
     /// <para>
-    /// <b>但每次都要确认</b>（用户 2026-11-01 要求）：退菜直接改金额，
-    /// 点错一下就是钱少了，所以确认框里要把"退掉什么、金额怎么变"摆清楚。
+    /// <b>但每次都要确认</b>：退菜直接改金额，点错一下就是钱少了，
+    /// 所以确认框里要把"退几份、金额怎么变"摆清楚。
     /// </para>
     /// </remarks>
     private void OnVoidLine(object sender, RoutedEventArgs e)
@@ -277,7 +303,10 @@ public partial class CashierPage : UserControl
 
         try
         {
-            if (!ConfirmVoid(row))
+            // 兜一层：下拉框里的值不可能是 0 或超过份数，但外部改数据后以防万一
+            var qty = Math.Max(1, Math.Min(row.VoidQty, row.Qty));
+
+            if (!ConfirmVoid(row, qty))
             {
                 return;
             }
@@ -285,14 +314,14 @@ public partial class CashierPage : UserControl
             var updated = _services.Orders.VoidItem(
                 _selected.Id,
                 row.Id,
-                qty: 1,
+                qty,
                 _services.Session.RequireOperatorId());
 
             // 退完之后：刷新明细与合计，客人能立刻看到金额变了
             Select(_selected.Id);
 
             ShowMessage(
-                $"已退「{row.DishName}」1 份，当前应收 {Money.ToYuanWithSymbol(updated.TotalCent)}",
+                $"已退「{row.DishName}」{qty} {row.UnitText}，当前应收 {Money.ToYuanWithSymbol(updated.TotalCent)}",
                 isError: false);
         }
         catch (DomainException ex)
@@ -302,19 +331,19 @@ public partial class CashierPage : UserControl
     }
 
     /// <summary>
-    /// 退菜前的确认框：把"退什么、退完什么样"先摆出来再让人按确定。
+    /// 退菜前的确认框：把"退什么、退几份、退完什么样"先摆出来再让人按确定。
     /// </summary>
     /// <remarks>
     /// <para>
     /// 不用"确定要退吗？"这种只有一句话的确认 —— 那种确认框点久了会变成肌肉记忆，
     /// 等于没有。这里把三件事写清楚：
-    /// 这一行还剩几份、这一行的金额变多少、整单应收变多少。
+    /// <b>退几份</b>、这一行的金额变多少、整单应收变多少。
     /// </para>
     /// <para>
     /// 退菜<b>不打印任何单据</b>：厨房那张纸由店家自己过去拿走（用户明确要求）。
     /// </para>
     /// </remarks>
-    private bool ConfirmVoid(LineRow row)
+    private bool ConfirmVoid(LineRow row, long qty)
     {
         var detail = _services.Orders.GetDetail(_selected!.Id);
 
@@ -324,18 +353,22 @@ public partial class CashierPage : UserControl
             return true;
         }
 
-        var remaining = row.Qty;
-        var lineAfter = Math.Max(0, remaining - 1);
-        var lineAmountBefore = row.PriceCent * remaining;
+        var lineAfter = Math.Max(0, row.Qty - qty);
+        var lineAmountBefore = row.PriceCent * row.Qty;
         var lineAmountAfter = row.PriceCent * lineAfter;
-        var totalAfter = detail.Order.TotalCent - row.PriceCent;
+        var totalAfter = detail.Order.TotalCent - (row.PriceCent * qty);
+
+        // 全退时说得更明确：这一行会从明细里消失
+        var tail = lineAfter == 0
+            ? "这一行会从明细里消失（小票上不再出现这道菜）。"
+            : "退菜会计入留痕（谁在什么时候退的），不会打印任何单据。";
 
         var text =
-            $"确定要退掉「{row.DishName}」1 {row.UnitText}吗？\n\n" +
-            $"这一行：{remaining} {row.UnitText} → {lineAfter} {row.UnitText}" +
+            $"确定要退掉「{row.DishName}」{qty} {row.UnitText}吗？\n\n" +
+            $"这一行：{row.Qty} {row.UnitText} → {lineAfter} {row.UnitText}" +
             $"（{Money.ToYuanWithSymbol(lineAmountBefore)} → {Money.ToYuanWithSymbol(lineAmountAfter)}）\n" +
             $"整单应收：{Money.ToYuanWithSymbol(detail.Order.TotalCent)} → {Money.ToYuanWithSymbol(totalAfter)}\n\n" +
-            "退菜会计入留痕（谁在什么时候退的），不会打印任何单据。";
+            tail;
 
         return MessageBox.Show(
             text,
@@ -380,16 +413,54 @@ public partial class CashierPage : UserControl
     /// 明细的一行。
     /// </summary>
     /// <remarks>
+    /// <para>
     /// <c>PriceCent</c> 与 <c>UnitText</c> 是给退菜确认框用的：
-    /// 确认框要算"退掉这 1 份少收多少"，还要写清是"1 斤"还是"1 份"。
+    /// 确认框要算"退掉这些少收多少"，还要写清是"1 斤"还是"1 份"。
+    /// </para>
+    /// <para>
+    /// <b>这里刻意用可变类而不是 record</b>：<see cref="VoidQty"/> 要跟下拉框双向绑定，
+    /// 用户选了几份得能写回来（record 的 init-only 属性做不到）。
+    /// </para>
     /// </remarks>
-    public sealed record LineRow(
-        long Id,
-        string DishName,
-        long Qty,
-        long PriceCent,
-        string UnitText,
-        string AmountText,
-        string? Remark,
-        string TagText);
+    public sealed class LineRow
+    {
+        public LineRow(long id, string dishName, long qty, long priceCent, string unitText, string amountText, string? remark, string tagText)
+        {
+            Id = id;
+            DishName = dishName;
+            Qty = qty;
+            PriceCent = priceCent;
+            UnitText = unitText;
+            AmountText = amountText;
+            Remark = remark;
+            TagText = tagText;
+
+            // 退菜数量下拉：1 到"这一行还剩几份"。默认 1（最常见的"这份不要了"）
+            VoidOptions = [.. Enumerable.Range(1, (int)Math.Max(1, qty)).Select(i => (long)i)];
+            VoidQty = 1;
+        }
+
+        public long Id { get; }
+
+        public string DishName { get; }
+
+        /// <summary>这一行当前的份数（退菜的上限）</summary>
+        public long Qty { get; }
+
+        public long PriceCent { get; }
+
+        public string UnitText { get; }
+
+        public string AmountText { get; }
+
+        public string? Remark { get; }
+
+        public string TagText { get; }
+
+        /// <summary>可选的退菜数量（1..这一行的份数）</summary>
+        public IReadOnlyList<long> VoidOptions { get; }
+
+        /// <summary>用户选中的退菜数量（下拉框双向绑定到它）</summary>
+        public long VoidQty { get; set; }
+    }
 }
