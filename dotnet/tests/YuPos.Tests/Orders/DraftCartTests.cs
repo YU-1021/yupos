@@ -44,20 +44,40 @@ public class DraftCartTests
         Assert.Equal(2800 * 2 + 300 * 3, cart.TotalCent);
     }
 
-    /// <summary>收银台最常见的动作是"这个再来一份"，两行会让核对变麻烦。</summary>
+    /// <summary>
+    /// **同一样菜点几次就是几行**（用户 2026-11-01 改的模型）。
+    /// </summary>
+    /// <remarks>
+    /// 早先是"同菜同备注合并成一行、数量累加"。
+    /// 改成一份一行之后，每一份都能<b>单独写备注</b>（一份少辣、一份免葱），
+    /// 这正是用户要的：合并成"小炒肉 x2份"就没法表达"哪一份少辣"。
+    /// </remarks>
     [Fact]
-    public void 同菜同备注应合并成一行()
+    public void 同菜同备注不再合并而是各占一行()
     {
         var cart = new DraftCart();
         var dish = MakeDish(1, "小炒肉", 2800);
 
         cart.AddDish(dish);
         cart.AddDish(dish);
-        cart.AddDish(dish, qty: 2);
+        cart.AddDish(dish);
 
-        Assert.Single(cart.Lines);
-        Assert.Equal(4, cart.Lines[0].Qty);
-        Assert.Equal(2800 * 4, cart.TotalCent);
+        Assert.Equal(3, cart.Lines.Count);
+        Assert.All(cart.Lines, l => Assert.Equal(1, l.Qty));
+        Assert.Equal(2800 * 3, cart.TotalCent);
+    }
+
+    /// <summary>同菜多行的行标识不能重复 —— 写备注/删除都按行标识操作。</summary>
+    [Fact]
+    public void 同菜多行的行标识不重复()
+    {
+        var cart = new DraftCart();
+        var dish = MakeDish(1, "小炒肉", 2800);
+
+        cart.AddDish(dish);
+        cart.AddDish(dish);
+
+        Assert.NotEqual(cart.Lines[0].LineId, cart.Lines[1].LineId);
     }
 
     /// <summary>备注不同是两道做法，不能合并。</summary>
@@ -75,17 +95,16 @@ public class DraftCartTests
         Assert.Equal(2800 * 3, cart.TotalCent);
     }
 
+    /// <summary>备注两侧空白会被去掉（存进库的是干净文本）。</summary>
     [Fact]
-    public void 备注两侧空白会被忽略后合并()
+    public void 备注两侧空白会被去掉()
     {
         var cart = new DraftCart();
         var dish = MakeDish(1, "小炒肉", 2800);
 
-        cart.AddDish(dish, remark: "少辣");
         cart.AddDish(dish, remark: "  少辣  ");
 
-        Assert.Single(cart.Lines);
-        Assert.Equal(2, cart.Lines[0].Qty);
+        Assert.Equal("少辣", cart.Lines[0].Remark);
     }
 
     [Fact]

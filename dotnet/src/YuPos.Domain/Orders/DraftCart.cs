@@ -122,12 +122,16 @@ public sealed class DraftCart
     /// 加入一道菜单里的菜。
     /// </summary>
     /// <param name="dish">菜品（必须启用）</param>
-    /// <param name="qty">数量（正整数）</param>
+    /// <param name="qty">数量（正整数）。**恒为 1**：点两次就是两行，见方法注释。</param>
     /// <param name="remark">菜品备注，可空</param>
     /// <param name="categoryName">
     /// 分类名快照。明细要存分类名而不是只存 id ——
     /// 分类改名后历史小票与出菜单仍要正确显示当时的分类。
     /// </param>
+    /// <remarks>
+    /// <b>不再合并同菜同备注</b>（用户 2026-11-01 要求）：
+    /// 点两次同一样菜就是<b>两行</b>，各自带圈号 ①②，各自能设备注。
+    /// </remarks>
     public CartLine AddDish(Dish dish, long qty = 1, string? remark = null, string? categoryName = null)
     {
         ArgumentNullException.ThrowIfNull(dish);
@@ -138,31 +142,19 @@ public sealed class DraftCart
             throw new DomainValidationException($"菜品「{dish.Name}」已停售");
         }
 
-        var normalizedRemark = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim();
-
-        // 同菜同备注才合并；备注不同视为两道做法，各占一行
-        var existing = _lines.FirstOrDefault(l =>
-            !l.IsCustom &&
-            l.DishId == dish.Id &&
-            string.Equals(l.Remark, normalizedRemark, StringComparison.Ordinal));
-
-        if (existing is not null)
-        {
-            existing.Qty += qty;
-            return existing;
-        }
-
         var line = new CartLine(
             _nextLineId++,
             dish,
             dish.Name,
             dish.PriceCent,
             qty,
-            normalizedRemark,
+            string.IsNullOrWhiteSpace(remark) ? null : remark.Trim(),
             string.IsNullOrWhiteSpace(categoryName) ? null : categoryName,
             dish.PrintKitchen,
             isCustom: false);
 
+        // 每次点击都追加一行，**不做任何合并** ——
+        // 合并会让人"再点一份却什么都没发生"，也没法给第二份单独写备注。
         _lines.Add(line);
         Sort();
         return line;

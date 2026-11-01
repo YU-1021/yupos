@@ -36,20 +36,23 @@ public static class KitchenSlipKind
 /// <param name="Kind">标题：首菜单 / 加菜单</param>
 /// <param name="TableText">桌台名（已格式化，如"6 号桌"）</param>
 /// <param name="DishName">菜名</param>
-/// <param name="Qty">份数（**按份出纸后恒为 1**，保留字段是为了将来可能改回合并）</param>
-/// <param name="Unit">单位（份 / 斤 / 瓶）</param>
+/// <param name="PortionLabel">
+/// 份数编号（① ② …），可空。同一样菜只有一份时为空 ——
+/// 一张纸上孤零零一个 ① 只是噪音。
+/// </param>
 /// <param name="Remark">备注（少辣 / 免葱），可空</param>
-/// <param name="PortionIndex">这是第几份（从 1 开始）</param>
-/// <param name="PortionCount">这一行一共几份</param>
 public sealed record KitchenSlip(
     string Kind,
     string TableText,
     string DishName,
-    long Qty,
-    string Unit,
-    string? Remark = null,
-    long PortionIndex = 1,
-    long PortionCount = 1);
+    string? PortionLabel = null,
+    string? Remark = null)
+{
+    /// <summary>菜名 + 编号：<c>小炒肉 ①</c>（没编号时就是菜名）</summary>
+    public string DishLine => string.IsNullOrEmpty(PortionLabel)
+        ? DishName
+        : $"{DishName} {PortionLabel}";
+}
 
 /// <summary>
 /// 厨房单：**一份菜一张纸**，靠 80mm 机的刀片切开。
@@ -59,22 +62,23 @@ public sealed record KitchenSlip(
 ///           首菜单
 ///          6 号桌
 /// --------------------------------
-/// 小炒肉  x1份
-/// 第 2 份 / 共 3 份
+/// 小炒肉 ①
 /// ※ 少辣
 /// </code>
 ///
-/// <para><b>为什么改成"一份一张"</b>（用户第二次调整）：</para>
+/// <para><b>为什么是一份一张</b>（用户第二次调整）：</para>
 /// <list type="bullet">
 ///   <item>先按菜名合并时，<b>同一样菜两份不同备注就没法表达</b> ——
 ///     合并成"小炒肉 x2份"之后，"哪一份少辣"这条信息就丢了，
 ///     厨师只能二选一猜；</item>
-///   <item>所以改为<b>逐份出纸</b>：每份一张，各自带自己的备注。</item>
+///   <item>所以改为逐份出纸：每份一张，各自带自己的备注。</item>
 /// </list>
 ///
 /// <para>
-/// 多份时纸上标 <c>第 N 份 / 共 M 份</c>：厨师能数清一共要做几份、
-/// 手上这张是第几份；服务员端菜时也能对上。
+/// <b>菜名后跟圈号</b>（<c>小炒肉 ①</c>，用户第三次调整）：
+/// 圈号与点菜页上那一份的编号一致 ——
+/// 服务员在点菜页看到"小炒肉 ②"，厨房纸上也是 ②，两边对得上。
+/// 只有一份时不编号。
 /// </para>
 ///
 /// <para>
@@ -104,14 +108,8 @@ public static class KitchenSlipTemplate
             TextLayout.CenterLeft(slip.Kind, width),
             TextLayout.CenterLeft(slip.TableText, width),
             TextLayout.Divider(width),
-            QtyLine(slip)
+            slip.DishLine
         };
-
-        // 多份时标出"第几份 / 共几份"：厨师能数清要做几份、手上是第几份
-        if (slip.PortionCount > 1)
-        {
-            lines.Add(PortionLine(slip));
-        }
 
         // 备注打在菜名下方 —— 这是这张纸存在的另一半理由
         if (!string.IsNullOrWhiteSpace(slip.Remark))
@@ -172,14 +170,9 @@ public static class KitchenSlipTemplate
 
         builder.Divider('-');
 
-        // 菜名正常字号：双倍会把长菜名截掉，而菜名恰恰是这张纸的内容
-        builder.Text(QtyLine(slip), boldOn: true);
-
-        // 多份时标第几份
-        if (slip.PortionCount > 1)
-        {
-            builder.Text(PortionLine(slip));
-        }
+        // 菜名正常字号：双倍会把长菜名截掉，而菜名恰恰是这张纸的内容。
+        // 圈号（① ② …）跟着菜名一起打，与点菜页上那一份对得上
+        builder.Text(slip.DishLine, boldOn: true);
 
         // 备注加粗放大一档：厨师最容易漏的就是它（漏了就得回锅）
         if (!string.IsNullOrWhiteSpace(slip.Remark))
@@ -189,14 +182,6 @@ public static class KitchenSlipTemplate
 
         return builder.Build();
     }
-
-    /// <summary>菜名与份数一行：<c>小炒肉  x1份</c></summary>
-    private static string QtyLine(KitchenSlip slip) =>
-        $"{slip.DishName}  x{slip.Qty}{slip.Unit}";
-
-    /// <summary>第几份一行：<c>第 2 份 / 共 3 份</c></summary>
-    private static string PortionLine(KitchenSlip slip) =>
-        $"第 {slip.PortionIndex} 份 / 共 {slip.PortionCount} 份";
 
     /// <summary>
     /// 备注一行：<c>※ 少辣</c>。

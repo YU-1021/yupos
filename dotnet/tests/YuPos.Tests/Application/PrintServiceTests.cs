@@ -254,14 +254,14 @@ public class PrintServiceTests : IDisposable
 
         // 首菜单那两张：每张 x1份，且各自标出第几份
         Assert.All(first, f => Assert.Contains("首菜单", f, StringComparison.Ordinal));
-        Assert.All(first, f => Assert.Contains("小炒肉  x1份", f, StringComparison.Ordinal));
+        Assert.All(first, f => Assert.Contains("小炒肉", f, StringComparison.Ordinal));
 
         // 不依赖文件顺序：两张里应当一张是第 1 份、一张是第 2 份
-        Assert.Contains(first, f => f.Contains("第 1 份 / 共 2 份", StringComparison.Ordinal));
-        Assert.Contains(first, f => f.Contains("第 2 份 / 共 2 份", StringComparison.Ordinal));
+        Assert.Contains(first, f => f.Contains("小炒肉 ①", StringComparison.Ordinal));
+        Assert.Contains(first, f => f.Contains("小炒肉 ②", StringComparison.Ordinal));
 
         Assert.Contains("加菜单", added, StringComparison.Ordinal);
-        Assert.Contains("小炒肉  x1份", added, StringComparison.Ordinal);
+        Assert.Contains("小炒肉 ③", added, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -320,9 +320,11 @@ public class PrintServiceTests : IDisposable
 
         var content = KitchenText();
 
-        // 每张都是 x1份，绝不出现合并后的 x3份
-        Assert.DoesNotContain("小炒肉  x3份", content, StringComparison.Ordinal);
-        Assert.Contains("小炒肉  x1份", content, StringComparison.Ordinal);
+        // 每张只写自己那一份，且带圈号；绝不出现"小炒肉"不带编号的合并写法
+        Assert.Contains("小炒肉 ①", content, StringComparison.Ordinal);
+        Assert.Contains("小炒肉 ②", content, StringComparison.Ordinal);
+        Assert.Contains("小炒肉 ③", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("小炒肉 x", content, StringComparison.Ordinal);
 
         // **各自的备注在自己的纸上** —— 这就是这次改动的全部理由
         Assert.Contains("※ 少辣", content, StringComparison.Ordinal);
@@ -356,9 +358,13 @@ public class PrintServiceTests : IDisposable
 
         Assert.Contains("首菜单", content, StringComparison.Ordinal);
         Assert.Contains("加菜单", content, StringComparison.Ordinal);
-        // 每张都是 x1份；绝不出现把两批合并起来的 x2/x3份
-        Assert.DoesNotContain("小炒肉  x2份", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("小炒肉  x3份", content, StringComparison.Ordinal);
+
+        // 圈号按**整单**算：首菜单那两张是 ①②，后加的这张必须是 ③ ——
+        // 若按本批算成 ①，会跟已经在厨房手里的那张撞号
+        Assert.Contains("小炒肉 ①", content, StringComparison.Ordinal);
+        Assert.Contains("小炒肉 ②", content, StringComparison.Ordinal);
+        Assert.Contains("小炒肉 ③", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("小炒肉 x", content, StringComparison.Ordinal);
     }
 
     /// <summary>不同菜各出一张，互不合并（一道菜一个打印任务）。</summary>
@@ -379,14 +385,14 @@ public class PrintServiceTests : IDisposable
 
         var content = KitchenText();
 
-        Assert.Contains("小炒肉  x1份", content, StringComparison.Ordinal);
-        // 逐份出纸：米饭 2 份 → 两张 x1份（不再有 x2份）
-        Assert.Contains("米饭  x1份", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("米饭  x2份", content, StringComparison.Ordinal);
+        // 小炒肉只有一份 → 不带圈号（孤零零一个 ① 只是噪音）
+        Assert.Contains("小炒肉", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("小炒肉 ①", content, StringComparison.Ordinal);
 
-        // 米饭是第一行的第 1、2 份，纸上要标出来
-        Assert.Contains("第 1 份 / 共 2 份", content, StringComparison.Ordinal);
-        Assert.Contains("第 2 份 / 共 2 份", content, StringComparison.Ordinal);
+        // 米饭 2 份 → 两张，各带圈号
+        Assert.Contains("米饭 ①", content, StringComparison.Ordinal);
+        Assert.Contains("米饭 ②", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("米饭 x", content, StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -181,16 +181,18 @@ public sealed class PrintService
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>用户 2026-11-01 第二次调整</b>：从"按菜名合并"改成<b>逐份出纸、完全不合并</b>。
+    /// <b>一份菜一张纸，且菜名带圈号</b>（用户 2026-11-01 第三次调整）。
     /// </para>
     /// <para>
-    /// 原因：按菜名合并会把备注吃掉。同一道菜两份、一份少辣一份免葱，
-    /// 合并成"小炒肉 x2份"之后"哪一份少辣"这条信息就没了，厨师只能猜。
-    /// 逐份出纸之后，每份一张纸、各自带自己的备注，歧义消失。
+    /// 先是"按菜名合并"，会把备注吃掉：一份少辣一份免葱合并成"x2份"之后
+    /// "哪一份少辣"就丢了；于是改成逐份出纸；再往后点菜页也变成
+    /// "点一次同一样菜就多一行"，那两边的编号必须能对上 ——
+    /// 所以纸上直接印圈号（<c>小炒肉 ①</c>），与点菜页上那一份一一对应。
     /// </para>
     /// <para>
-    /// 多份时纸上标 <c>第 N 份 / 共 M 份</c>：
-    /// 厨师能数清一共几份、手上是第几份；服务员端菜也能对上。
+    /// <b>圈号按整单算，不是按这一批算</b>：小炒肉 ① 已经出过纸、
+    /// 现在加一份，加菜单那张必须写 ② —— 若按本批算成 ①，
+    /// 服务员拿着 ① 会跟已经在厨房的那张撞号。
     /// </para>
     /// <para>
     /// <b>退菜不出纸</b>：客人退掉的菜由店家自己到厨房把那张纸拿走 ——
@@ -203,23 +205,25 @@ public sealed class PrintService
         var table = TableNumber.Display(detail.Order.TableNo);
         var slips = new List<KitchenSlip>(plan.Normal.Count + plan.Additions.Count);
 
-        // 一行 → 逐份摊开。一份一张，每张带自己的备注与"第几份"
+        var (firstOrdinal, portionCount) = AnalysePortions(detail);
+
+        // 一行 → 逐份摊开。一份一张，每张带自己的备注与圈号
         void Expand(string kind, OrderLine line)
         {
             var count = Math.Max(1, line.EffectiveQty);
-            var remark = line.Remark;
+            var start = firstOrdinal.GetValueOrDefault(line.Id, 1);
+            var total = portionCount.GetValueOrDefault(line.DishName, 1);
 
-            for (var i = 1L; i <= count; i++)
+            for (var i = 0L; i < count; i++)
             {
                 slips.Add(new KitchenSlip(
                     kind,
                     table,
                     line.DishName,
-                    Qty: 1,
-                    line.Unit,
-                    remark,
-                    PortionIndex: i,
-                    PortionCount: count));
+                    // 这道菜整单只有一份时不编号：孤零零一个 ① 只是噪音，
+                    // 还容易让人以为 ② 没打出来
+                    PortionLabel: total > 1 ? PortionNumber.Circled(start + i) : null,
+                    line.Remark));
             }
         }
 
@@ -248,6 +252,52 @@ public sealed class PrintService
     /// </remarks>
     private static string SlipLabel(KitchenSlip slip) =>
         slip.Kind == KitchenSlipKind.Added ? $"add-{slip.DishName}" : $"first-{slip.DishName}";
+    /// <summary>
+    /// 算出每道菜在整单里的份数与每一行的起始圈号。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>按整单算，不按这一批算</b>：小炒肉 ① 已经出过纸、现在加一份，
+    /// 加菜单那张必须写 ② —— 按本批算成 ① 会跟已经在厨房的那张撞号，
+    /// 服务员没法对上。
+    /// </para>
+    /// <para>
+    /// <b>编号要稳定</b>：统计范围是"所有非退菜行"，<b>不看某一份是否已被退掉</b>。
+    /// 否则退掉 ① 之后 ② 会变成 ①，而服务员手里/厨房手上的纸还是旧号。
+    /// </para>
+    /// <para>
+    /// 自定义临时菜不送厨房（由调用方过滤），这里只是照全体算顺序。
+    /// </para>
+    /// </remarks>
+    private static (Dictionary<long, long> FirstOrdinal, Dictionary<string, long> PortionCount) AnalysePortions(
+        OrderDetail detail)
+    {
+        var rows = detail.Lines.Lines
+            .Where(l => !l.IsVoid)
+            .OrderBy(l => l.SortKey)
+            .ThenBy(l => l.Id)
+            .ToArray();
+
+        var portionCount = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var line in rows)
+        {
+            portionCount[line.DishName] =
+                portionCount.GetValueOrDefault(line.DishName) + Math.Max(1, line.EffectiveQty);
+        }
+
+        var firstOrdinal = new Dictionary<long, long>();
+        var seen = new Dictionary<string, long>(StringComparer.Ordinal);
+
+        foreach (var line in rows)
+        {
+            var next = seen.GetValueOrDefault(line.DishName) + 1;
+            firstOrdinal[line.Id] = next;
+            seen[line.DishName] = next + Math.Max(1, line.EffectiveQty) - 1;
+        }
+
+        return (firstOrdinal, portionCount);
+    }
+
     /// <summary>整批工单的类型：混批时按"首单优先"记，仅用于回溯</summary>
     private static string KindOf(KitchenTicketPlan plan) =>
         plan.Normal.Count > 0 ? ItemChangeType.Normal
@@ -340,25 +390,25 @@ public sealed class PrintService
 
         var table = TableNumber.Display(detail.Order.TableNo);
 
-        // 与原单同样的规矩：逐份出纸、各自带备注与"第几份"
+        // 与原单同样的规矩：逐份出纸、带备注与圈号（圈号按整单算，补打才不会错号）
         var slips = new List<KitchenSlip>();
+        var (firstOrdinal, portionCount) = AnalysePortions(detail);
 
         foreach (var l in rows)
         {
             var kind = KitchenSlipKind.Of(l.ChangeType);
             var count = Math.Max(1, l.ChangeType == ItemChangeType.Void ? l.Item.ChangeQty : l.EffectiveQty);
+            var start = firstOrdinal.GetValueOrDefault(l.Id, 1);
+            var total = portionCount.GetValueOrDefault(l.DishName, 1);
 
-            for (var i = 1L; i <= count; i++)
+            for (var i = 0L; i < count; i++)
             {
                 slips.Add(new KitchenSlip(
                     kind,
                     table,
                     l.DishName,
-                    Qty: 1,
-                    l.Unit,
-                    l.Remark,
-                    PortionIndex: i,
-                    PortionCount: count));
+                    PortionLabel: total > 1 ? PortionNumber.Circled(start + i) : null,
+                    l.Remark));
             }
         }
 

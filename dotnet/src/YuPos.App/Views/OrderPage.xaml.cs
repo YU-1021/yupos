@@ -259,20 +259,18 @@ public partial class OrderPage : UserControl
         }
     }
 
-    private void OnQtyMinus(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// 删掉这一份。
+    /// </summary>
+    /// <remarks>
+    /// 一份一行的模型下不再需要加减号：要加一份就再点一次那道菜，
+    /// 要减一份就用这个「删」。
+    /// </remarks>
+    private void OnRemoveRow(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: CartRow row })
         {
-            _cart.ChangeQty(row.LineId, row.Qty - 1);
-            RefreshCart();
-        }
-    }
-
-    private void OnQtyPlus(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: CartRow row })
-        {
-            _cart.ChangeQty(row.LineId, row.Qty + 1);
+            _cart.Remove(row.LineId);
             RefreshCart();
         }
     }
@@ -318,15 +316,6 @@ public partial class OrderPage : UserControl
                 ? $"已清除「{row.DishName}」的备注"
                 : $"「{row.DishName}」备注：{dialog.Value}",
             isError: false);
-    }
-
-    private void OnRemoveRow(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: CartRow row })
-        {
-            _cart.Remove(row.LineId);
-            RefreshCart();
-        }
     }
 
     // ─────────────────────── 开单 ───────────────────────
@@ -460,14 +449,20 @@ public partial class OrderPage : UserControl
     {
         _rows.Clear();
 
-        foreach (var line in _cart.Lines)
+        // 圈号按"同菜名在整单里的第几份"算，与厨房单上的编号一致 ——
+        // 服务员在点菜页看到"小炒肉 ②"，厨房那张纸上也是 ②
+        var labels = PortionNumber.Labels([.. _cart.Lines.Select(l => l.DishName)]);
+
+        for (var i = 0; i < _cart.Lines.Count; i++)
         {
+            var line = _cart.Lines[i];
+
             _rows.Add(new CartRow(
                 line.LineId,
                 line.DishName,
-                line.Qty,
                 Money.ToYuanText(line.AmountCent),
                 line.Remark,
+                labels[i],
                 line));
         }
 
@@ -499,27 +494,32 @@ public partial class OrderPage : UserControl
     public sealed record ExistingRow(string DishName, string Qty, string Remark);
 
     /// <summary>
-    /// 购物车行。
+    /// 购物车行（**一行 = 一份**）。
     /// </summary>
     /// <remarks>
-    /// <c>RemarkText</c> 与 <c>PortionText</c> 是给界面看的成稿文本：
-    /// 备注单独一行；多份时再说清"会逐份出纸、每份标第几份" ——
-    /// 收银员据此就知道厨房会收到几张纸（用户 2026-11-01 要求点菜页也显示这两样）。
+    /// <para>
+    /// 用户 2026-11-01 要求：点一次同一样菜就多一行，第一份标 ①、第二份标 ②，
+    /// 这样每一份能单独写备注。所以这里不再有"数量"概念 ——
+    /// 一份一行，加减号也就没有意义了（要加一份就再点一次那道菜）。
+    /// </para>
+    /// <para>
+    /// <c>DishText</c> 是"菜名 + 圈号"的成稿文本，与厨房单上的写法一致；
+    /// 整单里这道菜只有一份时不带圈号。
+    /// </para>
     /// </remarks>
     public sealed record CartRow(
         long LineId,
         string DishName,
-        long Qty,
         string AmountText,
         string? Remark,
+        string PortionLabel,
         CartLine Line)
     {
+        /// <summary>菜名 + 圈号：<c>小炒肉 ②</c></summary>
+        public string DishText => PortionNumber.WithLabel(DishName, PortionLabel);
+
         /// <summary>备注一行（没备注时为空串，界面上那一行就是空的）</summary>
         public string RemarkText =>
             string.IsNullOrWhiteSpace(Remark) ? string.Empty : $"备注：{Remark}";
-
-        /// <summary>多份时的说明：<c>共 3 份 · 每份单独一张纸（标第几份）</c></summary>
-        public string PortionText =>
-            Qty > 1 ? $"共 {Qty} 份 · 每份单独一张纸（标第几份）" : string.Empty;
     }
 }

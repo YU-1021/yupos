@@ -140,11 +140,18 @@ public partial class CashierPage : UserControl
         _lineSet = detail.Lines;
 
         _lines.Clear();
-        foreach (var line in detail.Lines.Effective.Where(l => l.EffectiveQty > 0))
+
+        // 圈号按整单算（与点菜页、厨房单一致）—— 退菜时才能说清"退的是哪一份"
+        var active = detail.Lines.Effective.Where(l => l.EffectiveQty > 0).ToArray();
+        var labels = PortionNumber.Labels([.. active.Select(l => l.DishName)]);
+
+        for (var i = 0; i < active.Length; i++)
         {
+            var line = active[i];
+
             _lines.Add(new LineRow(
                 line.Id,
-                line.DishName,
+                PortionNumber.WithLabel(line.DishName, labels[i]),
                 line.EffectiveQty,
                 line.PriceCent,
                 line.Unit,
