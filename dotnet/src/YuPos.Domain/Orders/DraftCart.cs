@@ -190,6 +190,26 @@ public sealed class DraftCart
         return line;
     }
 
+    /// <summary>
+    /// 给某一行加/改备注（少辣 / 免葱之类）。传空表示清除备注。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 备注是<b>下单时手输</b>的，菜单里不再存"菜品默认备注" ——
+    /// 同一道菜这桌要少辣、那桌不要，默认值反而容易让人忘了改。
+    /// </para>
+    /// <para>
+    /// 改完备注<b>不与其它行合并</b>：即便改成了与另一行完全相同（同菜同备注），
+    /// 也保持两行。合并会让人"刚改的那行不见了"，收银台上这是惊吓不是便利。
+    /// 明细本来就是逐行落库的，两行不影响账。
+    /// </para>
+    /// </remarks>
+    public void SetLineRemark(long lineId, string? remark)
+    {
+        var line = Require(lineId);
+        line.Remark = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim();
+    }
+
     /// <summary>改数量；数量为 0 视为删除该行</summary>
     public void ChangeQty(long lineId, long qty)
     {

@@ -22,8 +22,6 @@
                 <ColumnDefinition Width="2*" MinWidth="260" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="1.6*" MinWidth="240" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="1.6*" MinWidth="240" />
             </Grid.ColumnDefinitions>
 
             <!--  ══ 已登记的打印机 ══  -->
@@ -157,51 +155,6 @@
                         Visibility="Collapsed" />
                 </StackPanel>
             </ScrollViewer>
-
-            <GridSplitter
-                Grid.Column="3"
-                Width="4"
-                HorizontalAlignment="Stretch"
-                Background="{x:Static SystemColors.ControlDarkBrush}"
-                ResizeBehavior="PreviousAndNext" />
-
-            <!--  ══ 分类 → 出品口 ══  -->
-            <DockPanel Grid.Column="4">
-                <TextBlock
-                    DockPanel.Dock="Top"
-                    Margin="8"
-                    FontWeight="Bold"
-                    Text="分类 → 出品口" />
-                <TextBlock
-                    DockPanel.Dock="Top"
-                    Margin="8,0,8,8"
-                    Foreground="{StaticResource Muted}"
-                    Text="勾上表示这个分类的菜送这台厨房机；不勾则用默认厨房机。一个分类可以勾多台。"
-                    TextWrapping="Wrap" />
-
-                <ComboBox
-                    x:Name="CategoryBox"
-                    DockPanel.Dock="Top"
-                    Margin="8,0,8,8"
-                    DisplayMemberPath="Name"
-                    SelectionChanged="OnCategoryChanged" />
-
-                <ListBox
-                    x:Name="BindingList"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
-                    BorderThickness="1,1,1,0">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <CheckBox
-                                Margin="2,4"
-                                Click="OnBindingToggled"
-                                Content="{Binding Display}"
-                                IsChecked="{Binding IsBound, Mode=OneWay}"
-                                Tag="{Binding}" />
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-            </DockPanel>
         </Grid>
 
         <Border
@@ -211,7 +164,7 @@
             BorderThickness="0,1,0,0">
             <TextBlock
                 Foreground="{StaticResource Muted}"
-                Text="同一台 Windows 打印机可以登记两次（一次小票、一次厨房）—— 只有一个出口的小店常这么做。改完记得「测试打印」确认。"
+                Text="通常只需两台：一台小票机、一台厨房机。同一台 Windows 打印机可以登记两次（一次小票、一次厨房）。改完记得「测试打印」确认纸宽与中文都正常。"
                 TextWrapping="Wrap" />
         </Border>
     </Grid>

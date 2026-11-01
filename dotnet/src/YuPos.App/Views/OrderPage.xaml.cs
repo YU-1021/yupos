@@ -274,6 +274,49 @@ public partial class OrderPage : UserControl
         }
     }
 
+    /// <summary>
+    /// 给这一行加/改备注（少辣 / 免葱）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>备注改成下单时手输</b>（用户要求）：菜单里不再存"菜品默认备注" ——
+    /// 同一道菜这桌要少辣、那桌不要，默认值反而容易让人忘了改。
+    /// </para>
+    /// <para>
+    /// 留空表示清除备注。改完不与其他行合并（见 <c>DraftCart.SetLineRemark</c>）——
+    /// 合并会让人"刚改的那行不见了"。
+    /// </para>
+    /// </remarks>
+    private void OnEditRemark(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: CartRow row })
+        {
+            return;
+        }
+
+        var dialog = new TextInputDialog(
+            $"「{row.DishName}」备注",
+            "例如：少辣、免葱、不要香菜。留空表示没有备注。",
+            row.Remark ?? string.Empty,
+            required: false)
+        {
+            Owner = Window.GetWindow(this)
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        _cart.SetLineRemark(row.LineId, dialog.Value);
+        RefreshCart();
+        ShowMessage(
+            dialog.Value.Length == 0
+                ? $"已清除「{row.DishName}」的备注"
+                : $"「{row.DishName}」备注：{dialog.Value}",
+            isError: false);
+    }
+
     private void OnRemoveRow(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: CartRow row })

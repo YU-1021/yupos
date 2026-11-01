@@ -166,7 +166,11 @@ public sealed class MenuService
     /// <param name="printKitchen">是否送厨房</param>
     /// <param name="code">助记码 / 条码，可空</param>
     /// <param name="kitchenPrinterId">指定出品口，可空（空=按分类绑定或默认厨房机）</param>
-    /// <param name="remark">备注，可空</param>
+    /// <param name="remark">
+    /// 菜品备注，可空。<b>界面上已不再暴露</b>（用户要求"菜品的默认备注也不需要，
+    /// 备注改成点菜时手输"）。参数与数据库列都保留：一是老数据里可能有值，
+    /// 二是将来若要"默认备注"也还在这里。新录入的菜一律为 null。
+    /// </param>
     public Dish AddDish(
         long categoryId,
         string name,

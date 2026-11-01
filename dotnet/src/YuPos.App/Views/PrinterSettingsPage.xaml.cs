@@ -23,10 +23,8 @@ public partial class PrinterSettingsPage : UserControl
     private readonly AppServices _services;
     private readonly PrinterSettingsService _printers;
     private readonly ObservableCollection<PrinterRow> _rows = [];
-    private readonly ObservableCollection<BindingRow> _bindings = [];
 
     private long? _editingId;
-    private long? _currentCategoryId;
 
     public PrinterSettingsPage(AppServices services)
     {
@@ -36,7 +34,6 @@ public partial class PrinterSettingsPage : UserControl
         InitializeComponent();
 
         PrinterGrid.ItemsSource = _rows;
-        BindingList.ItemsSource = _bindings;
         PaperBox.ItemsSource = new[] { "32 列（58mm）", "48 列（80mm）" };
         CutBox.ItemsSource = new[] { "全切", "半切" };
 
@@ -59,25 +56,6 @@ public partial class PrinterSettingsPage : UserControl
         }
 
         ReloadInstalled();
-
-        var categories = _services.Repositories.Categories.All()
-            .OrderBy(c => c.SortNo)
-            .ThenBy(c => c.Id)
-            .ToArray();
-
-        var keep = _currentCategoryId;
-        CategoryBox.ItemsSource = categories.Select(c => new CategoryOption(c.Id, c.Name)).ToArray();
-
-        if (CategoryBox.Items.Count > 0)
-        {
-            var index = keep is { } id
-                ? Array.FindIndex(categories, c => c.Id == id)
-                : 0;
-
-            CategoryBox.SelectedIndex = index >= 0 ? index : 0;
-        }
-
-        ReloadBindings();
     }
 
     private void ReloadInstalled()
@@ -88,26 +66,6 @@ public partial class PrinterSettingsPage : UserControl
         InstalledHint.Text = installed.Count == 0
             ? "没读到本机打印机列表 —— 可以手动输入打印机名。"
             : $"本机已安装 {installed.Count} 台，可从下拉里选。";
-    }
-
-    private void ReloadBindings()
-    {
-        _bindings.Clear();
-
-        if (_currentCategoryId is not { } categoryId)
-        {
-            return;
-        }
-
-        var bound = _printers.PrintersOf(categoryId).Select(p => p.Id).ToHashSet();
-
-        foreach (var printer in _printers.ByUsage(PrinterUsage.Kitchen))
-        {
-            _bindings.Add(new BindingRow(
-                printer.Id,
-                $"{printer.Name}（{printer.PaperCols} 列）",
-                bound.Contains(printer.Id)));
-        }
     }
 
     private void OnPrinterChanged(object sender, SelectionChangedEventArgs e)
@@ -271,33 +229,6 @@ public partial class PrinterSettingsPage : UserControl
         });
     }
 
-    private void OnCategoryChanged(object sender, SelectionChangedEventArgs e)
-    {
-        _currentCategoryId = (CategoryBox.SelectedItem as CategoryOption)?.Id;
-        ReloadBindings();
-    }
-
-    private void OnBindingToggled(object sender, RoutedEventArgs e)
-    {
-        if (sender is not CheckBox { Tag: BindingRow row } box || _currentCategoryId is not { } categoryId)
-        {
-            return;
-        }
-
-        // IsChecked 走的是 OneWay 绑定（由数据决定），所以这里以"取反"为准
-        var shouldBind = box.IsChecked == true;
-        Run(() =>
-        {
-            _printers.Bind(categoryId, row.PrinterId, shouldBind);
-            ReloadBindings();
-            ShowMessage(
-                shouldBind
-                    ? $"「{CategoryBox.Text}」的菜会送「{row.Display}」"
-                    : $"「{CategoryBox.Text}」不再送「{row.Display}」",
-                isError: false);
-        });
-    }
-
     // ─────────────────────── 辅助 ───────────────────────
 
     private void Run(Action action)
@@ -329,10 +260,4 @@ public partial class PrinterSettingsPage : UserControl
         string PaperText,
         string DefaultText,
         Printer Printer);
-
-    /// <summary>分类下拉项</summary>
-    public sealed record CategoryOption(long Id, string Name);
-
-    /// <summary>分类绑定的一行</summary>
-    public sealed record BindingRow(long PrinterId, string Display, bool IsBound);
 }

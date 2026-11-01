@@ -291,8 +291,14 @@
                                                     Content="+"
                                                     Tag="{Binding}" />
                                                 <Button
-                                                    MinWidth="34"
+                                                    MinWidth="40"
                                                     Margin="6,0,0,0"
+                                                    Click="OnEditRemark"
+                                                    Content="备注"
+                                                    Tag="{Binding}" />
+                                                <Button
+                                                    MinWidth="34"
+                                                    Margin="4,0,0,0"
                                                     Click="OnRemoveRow"
                                                     Content="删"
                                                     Tag="{Binding}" />

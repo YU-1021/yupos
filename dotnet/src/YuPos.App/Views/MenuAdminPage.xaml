@@ -182,16 +182,17 @@
                     <TextBlock Margin="0,8,0,4" Text="助记码 / 条码（可空）" />
                     <TextBox x:Name="CodeBox" />
 
-                    <TextBlock Margin="0,8,0,4" Text="备注（可空）" />
-                    <TextBox x:Name="RemarkBox" />
 
                     <CheckBox
                         x:Name="KitchenCheck"
                         Margin="0,12,0,0"
                         Content="送厨房（打印厨房单）" />
 
-                    <TextBlock Margin="0,12,0,4" Text="指定出品口（可空 = 按分类或默认）" />
-                    <ComboBox x:Name="KitchenPrinterBox" DisplayMemberPath="Display" />
+                    <TextBlock
+                        Margin="0,8,0,0"
+                        Foreground="{StaticResource Muted}"
+                        TextWrapping="Wrap"
+                        Text="勾上就会出厨房单；不勾则只上小票与出菜单（凉菜、酒水常见）。" />
 
                     <Button
                         Margin="0,16,0,0"

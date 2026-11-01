@@ -56,9 +56,7 @@ public partial class MenuAdminPage : UserControl
         PriceBox.Clear();
         UnitBox.Text = "份";
         CodeBox.Clear();
-        RemarkBox.Clear();
         KitchenCheck.IsChecked = true;
-        KitchenPrinterBox.SelectedItem = null;
         NameBox.Focus();
     }
 
@@ -77,7 +75,6 @@ public partial class MenuAdminPage : UserControl
                 category));
         }
 
-        ReloadPrinters();
 
         if (_categories.Count == 0)
         {
@@ -91,25 +88,6 @@ public partial class MenuAdminPage : UserControl
         CategoryList.SelectedIndex = index >= 0 ? index : 0;
     }
 
-    /// <summary>
-    /// 出品口下拉：启用中的厨房机（空 = 跟着分类绑定或默认厨房机走）。
-    /// </summary>
-    private void ReloadPrinters()
-    {
-        var printers = new List<PrinterOption> { new(null, "（按分类 / 默认厨房机）") };
-
-        printers.AddRange(
-            _repos.Printers.All()
-                .Where(p => p.IsEnabled && p.Usage == PrinterUsage.Kitchen)
-                .OrderByDescending(p => p.IsDefault)
-                .ThenBy(p => p.Id)
-                .Select(p => new PrinterOption(p.Id, $"{p.Name}（{p.PaperCols} 列）")));
-
-        var keep = (KitchenPrinterBox.SelectedItem as PrinterOption)?.Id;
-
-        KitchenPrinterBox.ItemsSource = printers;
-        KitchenPrinterBox.SelectedItem = printers.FirstOrDefault(p => p.Id == keep) ?? printers[0];
-    }
     private void ReloadDishes()
     {
         _dishes.Clear();
@@ -157,7 +135,6 @@ public partial class MenuAdminPage : UserControl
         PriceBox.Text = Money.ToYuanText(row.Dish.PriceCent);
         UnitBox.Text = row.Dish.Unit;
         CodeBox.Text = row.Dish.Code ?? string.Empty;
-        RemarkBox.Text = row.Dish.Remark ?? string.Empty;
         KitchenCheck.IsChecked = row.Dish.PrintKitchen;
 
         HideMessage();
@@ -278,7 +255,6 @@ public partial class MenuAdminPage : UserControl
         PriceBox.Clear();
         UnitBox.Text = "份";
         CodeBox.Clear();
-        RemarkBox.Clear();
         KitchenCheck.IsChecked = true;
         HideMessage();
         NameBox.Focus();
@@ -305,7 +281,6 @@ public partial class MenuAdminPage : UserControl
             }
 
             var unit = string.IsNullOrWhiteSpace(UnitBox.Text) ? "份" : UnitBox.Text;
-            var printerId = (KitchenPrinterBox.SelectedItem as PrinterOption)?.Id;
 
             if (_editingDishId is { } dishId)
             {
@@ -315,9 +290,7 @@ public partial class MenuAdminPage : UserControl
                     priceCent,
                     unit,
                     KitchenCheck.IsChecked == true,
-                    CodeBox.Text,
-                    printerId,
-                    RemarkBox.Text);
+                    CodeBox.Text);
 
                 ReloadDishes();
                 ShowMessage($"已保存「{NameBox.Text.Trim()}」", isError: false);
@@ -330,9 +303,7 @@ public partial class MenuAdminPage : UserControl
                 priceCent,
                 unit,
                 KitchenCheck.IsChecked == true,
-                CodeBox.Text,
-                printerId,
-                RemarkBox.Text);
+                CodeBox.Text);
 
             ReloadDishes();
             _editingDishId = dish.Id;
@@ -487,7 +458,4 @@ public partial class MenuAdminPage : UserControl
         string KitchenText,
         string StatusText,
         Dish Dish);
-
-    /// <summary>出品口下拉项</summary>
-    public sealed record PrinterOption(long? Id, string Display);
 }
