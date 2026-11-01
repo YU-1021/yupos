@@ -134,7 +134,10 @@ public partial class OrderPage : UserControl
 
         foreach (var line in detail.Lines.Effective.Where(l => l.EffectiveQty > 0))
         {
-            _existing.Add(new ExistingRow(line.DishName, line.EffectiveQty));
+            _existing.Add(new ExistingRow(
+                line.DishName,
+                $"{line.EffectiveQty}{line.Unit}",
+                string.IsNullOrWhiteSpace(line.Remark) ? string.Empty : $"备注：{line.Remark}"));
         }
 
         ExistingArea.Visibility = _existing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -490,14 +493,33 @@ public partial class OrderPage : UserControl
     public sealed record DishView(long Id, string Name, string PriceText, Dish Dish);
 
     /// <summary>已点菜品的一行（加菜模式只读展示）</summary>
-    public sealed record ExistingRow(string DishName, long Qty);
+    /// <param name="DishName">菜名</param>
+    /// <param name="Qty">份数（已带单位，如 <c>2份</c>）</param>
+    /// <param name="Remark">备注（没备注时为空串）</param>
+    public sealed record ExistingRow(string DishName, string Qty, string Remark);
 
-    /// <summary>购物车行</summary>
+    /// <summary>
+    /// 购物车行。
+    /// </summary>
+    /// <remarks>
+    /// <c>RemarkText</c> 与 <c>PortionText</c> 是给界面看的成稿文本：
+    /// 备注单独一行；多份时再说清"会逐份出纸、每份标第几份" ——
+    /// 收银员据此就知道厨房会收到几张纸（用户 2026-11-01 要求点菜页也显示这两样）。
+    /// </remarks>
     public sealed record CartRow(
         long LineId,
         string DishName,
         long Qty,
         string AmountText,
         string? Remark,
-        CartLine Line);
+        CartLine Line)
+    {
+        /// <summary>备注一行（没备注时为空串，界面上那一行就是空的）</summary>
+        public string RemarkText =>
+            string.IsNullOrWhiteSpace(Remark) ? string.Empty : $"备注：{Remark}";
+
+        /// <summary>多份时的说明：<c>共 3 份 · 每份单独一张纸（标第几份）</c></summary>
+        public string PortionText =>
+            Qty > 1 ? $"共 {Qty} 份 · 每份单独一张纸（标第几份）" : string.Empty;
+    }
 }

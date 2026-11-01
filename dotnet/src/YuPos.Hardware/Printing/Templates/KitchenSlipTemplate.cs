@@ -33,35 +33,59 @@ public static class KitchenSlipKind
 /// <summary>
 /// 一张厨房单（= 一道菜，一张纸）。
 /// </summary>
-/// <param name="Kind">标题：首菜单 / 加菜单 / 退菜单</param>
+/// <param name="Kind">标题：首菜单 / 加菜单</param>
 /// <param name="TableText">桌台名（已格式化，如"6 号桌"）</param>
 /// <param name="DishName">菜名</param>
-/// <param name="Qty">份数</param>
+/// <param name="Qty">份数（**按份出纸后恒为 1**，保留字段是为了将来可能改回合并）</param>
 /// <param name="Unit">单位（份 / 斤 / 瓶）</param>
-public sealed record KitchenSlip(string Kind, string TableText, string DishName, long Qty, string Unit);
+/// <param name="Remark">备注（少辣 / 免葱），可空</param>
+/// <param name="PortionIndex">这是第几份（从 1 开始）</param>
+/// <param name="PortionCount">这一行一共几份</param>
+public sealed record KitchenSlip(
+    string Kind,
+    string TableText,
+    string DishName,
+    long Qty,
+    string Unit,
+    string? Remark = null,
+    long PortionIndex = 1,
+    long PortionCount = 1);
 
 /// <summary>
-/// 厨房单：**一道菜一张纸**，靠 80mm 机的刀片切开。
+/// 厨房单：**一份菜一张纸**，靠 80mm 机的刀片切开。
 ///
 /// <para><b>格式（用户 2026-11-01 指定）</b>：</para>
 /// <code>
 ///           首菜单
 ///          6 号桌
 /// --------------------------------
-/// 小炒肉  x2份
+/// 小炒肉  x1份
+/// 第 2 份 / 共 3 份
+/// ※ 少辣
 /// </code>
 ///
+/// <para><b>为什么改成"一份一张"</b>（用户第二次调整）：</para>
+/// <list type="bullet">
+///   <item>先按菜名合并时，<b>同一样菜两份不同备注就没法表达</b> ——
+///     合并成"小炒肉 x2份"之后，"哪一份少辣"这条信息就丢了，
+///     厨师只能二选一猜；</item>
+///   <item>所以改为<b>逐份出纸</b>：每份一张，各自带自己的备注。</item>
+/// </list>
+///
 /// <para>
-/// <b>为什么一道菜一张</b>：撕开之后每张纸对应一道菜，
-/// 服务员按纸端菜、厨师按纸出菜，不会出现"一张纸列五道菜、
-/// 端到一半不知道还差哪道"。多份也只印一行（<c>x3份</c>），
-/// 不拆成三张 —— 一道菜做一次，拆开反而让厨房以为要做三次。
+/// 多份时纸上标 <c>第 N 份 / 共 M 份</c>：厨师能数清一共要做几份、
+/// 手上这张是第几份；服务员端菜时也能对上。
 /// </para>
 ///
 /// <para>
-/// <b>一次投递、多次切纸</b>：整批菜合成一个打印任务，
-/// 每张纸末尾发一条切纸指令，由打印机的刀片依次切开。
-/// 比"每道菜起一个任务"快得多，也不会出现任务之间乱序。
+/// <b>备注打在菜名下方</b>（<c>※ 少辣</c>）：这是这张纸存在的另一半理由 ——
+/// 备注不进小票（顾客不看）、不进菜单（每桌要求不同），
+/// 唯一能把它传到厨房的路径就是这张纸。
+/// </para>
+///
+/// <para>
+/// <b>不写切纸指令</b>：80mm 机每完成一个打印任务自己切一刀，
+/// 一次投递一张纸，刀片正好分开。
 /// </para>
 /// </summary>
 public static class KitchenSlipTemplate
@@ -75,13 +99,27 @@ public static class KitchenSlipTemplate
         ArgumentNullException.ThrowIfNull(slip);
 
         var width = cols > 0 ? cols : DefaultCols;
-
-        return string.Join(
-            '\n',
+        var lines = new List<string>
+        {
             TextLayout.CenterLeft(slip.Kind, width),
             TextLayout.CenterLeft(slip.TableText, width),
             TextLayout.Divider(width),
-            QtyLine(slip));
+            QtyLine(slip)
+        };
+
+        // 多份时标出"第几份 / 共几份"：厨师能数清要做几份、手上是第几份
+        if (slip.PortionCount > 1)
+        {
+            lines.Add(PortionLine(slip));
+        }
+
+        // 备注打在菜名下方 —— 这是这张纸存在的另一半理由
+        if (!string.IsNullOrWhiteSpace(slip.Remark))
+        {
+            lines.Add(RemarkLine(slip, width));
+        }
+
+        return string.Join('\n', lines);
     }
 
     /// <summary>
@@ -137,10 +175,41 @@ public static class KitchenSlipTemplate
         // 菜名正常字号：双倍会把长菜名截掉，而菜名恰恰是这张纸的内容
         builder.Text(QtyLine(slip), boldOn: true);
 
+        // 多份时标第几份
+        if (slip.PortionCount > 1)
+        {
+            builder.Text(PortionLine(slip));
+        }
+
+        // 备注加粗放大一档：厨师最容易漏的就是它（漏了就得回锅）
+        if (!string.IsNullOrWhiteSpace(slip.Remark))
+        {
+            builder.Text(RemarkLine(slip, width), size: 0x01, boldOn: true);
+        }
+
         return builder.Build();
     }
 
-    /// <summary>菜名与份数一行：<c>小炒肉  x2份</c></summary>
+    /// <summary>菜名与份数一行：<c>小炒肉  x1份</c></summary>
     private static string QtyLine(KitchenSlip slip) =>
         $"{slip.DishName}  x{slip.Qty}{slip.Unit}";
+
+    /// <summary>第几份一行：<c>第 2 份 / 共 3 份</c></summary>
+    private static string PortionLine(KitchenSlip slip) =>
+        $"第 {slip.PortionIndex} 份 / 共 {slip.PortionCount} 份";
+
+    /// <summary>
+    /// 备注一行：<c>※ 少辣</c>。
+    /// </summary>
+    /// <remarks>
+    /// 前缀 <c>※</c> 是为了让它在纸上一眼与菜名区分开 ——
+    /// 光秃秃一行"少辣"容易被当成又一道菜名。
+    /// </remarks>
+    private static string RemarkLine(KitchenSlip slip, int width)
+    {
+        const string prefix = "※ ";
+        var budget = Math.Max(4, width - TextLayout.Width(prefix));
+
+        return prefix + TextLayout.TruncateEllipsis(slip.Remark, budget);
+    }
 }

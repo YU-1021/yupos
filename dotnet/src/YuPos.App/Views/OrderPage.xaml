@@ -190,7 +190,12 @@
                                             DockPanel.Dock="Right"
                                             FontWeight="Bold"
                                             Text="{Binding Qty}" />
-                                        <TextBlock Text="{Binding DishName}" />
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding DishName}" />
+                                            <TextBlock
+                                                Foreground="{StaticResource Muted}"
+                                                Text="{Binding Remark}" />
+                                        </StackPanel>
                                     </DockPanel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
@@ -262,9 +267,14 @@
 
                                             <StackPanel Grid.Column="0">
                                                 <TextBlock FontWeight="Bold" Text="{Binding DishName}" />
+                                                <!--  备注单独一行显示（没备注时这一行是空的）  -->
                                                 <TextBlock
                                                     Foreground="{StaticResource Muted}"
-                                                    Text="{Binding Remark}" />
+                                                    Text="{Binding RemarkText}" />
+                                                <!--  多份时说明会逐份出纸、每份标第几份  -->
+                                                <TextBlock
+                                                    Foreground="{StaticResource Muted}"
+                                                    Text="{Binding PortionText}" />
                                             </StackPanel>
 
                                             <StackPanel
