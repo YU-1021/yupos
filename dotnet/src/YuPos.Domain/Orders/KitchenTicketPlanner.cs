@@ -87,8 +87,11 @@ public static class KitchenTicketPlanner
 
             if (line.IsAddition || line.IsVoid)
             {
-                // 已生成过工单的不再自动重出（哪怕那张单没打出去）
-                if (line.PrintedTicketId is not null)
+                // 已经处理过的不再重出：
+                //   · change_printed —— 厨房这一行的事已经了结
+                //     （退菜不出纸，只标这个；见 PrintService.SendKitchen）
+                //   · printed_ticket_id —— 已经生成过工单（哪怕那张纸没打出去）
+                if (line.ChangePrinted || line.PrintedTicketId is not null)
                 {
                     continue;
                 }

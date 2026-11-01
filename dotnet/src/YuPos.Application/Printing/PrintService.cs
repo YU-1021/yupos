@@ -106,6 +106,15 @@ public sealed class PrintService
         }
 
         var slips = BuildSlips(detail, plan);
+
+        if (slips.Count == 0)
+        {
+            // 只有退菜待处理：退菜不出纸（店家自己去厨房把那张纸拿走），
+            // 但仍要把这些行标记掉，否则"待出单"会一直挂着。
+            _orders.MarkKitchenDispatched(orderId, plan.RowIds, null);
+            return PrintOutcome.Nothing(JobKitchen, "只有退菜，不需要出纸（请到厨房把原来的单拿走）");
+        }
+
         var printer = ResolveKitchenPrinter(plan);
         var cols = KitchenColumns(printer);
 
@@ -146,15 +155,23 @@ public sealed class PrintService
     /// 把出单计划摊成"一道菜一张"。
     /// </summary>
     /// <remarks>
+    /// <para>
     /// 多份<b>不拆成多张</b>：一道菜厨房只做一次，拆三张反而让人以为要做三次。
     /// 份数写在纸上（<c>x3份</c>）即可。
+    /// </para>
+    /// <para>
+    /// <b>退菜不出纸</b>（用户 2026-11-01 明确）：客人退掉的菜，
+    /// 由店家自己到厨房把那张纸拿走 —— 纸已经在厨师手上了，
+    /// 再补一张"退菜单"反而容易和正常单混在一起。
+    /// 所以退菜行只做留痕与账目，不进厨房单。
+    /// </para>
     /// </remarks>
     private static List<KitchenSlip> BuildSlips(OrderDetail detail, KitchenTicketPlan plan)
     {
         var table = TableNumber.Display(detail.Order.TableNo);
-        var slips = new List<KitchenSlip>(plan.Normal.Count + plan.Additions.Count + plan.Voids.Count);
+        var slips = new List<KitchenSlip>(plan.Normal.Count + plan.Additions.Count);
 
-        // 顺序按"首单 → 加菜 → 退菜"：厨师先做正菜，再看插单与停做
+        // 顺序按"首单 → 加菜"：厨师先做正菜，再看插单
         foreach (var line in plan.Normal)
         {
             slips.Add(new KitchenSlip(KitchenSlipKind.First, table, line.DishName, line.EffectiveQty, line.Unit));
@@ -165,17 +182,7 @@ public sealed class PrintService
             slips.Add(new KitchenSlip(KitchenSlipKind.Added, table, line.DishName, line.EffectiveQty, line.Unit));
         }
 
-        foreach (var line in plan.Voids)
-        {
-            // 退菜的数量记在 change_qty 上（原行的 qty 不动）
-            slips.Add(new KitchenSlip(
-                KitchenSlipKind.Voided,
-                table,
-                line.DishName,
-                line.Item.ChangeQty,
-                line.Unit));
-        }
-
+        // 退菜行**不出纸**：店家自己到厨房把那张纸拿走（见方法注释）
         return slips;
     }
 

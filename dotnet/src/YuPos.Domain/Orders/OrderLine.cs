@@ -63,6 +63,9 @@ public sealed class OrderLine
 
     public long? PrintedTicketId => Item.PrintedTicketId;
 
+    /// <summary>这一行的厨房处理是否已了结（加菜/退菜用；退菜不出纸，只标它）</summary>
+    public bool ChangePrinted => Item.ChangePrinted;
+
     public string? ChangedAt => Item.ChangedAt;
 
     /// <summary>是否为退菜留痕行</summary>

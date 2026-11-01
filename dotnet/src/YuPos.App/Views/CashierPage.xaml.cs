@@ -121,6 +121,8 @@ public partial class CashierPage : UserControl
                 line.Id,
                 line.DishName,
                 line.EffectiveQty,
+                line.PriceCent,
+                line.Unit,
                 Money.ToYuanText(line.EffectiveAmountCent),
                 line.Remark,
                 line.ChangeType == ItemChangeType.Add ? "加" : string.Empty));
@@ -259,7 +261,11 @@ public partial class CashierPage : UserControl
     /// </para>
     /// <para>
     /// 每次只退 1 份（而不是弹窗问几份）：店里退菜多是"这份不要了"，
-    /// 连点几次比选数字更快；错误也能靠"撤销退菜"纠正（后续补）。
+    /// 连点几次比选数字更快。
+    /// </para>
+    /// <para>
+    /// <b>但每次都要确认</b>（用户 2026-11-01 要求）：退菜直接改金额，
+    /// 点错一下就是钱少了，所以确认框里要把"退掉什么、金额怎么变"摆清楚。
     /// </para>
     /// </remarks>
     private void OnVoidLine(object sender, RoutedEventArgs e)
@@ -271,20 +277,72 @@ public partial class CashierPage : UserControl
 
         try
         {
-            var updated = _services.Orders.VoidItem(_selected.Id, row.Id, qty: 1, _services.Session.RequireOperatorId());
+            if (!ConfirmVoid(row))
+            {
+                return;
+            }
+
+            var updated = _services.Orders.VoidItem(
+                _selected.Id,
+                row.Id,
+                qty: 1,
+                _services.Session.RequireOperatorId());
 
             // 退完之后：刷新明细与合计，客人能立刻看到金额变了
             Select(_selected.Id);
 
             ShowMessage(
-                $"已退「{row.DishName}」1 份，当前应收 {Money.ToYuanWithSymbol(updated.TotalCent)}" +
-                "（记得出单到厨房通知停做）",
+                $"已退「{row.DishName}」1 份，当前应收 {Money.ToYuanWithSymbol(updated.TotalCent)}",
                 isError: false);
         }
         catch (DomainException ex)
         {
             ShowMessage($"退菜失败：{ex.Message}", isError: true);
         }
+    }
+
+    /// <summary>
+    /// 退菜前的确认框：把"退什么、退完什么样"先摆出来再让人按确定。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 不用"确定要退吗？"这种只有一句话的确认 —— 那种确认框点久了会变成肌肉记忆，
+    /// 等于没有。这里把三件事写清楚：
+    /// 这一行还剩几份、这一行的金额变多少、整单应收变多少。
+    /// </para>
+    /// <para>
+    /// 退菜<b>不打印任何单据</b>：厨房那张纸由店家自己过去拿走（用户明确要求）。
+    /// </para>
+    /// </remarks>
+    private bool ConfirmVoid(LineRow row)
+    {
+        var detail = _services.Orders.GetDetail(_selected!.Id);
+
+        // 拿不到明细时不做拦截：让 VoidItem 自己去校验并报错，避免这里悄悄放过
+        if (detail is null)
+        {
+            return true;
+        }
+
+        var remaining = row.Qty;
+        var lineAfter = Math.Max(0, remaining - 1);
+        var lineAmountBefore = row.PriceCent * remaining;
+        var lineAmountAfter = row.PriceCent * lineAfter;
+        var totalAfter = detail.Order.TotalCent - row.PriceCent;
+
+        var text =
+            $"确定要退掉「{row.DishName}」1 {row.UnitText}吗？\n\n" +
+            $"这一行：{remaining} {row.UnitText} → {lineAfter} {row.UnitText}" +
+            $"（{Money.ToYuanWithSymbol(lineAmountBefore)} → {Money.ToYuanWithSymbol(lineAmountAfter)}）\n" +
+            $"整单应收：{Money.ToYuanWithSymbol(detail.Order.TotalCent)} → {Money.ToYuanWithSymbol(totalAfter)}\n\n" +
+            "退菜会计入留痕（谁在什么时候退的），不会打印任何单据。";
+
+        return MessageBox.Show(
+            text,
+            "退菜确认",
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Warning,
+            MessageBoxResult.Cancel) == MessageBoxResult.OK;
     }
 
     private void OnScanCollected(object sender, RoutedEventArgs e)
@@ -318,11 +376,19 @@ public partial class CashierPage : UserControl
         string CreatedAt,
         Order Order);
 
-    /// <summary>明细的一行</summary>
+    /// <summary>
+    /// 明细的一行。
+    /// </summary>
+    /// <remarks>
+    /// <c>PriceCent</c> 与 <c>UnitText</c> 是给退菜确认框用的：
+    /// 确认框要算"退掉这 1 份少收多少"，还要写清是"1 斤"还是"1 份"。
+    /// </remarks>
     public sealed record LineRow(
         long Id,
         string DishName,
         long Qty,
+        long PriceCent,
+        string UnitText,
         string AmountText,
         string? Remark,
         string TagText);

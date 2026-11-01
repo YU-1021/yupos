@@ -134,8 +134,16 @@ public class PrintServiceTests : IDisposable
         Assert.Single(_db.Repositories.PrintTickets.All());
     }
 
+    /// <summary>
+    /// 加菜出一张「加菜单」；**退菜不出纸**。
+    /// </summary>
+    /// <remarks>
+    /// 用户 2026-11-01 明确：退掉的菜他自己到厨房把那张纸拿走，
+    /// 不要补一张"退菜单"（补的那张容易和正常单混在一起）。
+    /// 所以退菜行只留痕、只改账目，不进厨房单。
+    /// </remarks>
     [Fact]
-    public void 加菜与退菜各出一张单()
+    public void 加菜出加菜单而退菜不出纸()
     {
         var order = NewOrder();
         var service = CreateService();
@@ -150,16 +158,39 @@ public class PrintServiceTests : IDisposable
 
         var outcome = service.SendKitchen(order.Id, _db.OperatorId);
 
-        // 一次投递 = 一张工单，但纸是"一道菜一张"：加菜 1 张 + 退菜 1 张 = 2 张纸
+        // 只出了加菜那 1 张纸
         var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
-        Assert.Equal(2, ticket.ItemCount);
+        Assert.Equal(1, ticket.ItemCount);
 
         var content = File.ReadAllText(
             Directory.GetFiles(_outDir, "*.txt").Last(),
             System.Text.Encoding.UTF8);
 
         Assert.Contains("加菜单", content, StringComparison.Ordinal);
-        Assert.Contains("退菜单", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("退菜单", content, StringComparison.Ordinal);
+    }
+
+    /// <summary>只有退菜待处理时：不出纸，但必须把行标记掉，否则"待出单"永远挂着。</summary>
+    [Fact]
+    public void 只有退菜时不出纸但会清掉待出单状态()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+        service.SendKitchen(order.Id, _db.OperatorId);
+
+        var line = _db.Orders.GetDetail(order.Id)!.Lines.Normal[0];
+        _db.Orders.VoidItem(order.Id, line.Id, qty: 1, _db.OperatorId);
+
+        // 此时待出的只剩退菜
+        var before = service.SendKitchen(order.Id, _db.OperatorId);
+
+        Assert.False(before.Dispatched);
+        Assert.Empty(before.TicketIds);
+        Assert.Contains("只有退菜", before.Message, StringComparison.Ordinal);
+
+        // 再点一次应当"没有需要出单的菜"（说明退菜行已被标记，不会反复提示）
+        var again = service.SendKitchen(order.Id, _db.OperatorId);
+        Assert.Contains("没有需要出单的菜", again.Message, StringComparison.Ordinal);
     }
 
     /// <summary>

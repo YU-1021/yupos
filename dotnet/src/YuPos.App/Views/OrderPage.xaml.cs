@@ -398,11 +398,7 @@ public partial class OrderPage : UserControl
             labels.Add("打加菜单");
         }
 
-        if (plan.Voids.Count > 0)
-        {
-            labels.Add("打退菜单");
-        }
-
+        // 退菜不出纸（店家自己到厨房把那张纸拿走），所以按钮不提"退菜单"
         SendKitchenButton.Content = labels.Count == 0 ? "厨房单已出齐" : string.Join(" + ", labels);
         SendKitchenButton.IsEnabled = labels.Count > 0;
     }
