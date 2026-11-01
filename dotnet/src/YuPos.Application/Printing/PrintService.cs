@@ -143,7 +143,10 @@ public sealed class PrintService
         {
             var text = KitchenSlipTemplate.RenderText(slip, cols);
             var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols);
-            var one = Dispatch(JobKitchen, printer, buffer, text, slip.DishName, cols, files);
+
+            // 标签带上"首菜单/加菜单"，诊断文件名就成了 kitchen-first-小炒肉 / kitchen-add-小炒肉。
+            // 同一样菜在首菜单与加菜单里各一张时，光看文件名也能分清是哪一张
+            var one = Dispatch(JobKitchen, printer, buffer, text, SlipLabel(slip), cols, files);
 
             if (!one.Ok)
             {
@@ -246,6 +249,16 @@ public sealed class PrintService
         return slips;
     }
 
+    /// <summary>
+    /// 厨房单的文件/任务标签：<c>first-小炒肉</c> / <c>add-小炒肉</c>。
+    /// </summary>
+    /// <remarks>
+    /// 用户要求"文件命名 kitchen 后面加上 add 方便诊断"。
+    /// 同一样菜在首菜单与加菜单里会各出一张，光靠菜名分不清是哪一张，
+    /// 所以把标题也编进标签里。
+    /// </remarks>
+    private static string SlipLabel(KitchenSlip slip) =>
+        slip.Kind == KitchenSlipKind.Added ? $"add-{slip.DishName}" : $"first-{slip.DishName}";
     /// <summary>整批工单的类型：混批时按"首单优先"记，仅用于回溯</summary>
     private static string KindOf(KitchenTicketPlan plan) =>
         plan.Normal.Count > 0 ? ItemChangeType.Normal

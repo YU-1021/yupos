@@ -46,12 +46,22 @@ public static class SimulatedPrintWriter
         ArgumentNullException.ThrowIfNull(request);
 
         var dir = OutputPaths.Resolve(request.SimulateDir, ensure: true);
+
+        // 时间戳只到秒。出厨房单时几道菜是连着投递的，同一秒内完全可能投两次；
+        // 若两份的标签又相同（比如"同一样菜"的首菜单与加菜单），
+        // 文件名就会撞上 —— 后写的把先写的**覆盖**掉，诊断目录里只见得到最后一张。
+        // 所以标签里带上单据类型（first / add），撞名时再加序号兜底。
         var stamp = (printTime ?? DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
             .Replace("-", string.Empty, StringComparison.Ordinal)
             .Replace(":", string.Empty, StringComparison.Ordinal)
             .Replace(" ", "-", StringComparison.Ordinal);
-        var label = string.IsNullOrWhiteSpace(request.Label) ? string.Empty : $"-{OutputPaths.SafeFileName(request.Label)}";
+
+        var label = string.IsNullOrWhiteSpace(request.Label)
+            ? string.Empty
+            : $"-{OutputPaths.SafeFileName(request.Label)}";
+
         var baseName = $"{stamp}-{OutputPaths.SafeFileName(request.Kind)}{label}";
+        baseName = MakeUnique(dir, baseName);
 
         var printerName = string.IsNullOrWhiteSpace(request.PrinterName) ? "(未配置)" : request.PrinterName;
         var notConfigured = printerName == "(未配置)";
@@ -105,5 +115,33 @@ public static class SimulatedPrintWriter
         {
             CostMs = 0
         };
+    }
+
+    /// <summary>
+    /// 让文件名唯一：撞名时加 <c>-2</c>、<c>-3</c> 这样的序号。
+    /// </summary>
+    /// <remarks>
+    /// <b>宁可有重复文件，也不能丢</b>：诊断目录的用途就是"当时到底打了什么"，
+    /// 一旦覆盖就再也查不出少的那张纸是哪个菜。
+    /// </remarks>
+    private static string MakeUnique(string dir, string baseName)
+    {
+        if (!File.Exists(Path.Combine(dir, $"{baseName}.txt")))
+        {
+            return baseName;
+        }
+
+        for (var i = 2; i < 1000; i++)
+        {
+            var candidate = $"{baseName}-{i.ToString(CultureInfo.InvariantCulture)}";
+
+            if (!File.Exists(Path.Combine(dir, $"{candidate}.txt")))
+            {
+                return candidate;
+            }
+        }
+
+        // 理论上到不了这里；真到了也别覆盖，用 tick 兜底
+        return $"{baseName}-{DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture)}";
     }
 }

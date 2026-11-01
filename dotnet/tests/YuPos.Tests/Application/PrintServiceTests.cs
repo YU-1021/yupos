@@ -212,6 +212,78 @@ public class PrintServiceTests : IDisposable
     // ─────────────────────── 一道菜一张纸 ───────────────────────
 
     /// <summary>
+    /// **同一样菜：没出过首菜单就加了一份 → 首菜单与加菜单两张纸都要在，且是两个文件**。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 这是用户实测报的缺陷：点一样菜开单（还没打厨房）→ 又加一样菜 → 点出单，
+    /// <b>诊断目录里只看到加菜单</b>。
+    /// </para>
+    /// <para>
+    /// 根因不在打印本身，而在<b>模拟打印的文件名</b>：文件名是"秒级时间戳 + 单据类型 + 标签"，
+    /// 同一个出单动作里几道菜是连着投递的，同一秒 + 同一道菜名 → 文件名相同 →
+    /// <b>后写的把先写的覆盖了</b>。真实打印机不会有这问题，
+    /// 但诊断目录正是用来查"当时到底打了什么"的，丢一张就查不出来了。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 同一样菜的首菜单与加菜单都要留下文件()
+    {
+        var order = NewOrder();   // 已点小炒肉 x2，且**还没出过单**
+
+        var additions = new DraftCart();
+        additions.AddDish(_db.Dish("小炒肉"), qty: 1, categoryName: "热菜");
+        _db.Orders.AddDishes(order.Id, additions, _db.OperatorId);
+
+        CreateService().SendKitchen(order.Id, _db.OperatorId);
+
+        var files = Directory.GetFiles(_outDir, "*kitchen*.txt");
+
+        // 两张纸 = 两个文件（以前只有 1 个：后写的覆盖了先写的）
+        Assert.Equal(2, files.Length);
+
+        // 按文件名找，别靠排序位置（add 字母序在 first 前面）
+        var firstPath = Assert.Single(files, f => Path.GetFileName(f).Contains("kitchen-first", StringComparison.Ordinal));
+        var addPath = Assert.Single(files, f => Path.GetFileName(f).Contains("kitchen-add", StringComparison.Ordinal));
+
+        var first = File.ReadAllText(firstPath, System.Text.Encoding.UTF8);
+        var added = File.ReadAllText(addPath, System.Text.Encoding.UTF8);
+
+        Assert.Contains("首菜单", first, StringComparison.Ordinal);
+        Assert.Contains("小炒肉  x2份", first, StringComparison.Ordinal);
+
+        Assert.Contains("加菜单", added, StringComparison.Ordinal);
+        Assert.Contains("小炒肉  x1份", added, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 文件名永不覆盖：同一秒内出同一道菜的两张纸，第二个文件自动加序号。
+    /// </summary>
+    /// <remarks>
+    /// 上面那条走的是完整流程；这条直接把"同一秒 + 同一标签"喂给模拟打印，
+    /// 钉住兜底逻辑本身（万一以后标签又变得相同，也不会再丢文件）。
+    /// </remarks>
+    [Fact]
+    public void 模拟打印同名文件不覆盖()
+    {
+        var first = YuPos.Hardware.Printing.SimulatedPrintWriter.Write(
+            new YuPos.Hardware.Printing.SimulatedPrintRequest(
+                "kitchen", "first-小炒肉", null, "第一张", [0x1B, 0x40], 48, _outDir),
+            printTime: "2026-11-01 19:00:00");
+
+        var second = YuPos.Hardware.Printing.SimulatedPrintWriter.Write(
+            new YuPos.Hardware.Printing.SimulatedPrintRequest(
+                "kitchen", "first-小炒肉", null, "第二张", [0x1B, 0x40], 48, _outDir),
+            printTime: "2026-11-01 19:00:00");
+
+        Assert.NotEqual(first.FilePath, second.FilePath);
+        Assert.True(File.Exists(first.FilePath));
+        Assert.True(File.Exists(second.FilePath));
+        Assert.Contains("第一张", File.ReadAllText(first.FilePath!, System.Text.Encoding.UTF8), StringComparison.Ordinal);
+        Assert.Contains("第二张", File.ReadAllText(second.FilePath!, System.Text.Encoding.UTF8), StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// **同一道菜点了两次备注不同 → 只出一张纸**，份数相加。
     /// </summary>
     /// <remarks>
