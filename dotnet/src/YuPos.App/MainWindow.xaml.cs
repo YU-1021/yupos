@@ -46,6 +46,7 @@ public partial class MainWindow : Window
 
         _pageFactories[AppPages.Ordering] = p => new OrderPage(_services, p as OrderSession ?? OrderSession.Takeaway());
         _pageFactories[AppPages.Cashier] = _ => new CashierPage(_services);
+        _pageFactories[AppPages.Orders] = _ => new OrdersPage(_services);
         _pageFactories[AppPages.TableAdmin] = _ => new TableAdminPage(_services);
         _pageFactories[AppPages.Menu] = _ => new MenuAdminPage(_services);
         _pageFactories[AppPages.Printers] = _ => new PrinterSettingsPage(_services);

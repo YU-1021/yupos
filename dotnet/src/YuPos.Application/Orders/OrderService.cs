@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 using YuPos.Data.Repositories;
 using YuPos.Domain;
@@ -147,6 +148,46 @@ public sealed class OrderService
 
     /// <summary>当前未结账的挂单（按桌号筛选用）</summary>
     public IReadOnlyList<Order> ListPending(string? tableNo = null) => _repos.Orders.ListPending(tableNo);
+
+    // ─────────────────────────── 查询（订单管理页） ───────────────────────────
+
+    /// <summary>
+    /// 按条件分页查询订单，并给出**整个筛选范围**的汇总。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 汇总必须是全范围的，不是当前页的：翻到第 2 页金额就变了，
+    /// 对账时会被误导 —— 这一条是 <see cref="OrderRepository.Totals"/> 的设计前提。
+    /// </para>
+    /// <para>
+    /// 页码从 1 开始（界面上也显示"第 1 页"）；超出范围时<b>夹到最后一页</b>而不是返回空，
+    /// 这样"查到最后一页、删掉几条再点下一页"不会突然变成一片空白。
+    /// </para>
+    /// </remarks>
+    public OrderQueryResult Query(OrderQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        var pageSize = Math.Clamp(query.PageSize, 1, 500);
+        var from = query.From.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var to = query.To.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var status = string.IsNullOrWhiteSpace(query.Status) ? null : query.Status;
+
+        var totals = _repos.Orders.Totals(from, to, status, query.Keyword);
+
+        var pageCount = (int)Math.Max(1, (totals.OrderCount + pageSize - 1) / pageSize);
+        var page = Math.Clamp(query.Page, 1, pageCount);
+
+        var rows = _repos.Orders.List(
+            from,
+            to,
+            status,
+            query.Keyword,
+            limit: pageSize,
+            offset: (page - 1) * pageSize);
+
+        return new OrderQueryResult(rows, totals, page, pageSize);
+    }
 
     // ─────────────────────────── 加菜 ───────────────────────────
 
