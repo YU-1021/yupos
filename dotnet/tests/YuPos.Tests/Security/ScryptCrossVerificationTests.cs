@@ -145,14 +145,32 @@ public class ScryptCrossVerificationTests
     [Fact]
     public void 新生成的口令能自我校验()
     {
-        foreach (var plain in new[] { "", "1", "1234", "老板口令", "a b c !@#" })
+        foreach (var plain in new[] { "1", "1234", "老板口令", "a b c !@#" })
         {
             var stored = PasswordHasher.Hash(plain);
 
+            Assert.NotNull(stored);
             Assert.StartsWith("scrypt$", stored, StringComparison.Ordinal);
             Assert.True(Verify(plain, stored), $"口令 {JsonSerializer.Serialize(plain)} 应校验通过");
             Assert.False(Verify($"{plain}x", stored));
         }
+    }
+
+    /// <summary>
+    /// **空口令不产生哈希，而是返回 null（表示"免口令"）**。
+    /// </summary>
+    /// <remarks>
+    /// 早先这里给空串也算了一个哈希，后果很隐蔽：
+    /// <c>HasPassword</c> 会返回 true，登录页于是要求一个<b>根本没设过的口令</b>，
+    /// 人就被挡在门外了。空白字符同理（收银机上输一个空格不会有任何提示）。
+    /// </remarks>
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void 空口令返回null表示免口令(string plain)
+    {
+        Assert.Null(PasswordHasher.Hash(plain));
+        Assert.False(PasswordHasher.HasPassword(PasswordHasher.Hash(plain)));
     }
 
     /// <summary>同样的口令每次哈希都不同（盐是随机的），但都能校验通过。</summary>
@@ -170,7 +188,10 @@ public class ScryptCrossVerificationTests
     [Fact]
     public void 哈希格式为三段且盐与哈希都是十六进制()
     {
+        // Hash 现在会为空口令返回 null，所以这里断言"有口令时一定有值"
         var stored = PasswordHasher.Hash("1234");
+        Assert.NotNull(stored);
+
         var parts = stored.Split('$');
 
         Assert.Equal(3, parts.Length);

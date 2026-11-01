@@ -149,7 +149,7 @@ public class PageLoadTests : IDisposable
                 (AppPages.Orders, s => new PlaceholderPage("订单管理")),
                 (AppPages.Menu, s => new YuPos.App.Views.MenuAdminPage(s)),
                 (AppPages.Printers, s => new YuPos.App.Views.PrinterSettingsPage(s)),
-                (AppPages.Settings, s => new PlaceholderPage("系统设置"))
+                (AppPages.Settings, s => new YuPos.App.Views.SettingsPage(s))
             };
 
             var failures = new List<string>();

@@ -41,10 +41,22 @@ public static class PasswordHasher
     /// <summary>
     /// 生成口令哈希（格式与旧版一致）。
     /// </summary>
-    public static string Hash(string? plain)
+    /// <returns>
+    /// <b>空口令返回 <c>null</c>（表示"免口令"，可一键登录）</b>。
+    /// 不要给空串算哈希 —— 那样 <see cref="HasPassword"/> 会返回 true，
+    /// 登录页就会要求一个<b>根本没设过的口令</b>，人就进不去了。
+    /// 用空白字符当口令也按"免口令"处理：收银机上输一个空格不会有任何提示，
+    /// 事后谁也想不到口令是个空格。
+    /// </returns>
+    public static string? Hash(string? plain)
     {
+        if (string.IsNullOrWhiteSpace(plain))
+        {
+            return null;
+        }
+
         var salt = RandomNumberGenerator.GetBytes(SaltBytes);
-        var password = Encoding.UTF8.GetBytes(plain ?? string.Empty);
+        var password = Encoding.UTF8.GetBytes(plain);
         var hash = Scrypt.DeriveKey(password, salt, N, R, P, KeyLength);
 
         return $"{Scheme}${Convert.ToHexString(salt).ToLowerInvariant()}${Convert.ToHexString(hash).ToLowerInvariant()}";
