@@ -119,6 +119,64 @@ public class OrderingFlowTests : IDisposable
         });
     }
 
+    /// <summary>
+    /// **加菜之后必须还能打出加菜单**。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 这是真实发生过的缺陷：出完首菜单后，出单按钮会变成"厨房单已出齐"并禁用；
+    /// 加菜时只刷了购物车与已点菜品，<b>忘了刷这个按钮</b>，
+    /// 于是按钮一直禁用 —— 表现就是"加了菜却打不出加菜单"。
+    /// </para>
+    /// <para>
+    /// 服务层（<c>SendKitchen</c>）当时是好的，所以只测服务层发现不了；
+    /// 必须像这样<b>通过界面点一遍</b>：开单 → 出首菜单 → 加菜 → 再出单。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 加菜后出单按钮必须重新可用()
+    {
+        PageLoadTests.RunSta(() =>
+        {
+            PageLoadTests.EnsureApplicationResources();
+            using var services = _host.CreateServicesForTest();
+            SignIn(services);
+
+            var page = new OrderPage(services, OrderSession.NewTable("9", 2));
+            page.Measure(new Size(1200, 800));
+            page.Arrange(new Rect(0, 0, 1200, 800));
+            page.UpdateLayout();
+
+            var saveButton = Find<Button>(page, "SaveButton");
+            var kitchenButton = Find<Button>(page, "SendKitchenButton");
+
+            // ① 点一道菜 → 开单：此时待出"首菜单"
+            Click(FindDishButton(page)!);
+            Click(saveButton);
+            Assert.True(kitchenButton.IsEnabled);
+            Assert.Contains("打首菜单", kitchenButton.Content as string, StringComparison.Ordinal);
+
+            // ② 出首菜单：出完就没有待出的了，按钮应当禁用
+            Click(kitchenButton);
+            Assert.False(kitchenButton.IsEnabled);
+            Assert.Equal("厨房单已出齐", kitchenButton.Content as string);
+
+            // ③ 再加一道菜 —— **这里以前不刷按钮，于是加菜单永远打不出去**
+            Click(FindDishButton(page)!);
+            Click(saveButton);
+
+            Assert.True(
+                kitchenButton.IsEnabled,
+                "加菜之后出单按钮必须重新可用，否则加菜单打不出去");
+            Assert.Contains("打加菜单", kitchenButton.Content as string, StringComparison.Ordinal);
+
+            // ④ 再点一次：加菜单确实出得去，出完又回到"已出齐"
+            Click(kitchenButton);
+            Assert.False(kitchenButton.IsEnabled);
+            Assert.Equal("厨房单已出齐", kitchenButton.Content as string);
+        });
+    }
+
     /// <summary>开单后接着点菜应当"加菜"到同一张单，而不是又开一张新单。</summary>
     [Fact]
     public void 开单后再点菜应追加到同一张单()

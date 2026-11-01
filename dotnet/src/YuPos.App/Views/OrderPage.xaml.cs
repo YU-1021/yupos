@@ -304,6 +304,11 @@ public partial class OrderPage : UserControl
                 // 刷"已点菜品"，让收银员看到确实加上去了
                 LoadExisting();
 
+                // **必须刷出单按钮**：加菜后待出的种类变了（多了一批"加菜单"），
+                // 不刷的话按钮还停在上一轮的"厨房单已出齐"禁用态，
+                // 结果就是"加了菜却打不出加菜单"。
+                RefreshKitchenButton();
+
                 ShowMessage(
                     $"已加菜，当前合计 {Money.ToYuanWithSymbol(updated.TotalCent)}（记得出单到厨房）",
                     isError: false);
