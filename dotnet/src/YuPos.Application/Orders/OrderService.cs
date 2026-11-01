@@ -465,6 +465,112 @@ public sealed class OrderService
         return order;
     }
 
+    // ─────────────────────────── 清库（开发/测试用） ───────────────────────────
+
+    /// <summary>
+    /// 删除一张订单及其全部关联记录。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这是给开发与测试用的</b>：正式营业时删掉已收款的单，账目就再也对不上了。
+    /// 界面上调用它必须经过明确确认（说清"会删掉什么"），不要做成顺手可点的按钮。
+    /// </para>
+    /// <para>
+    /// <b>删除顺序不能随便</b>：外键没有级联的表必须先删，
+    /// 而且 <c>order_item.ref_item_id</c> 是自引用（退菜行指向被退的行），
+    /// 直接删父行会撞外键 —— 所以先把自引用断开再删。
+    /// </para>
+    /// </remarks>
+    public bool DeleteOrder(long orderId)
+    {
+        using var transaction = _connection.BeginTransaction();
+
+        var deleted = DeleteOrdersCore(orderId, transaction);
+
+        transaction.Commit();
+        return deleted > 0;
+    }
+
+    /// <summary>
+    /// 清空所有订单（开发/测试用）。
+    /// </summary>
+    /// <param name="resetNumbering">
+    /// 是否把单号流水也归零。归零后新单从 <c>-0001</c> 重新开始，
+    /// 测试时更干净；保留则接着之前的序号往后排。
+    /// </param>
+    /// <returns>删掉的订单数</returns>
+    public int DeleteAllOrders(bool resetNumbering = true)
+    {
+        using var transaction = _connection.BeginTransaction();
+
+        var deleted = DeleteOrdersCore(null, transaction);
+
+        if (resetNumbering)
+        {
+            Execute(transaction, "DELETE FROM order_seq;");
+        }
+
+        transaction.Commit();
+        return deleted;
+    }
+
+    /// <summary>
+    /// 真正的删除动作。
+    /// </summary>
+    /// <param name="orderId">只删这一张；null 表示删全部</param>
+    /// <param name="transaction">调用方的事务（保证整批一起成功或一起失败）</param>
+    private int DeleteOrdersCore(long? orderId, SqliteTransaction transaction)
+    {
+        var filter = orderId is null ? string.Empty : " WHERE order_id = $id";
+
+        // ① 断开明细的自引用：退菜行指向"被退的那一行"，
+        //    不断开就先删父行会被外键拦住
+        Execute(
+            transaction,
+            orderId is null
+                ? "UPDATE order_item SET ref_item_id = NULL WHERE ref_item_id IS NOT NULL;"
+                : $"UPDATE order_item SET ref_item_id = NULL WHERE ref_item_id IS NOT NULL AND order_id = $id;",
+            orderId);
+
+        // ② 微信报文留痕挂在流水上，先删它
+        Execute(
+            transaction,
+            orderId is null
+                ? "DELETE FROM pay_log WHERE transaction_id IN (SELECT id FROM pay_transaction);"
+                : "DELETE FROM pay_log WHERE transaction_id IN (SELECT id FROM pay_transaction WHERE order_id = $id);",
+            orderId);
+
+        // ③ 没有级联的表：支付流水、打印日志、厨房工单
+        Execute(transaction, $"DELETE FROM pay_transaction{filter};", orderId);
+        Execute(transaction, $"DELETE FROM print_log{filter};", orderId);
+        Execute(transaction, $"DELETE FROM print_ticket{filter};", orderId);
+
+        // ④ 明细（order_item.order_id 有 CASCADE，但显式删更清楚，也便于计数）
+        Execute(transaction, $"DELETE FROM order_item{filter};", orderId);
+
+        // ⑤ 最后删订单本身。
+        //    **注意列名不同**：其它表的外键列叫 order_id，
+        //    而 "order" 自己的主键叫 id —— 复用 $filter 会得到
+        //    "no such column: order_id"（已踩过一次）。
+        var orderFilter = orderId is null ? string.Empty : " WHERE id = $id";
+        return Execute(transaction, $"DELETE FROM \"order\"{orderFilter};", orderId);
+    }
+
+
+    private int Execute(SqliteTransaction transaction, string sql, long? orderId = null)
+    {
+        using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+
+        if (orderId is { } id)
+        {
+            command.Parameters.AddWithValue("$id", id);
+        }
+
+        return command.ExecuteNonQuery();
+    }
+
     // ─────────────────────────── 内部 ───────────────────────────
 
     /// <summary>

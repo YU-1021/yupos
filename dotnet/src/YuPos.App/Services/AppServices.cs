@@ -155,6 +155,16 @@ public sealed class AppServices : IDisposable
         }
     }
 
+    /// <summary>
+    /// 清空所有订单（开发/测试用）。
+    /// </summary>
+    /// <remarks>
+    /// 只删订单与它的关联记录（明细、支付流水、打印日志、厨房工单），
+    /// <b>不动菜单、桌台、操作员</b> —— 所以比 <c>--reset-db</c> 温和得多：
+    /// 反复测试点单/收款/打印时不必重新录一遍菜单。
+    /// </remarks>
+    public int ClearAllOrders() => Orders.DeleteAllOrders(resetNumbering: true);
+
     public void Dispose()
     {
         if (_disposed)

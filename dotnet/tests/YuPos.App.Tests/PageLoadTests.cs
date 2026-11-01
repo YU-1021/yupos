@@ -136,17 +136,20 @@ public class PageLoadTests : IDisposable
             EnsureApplicationResources();
             using var services = CreateServices();
 
-            // 页面工厂与 MainWindow 里注册的一致
+            // 页面工厂与 MainWindow 里注册的一致。
+            // **每加一个真实页面就要加进这里** —— 这是"用户点过去不会闪退"的唯一保障。
             var factories = new (string Key, Func<AppServices, UserControl> Create)[]
             {
+                (AppPages.Home, s => new YuPos.App.Views.HomePage(s)),
                 (AppPages.Ordering, s => new OrderPage(s, Navigation.OrderSession.Takeaway())),
                 (AppPages.Cashier, s => new CashierPage(s)),
+                (AppPages.TableAdmin, s => new YuPos.App.Views.TableAdminPage(s)),
+                (AppPages.Dashboard, s => new YuPos.App.Views.DashboardPage(s)),
                 (AppPages.OrderDetail, s => new PlaceholderPage("订单详情")),
                 (AppPages.Orders, s => new PlaceholderPage("订单管理")),
                 (AppPages.Menu, s => new PlaceholderPage("菜单管理")),
                 (AppPages.Printers, s => new PlaceholderPage("打印机设置")),
-                (AppPages.Settings, s => new PlaceholderPage("系统设置")),
-                (AppPages.Dashboard, s => new PlaceholderPage("自检面板"))
+                (AppPages.Settings, s => new PlaceholderPage("系统设置"))
             };
 
             var failures = new List<string>();

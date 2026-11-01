@@ -1,0 +1,141 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using YuPos.App.Services;
+using YuPos.Data.Sqlite;
+
+namespace YuPos.App.Views;
+
+/// <summary>
+/// 自检面板：出问题时第一眼看的地方 + 调试期的运维工具。
+///
+/// <para>
+/// 收银机出问题时，店主能做的第一件事就是打开这一页：
+/// 看模式对不对、库在哪、数据有多少。比让人远程连进来问"你那边什么情况"快得多。
+/// </para>
+///
+/// <para>
+/// <b>「清空所有订单」是调试工具</b>：反复测点单/收款/打印时不必重建整个库
+/// （菜单、桌台、操作员都留着）。正式营业后这个按钮会一直保留 ——
+/// 它经过明确确认，且按钮上写清了"测试用"。
+/// </para>
+/// </summary>
+public partial class DashboardPage : UserControl
+{
+    private readonly AppServices _services;
+
+    public DashboardPage(AppServices services)
+    {
+        _services = services ?? throw new ArgumentNullException(nameof(services));
+
+        InitializeComponent();
+        Reload();
+    }
+
+    /// <summary>重新读取状态与统计</summary>
+    public void Reload()
+    {
+        var simulating = _services.IsSimulating;
+
+        ModeText.Text = simulating ? "模拟模式（不会真实扣款与打印）" : "生产模式";
+        ModeText.Foreground = (Brush)FindResource(simulating ? "Danger" : "Ok");
+
+        ShopText.Text = $"{_services.Settings.App.ShopName}　机器号 {_services.Settings.App.MachineNo}";
+        OperatorText.Text = _services.Session.IsSignedIn ? _services.Session.DisplayName : "未登录";
+        DatabaseText.Text = AppServices.DatabaseFile;
+        OutputText.Text = _services.OutputDir;
+
+        var repos = _services.Repositories;
+        var tables = repos.DiningTables.All().Count;
+        var dishes = repos.Dishes.All().Count;
+        var categories = repos.Categories.All().Count;
+        var orders = repos.Orders.All().Count;
+
+        TableCountText.Text = $"{tables} 张";
+        MenuCountText.Text = $"{categories} 个分类 / {dishes} 道菜";
+        OrderCountText.Text = $"{orders} 张（未结账 {_services.Orders.ListPending().Count} 张）";
+
+        ClearOrdersButton.IsEnabled = orders > 0;
+
+        var applied = DatabaseMigrator.GetSchemaVersion(_services.Connection);
+        FooterText.Text = $"数据库结构 v{applied}　当前版本 {typeof(App).Assembly.GetName().Version}";
+    }
+
+    private void OnRefresh(object sender, RoutedEventArgs e)
+    {
+        Reload();
+        HideMessage();
+    }
+
+    // 这两个处理函数刻意兜住全部异常：它们是界面动作，
+    // 任何失败（目录建不出来、库被占用）都要在页面上说清楚，
+    // 而不是抛到全局把程序崩掉 —— 自检面板本身就崩了就没有诊断价值了。
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "界面动作：任何失败都要在页面上说明，不能让自检面板自己崩掉。")]
+    private void OnOpenOutputDir(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            // 目录可能还不存在（一次都没导出过诊断），先建出来再打开，
+            // 否则资源管理器会弹"找不到路径"，让人以为坏了
+            Directory.CreateDirectory(_services.OutputDir);
+            Process.Start(new ProcessStartInfo(_services.OutputDir) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"打开输出目录失败：{ex.Message}", isError: true);
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "界面动作：任何失败都要在页面上说明，不能让自检面板自己崩掉。")]
+    private void OnClearOrders(object sender, RoutedEventArgs e)
+    {
+        var total = _services.Repositories.Orders.All().Count;
+        var pending = _services.Orders.ListPending().Count;
+
+        if (total == 0)
+        {
+            ShowMessage("当前没有订单", isError: false);
+            return;
+        }
+
+        if (MessageBox.Show(
+                $"将删除全部 {total} 张订单（其中未结账 {pending} 张），" +
+                "以及它们的明细、支付流水、打印记录。\n\n" +
+                "菜单、桌台、操作员不受影响；单号会从 0001 重新开始。\n\n" +
+                "此操作不可撤销，确定继续？",
+                "清空所有订单",
+                MessageBoxButton.OKCancel,
+                MessageBoxImage.Warning) != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        try
+        {
+            var deleted = _services.ClearAllOrders();
+            Reload();
+            ShowMessage($"已删除 {deleted} 张订单。菜单、桌台、操作员保持不变。", isError: false);
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"清空订单失败：{ex.Message}", isError: true);
+        }
+    }
+
+    private void ShowMessage(string message, bool isError)
+    {
+        MessageText.Text = message;
+        MessageText.Foreground = (Brush)FindResource(isError ? "Danger" : "Ok");
+        MessageText.Visibility = Visibility.Visible;
+    }
+
+    private void HideMessage() => MessageText.Visibility = Visibility.Collapsed;
+}

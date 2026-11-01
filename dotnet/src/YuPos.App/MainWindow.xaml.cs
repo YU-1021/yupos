@@ -47,6 +47,7 @@ public partial class MainWindow : Window
         _pageFactories[AppPages.Ordering] = p => new OrderPage(_services, p as OrderSession ?? OrderSession.Takeaway());
         _pageFactories[AppPages.Cashier] = _ => new CashierPage(_services);
         _pageFactories[AppPages.TableAdmin] = _ => new TableAdminPage(_services);
+        _pageFactories[AppPages.Dashboard] = _ => new DashboardPage(_services);
 
         // 主页不是普通页面：它要"点桌台 → 带着桌名/订单去点单页"，
         // 所以把回调接上，而不是让它自己去做导航（页面不该知道外壳怎么切页）

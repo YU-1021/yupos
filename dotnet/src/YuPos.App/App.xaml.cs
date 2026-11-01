@@ -40,6 +40,13 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        // 调试开关：只清空订单，保留菜单/桌台/操作员
+        if (e.Args.Any(a => string.Equals(a, "--reset-orders", StringComparison.OrdinalIgnoreCase)))
+        {
+            ResetOrders();
+            return;
+        }
+
         var log = new List<string>();
 
         try
@@ -82,6 +89,61 @@ public partial class App : System.Windows.Application
     /// 更重要的是：<b>它先备份再删</b> —— 调试期也难免想找回上一次的数据。
     /// 删除只针对<b>数据库文件</b>，不动配置、不动诊断目录。
     /// </remarks>
+    /// <summary>
+    /// 只清空订单（保留菜单、桌台、操作员），然后退出。
+    /// </summary>
+    /// <remarks>
+    /// 比 <c>--reset-db</c> 温和：反复测试点单/收款/打印时不必重新录一遍菜单。
+    /// 仍然要确认 —— "删掉所有单"不可撤销，顺手点掉代价太大。
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "调试工具：任何失败都要原样告诉使用者，而不是让程序静默退出。")]
+    private void ResetOrders()
+    {
+        try
+        {
+            using var services = AppServices.Create();
+
+            var total = services.Repositories.Orders.All().Count;
+            var pending = services.Orders.ListPending().Count;
+
+            var answer = MessageBox.Show(
+                $"将删除全部 {total} 张订单（其中未结账 {pending} 张），" +
+                "以及它们的明细、支付流水、打印记录。\n\n" +
+                "菜单、桌台、操作员不受影响；单号会从 0001 重新开始。\n\n" +
+                "此操作不可撤销，确定继续？",
+                "清空所有订单",
+                MessageBoxButton.OKCancel,
+                MessageBoxImage.Warning);
+
+            if (answer != MessageBoxResult.OK)
+            {
+                Shutdown(0);
+                return;
+            }
+
+            var deleted = services.ClearAllOrders();
+
+            MessageBox.Show(
+                $"已删除 {deleted} 张订单。\n\n菜单、桌台、操作员保持不变。",
+                "清空完成",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"清空订单失败：{ex.Message}",
+                "yupos",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+
+        Shutdown(0);
+    }
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
