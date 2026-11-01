@@ -105,6 +105,39 @@ public partial class MainWindow : Window
 
     private void ShowDefaultPage() => Navigate(AppPages.DefaultPage);
 
+    /// <summary>
+    /// 重载当前页面（异常自愈用）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 页面渲染或事件处理中出的错，最常见的原因是"这一页的某个状态坏了"。
+    /// 整页重建比修修补补可靠：新页面按数据库里的真实数据重新加载一遍。
+    /// </para>
+    /// <para>
+    /// <b>重载会丢掉用户正在做但还没落库的东西</b>（比如点了一半的购物车）。
+    /// 所以只在出错时用，不作为常规操作。
+    /// </para>
+    /// </remarks>
+    /// <returns>是否真的重载了（没有页面可用时返回 false）</returns>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "自愈动作：重载失败时必须返回 false 并记日志，不能再抛出去" +
+                        "（那正是「处理异常时又抛异常」的死循环）。")]
+    public bool ReloadCurrentPage()
+    {
+        try
+        {
+            Navigate(_currentPageKey);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Diagnostics.AppLog.Error(ex, "重载当前页面");
+            return false;
+        }
+    }
+
     private void OnNavChanged(object sender, SelectionChangedEventArgs e)
     {
         if (NavList.SelectedItem is AppPages.Page page && page.Key != _currentPageKey)

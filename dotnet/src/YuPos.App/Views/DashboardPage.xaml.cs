@@ -59,6 +59,8 @@ public partial class DashboardPage : UserControl
 
         ClearOrdersButton.IsEnabled = orders > 0;
 
+        ReloadLog();
+
         var applied = DatabaseMigrator.GetSchemaVersion(_services.Connection);
         FooterText.Text = $"数据库结构 v{applied}　当前版本 {typeof(App).Assembly.GetName().Version}";
     }
@@ -69,13 +71,57 @@ public partial class DashboardPage : UserControl
         HideMessage();
     }
 
-    // 这两个处理函数刻意兜住全部异常：它们是界面动作，
-    // 任何失败（目录建不出来、库被占用）都要在页面上说清楚，
-    // 而不是抛到全局把程序崩掉 —— 自检面板本身就崩了就没有诊断价值了。
+    /// <summary>
+    /// 刷新运行日志区（路径 + 最近报错）。
+    /// </summary>
+    /// <remarks>
+    /// **只显示当天的报错**：收银员要的是"刚才那次崩是什么原因"，
+    /// 把几十兆的历史翻出来只会淹掉真正要看的那一条。
+    /// </remarks>
+    private void ReloadLog()
+    {
+        var dir = YuPos.App.Diagnostics.AppLog.Directory;
+
+        LogPathText.Text = string.IsNullOrEmpty(dir)
+            ? "日志没有初始化（写日志失败不影响收银，但出问题就查不到了）"
+            : dir;
+
+        var errors = YuPos.App.Diagnostics.AppLog.RecentErrors();
+
+        LogList.ItemsSource = errors;
+        LogEmptyText.Visibility = errors.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
-        Justification = "界面动作：任何失败都要在页面上说明，不能让自检面板自己崩掉。")]
+        Justification = "打开目录是给使用者的一次性动作：失败必须原样告诉人，不能再抛出去。")]
+    private void OnOpenLogDir(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dir = YuPos.App.Diagnostics.AppLog.Directory;
+
+            if (string.IsNullOrEmpty(dir))
+            {
+                ShowMessage("日志目录不可用（写日志失败不影响收银，但出问题就查不到了）", isError: true);
+                return;
+            }
+
+            // 与"打开输出目录"同样的道理：目录可能还不存在，先建出来再打开
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"打开日志目录失败：{ex.Message}", isError: true);
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "打开目录是给使用者的一次性动作：失败必须原样告诉人，不能再抛出去。")]
     private void OnOpenOutputDir(object sender, RoutedEventArgs e)
     {
         try

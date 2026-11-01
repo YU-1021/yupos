@@ -1,4 +1,6 @@
 using System.IO;
+using System.Windows.Threading;
+using YuPos.App.Diagnostics;
 using System.Windows;
 using YuPos.App.Services;
 using YuPos.Hardware.Printing;
@@ -22,6 +24,21 @@ namespace YuPos.App;
 public partial class App : System.Windows.Application
 {
     private AppServices? _services;
+
+    /// <summary>界面线程连续出错的次数（用来判断"是不是该让人重启"）</summary>
+    private int _uiExceptionCount;
+
+    private DateTime _firstUiExceptionAt;
+
+    private void NoteUiException()
+    {
+        if (_uiExceptionCount == 0)
+        {
+            _firstUiExceptionAt = DateTime.Now;
+        }
+
+        _uiExceptionCount++;
+    }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Design",
@@ -49,6 +66,14 @@ public partial class App : System.Windows.Application
 
         var log = new List<string>();
 
+        // **先挂日志与兜底，再干别的**：装配阶段也可能炸（数据库、配置、打印机），
+        // 那时更需要留下日志 —— 挂晚了就漏掉最该记的那一段。
+        //
+        // 日志挂在这里而不是 AppServices 里，是因为"日志写到哪儿"是**程序入口的决定**：
+        // 放进服务容器的话，测试每建一次容器就会改掉全局日志目录，并行跑测试时互相踩。
+        AppLog.Init();
+        AttachCrashHandlers();
+
         try
         {
             _services = AppServices.Create(log: log.Add);
@@ -69,15 +94,141 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        // 配置里可能把输出目录指到别处；装配完之后按实际生效的目录再指一次，
+        // 保证日志与模拟打印、数据库备份落在同一个地方（出问题只让人找一个目录）。
+        AppLog.Init(_services.Settings.App.OutputDir);
+        AppLog.Info($"启动完成，数据库 {AppServices.DatabaseFile}，输出目录 {_services.OutputDir}");
+
         var window = new MainWindow(_services);
         MainWindow = window;
         window.Show();
+
+        // 调试开关：故意在界面线程抛一个异常，用来验证崩溃兜底真的在工作。
+        // 兜底这种东西"写了"和"真的生效"是两件事；没有这个开关就只能靠等它出事。
+        if (e.Args.Any(a => string.Equals(a, "--crash-test", StringComparison.OrdinalIgnoreCase)))
+        {
+            AppLog.Info("调试开关 --crash-test：3 秒后故意在界面线程抛异常，验证兜底");
+            Dispatcher.BeginInvoke(
+                () => throw new InvalidOperationException("这是一次故意的崩溃测试（--crash-test）"),
+                DispatcherPriority.ApplicationIdle);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        AppLog.Info("程序正常退出");
         _services?.Dispose();
         base.OnExit(e);
+    }
+
+    // ─────────────────────── 崩溃兜底 ───────────────────────
+
+    /// <summary>
+    /// 挂上三层异常兜底。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么三层都要</b>：
+    /// </para>
+    /// <list type="bullet">
+    ///   <item><c>DispatcherUnhandledException</c> —— 界面线程的异常。
+    ///     这是收银时最常遇到的一类（按钮回调里炸），<b>可以救活</b>。</item>
+    ///   <item><c>AppDomain.UnhandledException</c> —— 非界面线程（打印、将来的支付轮询）。
+    ///     这个救不回来，进程会退出，但至少能留下遗言。</item>
+    ///   <item><c>TaskScheduler.UnobservedTaskException</c> —— 被丢掉的 Task 异常，
+    ///     不处理的话会在 GC 时才变成"莫名其妙的崩溃"。</item>
+    /// </list>
+    /// <para>
+    /// 用户报过一次崩溃（点切换操作员导致栈溢出），当时<b>什么痕迹都没留下</b>,
+    /// 只能靠描述"点了什么就崩了"来猜。这三层就是不让那种事再发生。
+    /// </para>
+    /// </remarks>
+    private void AttachCrashHandlers()
+    {
+        DispatcherUnhandledException += OnDispatcherException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainException;
+        TaskScheduler.UnobservedTaskException += OnTaskException;
+    }
+
+    /// <summary>
+    /// 界面线程异常：记日志 + 告诉使用者 + <b>尽量继续跑</b>。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 刻意 <c>Handled = true</c> 继续运行：收银机正收着钱，
+    /// 因为一次界面异常整机关掉，比"少了一个按钮能点"严重得多。
+    /// </para>
+    /// <para>
+    /// 但**连续出错就停下来**：同一个异常反复出现说明状态已经坏了，
+    /// 继续跑只会产生更多错数据（而且会变成弹窗风暴）。
+    /// 所以一分钟内第 3 次之后弹出"建议重启"的对话框。
+    /// </para>
+    /// </remarks>
+    private void OnDispatcherException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        e.Handled = true;
+
+        AppLog.Error(e.Exception, "界面线程");
+        NoteUiException();
+        AppLog.Info($"自愈：尝试重载当前页面（第 {_uiExceptionCount} 次）");
+
+        var healed = MainWindow is MainWindow main && main.ReloadCurrentPage();
+
+        if (_uiExceptionCount >= 3 && DateTime.Now - _firstUiExceptionAt < TimeSpan.FromMinutes(1))
+        {
+            MessageBox.Show(
+                $"程序刚才连续出错 {_uiExceptionCount} 次，已写入日志。\n\n" +
+                $"最后一次：{e.Exception.Message}\n\n" +
+                $"日志：{AppLog.CurrentFile}\n\n" +
+                "建议记下手上的单、重启程序再继续。",
+                "yupos 出错了",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+
+            _uiExceptionCount = 0;
+            return;
+        }
+
+        MessageBox.Show(
+            $"刚才有一次操作出错了，已经记进日志。\n\n" +
+            $"原因：{e.Exception.Message}\n\n" +
+            (healed ? "界面已自动重载，可以继续用。\n\n" : string.Empty) +
+            $"日志：{AppLog.CurrentFile}",
+            "yupos 出错了",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
+    }
+
+    /// <summary>
+    /// 非界面线程异常：进程保不住了，至少把遗言写下来。
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "崩溃兜底：这里再抛一次就什么也留不下了。")]
+    private void OnDomainException(object sender, UnhandledExceptionEventArgs e)
+    {
+        try
+        {
+            if (e.ExceptionObject is Exception ex)
+            {
+                AppLog.Error(ex, $"后台线程（即将退出：{e.IsTerminating}）");
+            }
+            else
+            {
+                AppLog.Error(new InvalidOperationException(e.ExceptionObject?.ToString() ?? "未知异常"), "后台线程");
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>被丢弃的 Task 异常：记下来，别让它在 GC 时变成莫名其妙的问题</summary>
+    private void OnTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        AppLog.Error(e.Exception, "未观察的 Task 异常");
+        e.SetObserved();
     }
 
     /// <summary>

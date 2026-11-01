@@ -148,6 +148,56 @@
                     </StackPanel>
                 </GroupBox>
 
+                <!--  ══ 运行日志 ══  -->
+                <GroupBox Margin="0,12,0,0" Header="运行日志（出问题了先看这里）" Padding="8">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button
+                                DockPanel.Dock="Left"
+                                MinWidth="120"
+                                Click="OnOpenLogDir"
+                                Content="打开日志目录" />
+                            <TextBlock
+                                x:Name="LogPathText"
+                                Margin="12,0,0,0"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource Muted}"
+                                TextWrapping="Wrap" />
+                        </DockPanel>
+
+                        <!--
+                            最近的报错直接摆在面板上：收银员不必先学会找文件，
+                            打开这一页就能把"崩在哪"念给我听。
+                        -->
+                        <TextBlock
+                            Margin="0,8,0,0"
+                            FontWeight="Bold"
+                            Text="最近的报错" />
+                        <TextBlock
+                            x:Name="LogEmptyText"
+                            Margin="0,4,0,0"
+                            Foreground="{StaticResource Muted}"
+                            Text="今天没有报错记录。" />
+                        <ItemsControl x:Name="LogList" Margin="0,4,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock
+                                        Margin="0,2"
+                                        FontFamily="Consolas"
+                                        Text="{Binding}"
+                                        TextWrapping="Wrap" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock
+                            Margin="0,8,0,0"
+                            Foreground="{StaticResource Muted}"
+                            Text="日志按天一个文件，单个文件到 20MB 另起，只保留最近 30 天。"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </GroupBox>
+
                 <TextBlock
                     x:Name="MessageText"
                     Margin="0,12,0,0"
