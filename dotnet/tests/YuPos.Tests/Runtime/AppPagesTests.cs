@@ -7,9 +7,11 @@ public class AppPagesTests
 {
     /// <summary>页面数量钉住 —— 少一个就说明漏了页。</summary>
     [Fact]
-    public void 页面数量为十个()
+    public void 页面数量为九个()
     {
-        Assert.Equal(10, AppPages.All.Count);
+        // 删掉了「订单详情」死页之后是 8 个导航页 + 1 个隐藏页（点菜明细）
+        Assert.Equal(9, AppPages.All.Count);
+        Assert.Equal(8, AppPages.NavItems.Count);
     }
 
     [Fact]
@@ -49,16 +51,31 @@ public class AppPagesTests
         Assert.Equal(8, AppPages.NavItems.Count);
     }
 
-    /// <summary>订单详情必须从列表点进去，不出现在导航里。</summary>
+    /// <summary>点单页必须带着桌台/订单进去，所以不进导航。</summary>
     [Fact]
-    public void 订单详情不出现在导航里()
+    public void 点菜明细不出现在导航里()
     {
-        Assert.DoesNotContain(AppPages.NavItems, p => p.Key == AppPages.OrderDetail);
-        Assert.NotNull(AppPages.Find(AppPages.OrderDetail));
-
-        // 点单页也要"带着桌台/订单"进去，不进导航
         Assert.DoesNotContain(AppPages.NavItems, p => p.Key == AppPages.Ordering);
         Assert.NotNull(AppPages.Find(AppPages.Ordering));
+    }
+
+    /// <summary>
+    /// **每一页都必须有地方到得了** —— 不允许有"点不到的死页"。
+    /// </summary>
+    /// <remarks>
+    /// 曾经有一个「订单详情」隐藏页：列在 <c>AppPages</c> 里、有占位页兜底，
+    /// 但没有任何地方导航到它（订单管理页已经把明细内嵌了）。
+    /// 那种页面只会让人以为哪里点漏了，已删除。
+    /// 这条测试把"删了之后别再加回来一个点不到的"钉住：
+    /// 非导航页必须是<b>确实有入口</b>的那几个。
+    /// </remarks>
+    [Fact]
+    public void 隐藏页必须真的有入口()
+    {
+        var hidden = AppPages.All.Where(p => !p.ShowInNav).Select(p => p.Key).ToArray();
+
+        // 目前只有"点菜明细"：从主页点桌台、或从收银页/订单页带单号进去
+        Assert.Equal([AppPages.Ordering], hidden);
     }
 
     /// <summary>导航顺序与旧版一致：自检面板在最前，系统设置最后。</summary>

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using YuPos.App.Services;
+using YuPos.Domain;
 using YuPos.Data.Sqlite;
 
 namespace YuPos.App.Views;
@@ -25,6 +26,9 @@ namespace YuPos.App.Views;
 public partial class DashboardPage : UserControl
 {
     private readonly AppServices _services;
+
+    /// <summary>待补打的厨房工单（列表直接绑它）</summary>
+    private readonly System.Collections.ObjectModel.ObservableCollection<YuPos.Application.Printing.FailedPrintJob> _reprints = [];
 
     public DashboardPage(AppServices services)
     {
@@ -61,6 +65,7 @@ public partial class DashboardPage : UserControl
 
         ReloadLog();
         ReloadBackup();
+        ReloadReprints();
 
         var applied = DatabaseMigrator.GetSchemaVersion(_services.Connection);
         FooterText.Text = $"数据库结构 v{applied}　当前版本 {typeof(App).Assembly.GetName().Version}";
@@ -91,6 +96,79 @@ public partial class DashboardPage : UserControl
 
         LogList.ItemsSource = errors;
         LogEmptyText.Visibility = errors.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 刷新「待补打」列表。
+    /// </summary>
+    /// <remarks>
+    /// 打印失败**不自动重试**（用户定稿），所以这一页就是"缺了哪张纸"的唯一出处 ——
+    /// 出单报错时那句话会把人指到这里。
+    /// </remarks>
+    private void ReloadReprints()
+    {
+        var jobs = _services.Printing.PendingReprints();
+
+        _reprints.Clear();
+        foreach (var job in jobs)
+        {
+            _reprints.Add(job);
+        }
+
+        ReprintList.ItemsSource = _reprints;
+        ReprintEmptyText.Visibility = jobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // 一张都没有时"全部重打"没有意义，直接藏起来
+        ReprintAllButton.Visibility = jobs.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnReprintOne(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: YuPos.Application.Printing.FailedPrintJob job })
+        {
+            return;
+        }
+
+        try
+        {
+            var outcome = _services.Printing.ReprintTicket(job.TicketId, _services.Session.RequireOperatorId());
+            ShowMessage(outcome.Message, isError: !outcome.Dispatched);
+        }
+        catch (DomainException ex)
+        {
+            ShowMessage(ex.Message, isError: true);
+        }
+
+        ReloadReprints();
+    }
+
+    private void OnReprintAll(object sender, RoutedEventArgs e)
+    {
+        var jobs = _reprints.ToArray();
+        var ok = 0;
+        var failed = 0;
+
+        foreach (var job in jobs)
+        {
+            try
+            {
+                if (_services.Printing.ReprintTicket(job.TicketId, _services.Session.RequireOperatorId()).Dispatched)
+                {
+                    ok++;
+                }
+                else
+                {
+                    failed++;
+                }
+            }
+            catch (DomainException)
+            {
+                failed++;
+            }
+        }
+
+        ShowMessage($"补打完成：成功 {ok} 张，仍未送达 {failed} 张", isError: failed > 0);
+        ReloadReprints();
     }
 
     /// <summary>

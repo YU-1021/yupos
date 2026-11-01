@@ -282,6 +282,42 @@ public class OrderQueryTests : IDisposable
         Assert.Equal(1, result.Totals.OrderCount);
     }
 
+    /// <summary>
+    /// **起止日期反了 → 自动对调**，不是返回空。
+    /// </summary>
+    /// <remarks>
+    /// 静默返回空最坑人：会以为"这天真的一单都没有"。
+    /// （界面里也对调了，但守卫放在服务层才管得住所有调用方。）
+    /// </remarks>
+    [Fact]
+    public void 起止日期反了会自动对调()
+    {
+        var order = Open(new DateTime(2026, 10, 15, 12, 0, 0));
+
+        // 故意把起止写反
+        var result = _db.Orders.Query(new OrderQuery(new DateOnly(2026, 10, 31), new DateOnly(2026, 10, 1)));
+
+        Assert.Equal(order.Id, Assert.Single(result.Rows).Id);
+        Assert.Equal(1, result.Totals.OrderCount);
+    }
+
+    /// <summary>
+    /// **不认识的状态值 → 明确报错**，不是静默返回空。
+    /// </summary>
+    /// <remarks>
+    /// 返回空会被误读成"没有单"；而这其实是程序把状态值写错了，应该当场说出来。
+    /// </remarks>
+    [Fact]
+    public void 不认识的状态会明确报错()
+    {
+        var day = new DateOnly(2026, 10, 31);
+
+        var ex = Assert.Throws<YuPos.Domain.DomainValidationException>(
+            () => _db.Orders.Query(new OrderQuery(day, day, Status: "已付款")));
+
+        Assert.Contains("已付款", ex.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void 已收金额只算真正收到钱的单()
     {

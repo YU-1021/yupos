@@ -28,6 +28,29 @@ public sealed record PrintOutcome(
 }
 
 /// <summary>
+/// 一张没打出来的厨房工单（待补打列表的一行）。
+/// </summary>
+/// <param name="TicketId">工单 id（补打按它来）</param>
+/// <param name="TicketNo">工单号（给人回查用）</param>
+/// <param name="OrderId">订单 id</param>
+/// <param name="OrderNo">单号</param>
+/// <param name="TableText">桌台（打包单是"打包"）</param>
+/// <param name="ItemCount">这张单有几张纸</param>
+/// <param name="PrinterName">当时投给哪台打印机</param>
+/// <param name="Error">失败原因（给排障用，例如"打印机名不存在"）</param>
+/// <param name="CreatedAt">什么时候出的这张单</param>
+public sealed record FailedPrintJob(
+    long TicketId,
+    string TicketNo,
+    long OrderId,
+    string OrderNo,
+    string TableText,
+    long ItemCount,
+    string PrinterName,
+    string Error,
+    string CreatedAt);
+
+/// <summary>
 /// 打印编排：渲染单据 → 投递 → 记工单与日志。
 ///
 /// <para><b>两类纸，各走各的</b>：</para>
@@ -133,7 +156,8 @@ public sealed class PrintService
             slips.Count,
             printer,
             cols,
-            operatorId);
+            operatorId,
+            TicketPrintMode.Auto);
 
         // 一道菜一个打印任务：逐个投递，单个失败不影响其余的菜
         var files = new List<string>();
@@ -394,6 +418,17 @@ public sealed class PrintService
 
         RecordLog(ticket.OrderId, JobKitchen, printer, cols, slips.Count, summary, operatorId);
 
+        // 补打成功 → 原来那张工单记为"最终打出来了"。
+        //
+        // 语义上说得通：那张单的内容确实到纸上了（只不过是补的）；
+        // 而且这样"待补打"列表才会在补完之后干净下来 ——
+        // 否则一张已经补过的单会永远挂在那里，久了就没人看了。
+        // 过程留痕不受影响：每次投递都写了一行 print_log，补打本身也是一张 REPRINT 工单。
+        if (summary.Ok)
+        {
+            UpdateTicketStatus(ticketId, TicketStatusSuccess, string.Empty);
+        }
+
         return new PrintOutcome(
             JobKitchen,
             true,
@@ -402,6 +437,50 @@ public sealed class PrintService
                 : $"补打 {ticket.TicketNo} 有 {failures.Count} 张未送达：{summary.Message}",
             [ticketId],
             files);
+    }
+
+    /// <summary>
+    /// 待补打的厨房工单（打失败、还没补过的）。
+    /// </summary>
+    /// <param name="since">从什么时候开始找（默认最近 3 天）</param>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么不自动重试</b>（用户 2026-11-01 定稿）：
+    /// 打印机离线时挂在那里反复重试，会变成"人不知道、机器在偷偷重试"——
+    /// 而厨房那边的真实情况是"纸根本没出来"。
+    /// 更要紧的是<b>重试成功之前你并不知道缺了哪张</b>，
+    /// 与其让程序猜，不如把"没打出来的单"摆在你面前，由你决定什么时候补。
+    /// </para>
+    /// <para>
+    /// 这里只列<b>厨房工单</b>：小票随时能在订单管理页补打，
+    /// 而厨房单关系到"这道菜到底做没做"，才是必须盯住的。
+    /// </para>
+    /// <para>
+    /// 补打成功后原工单会变成 SUCCESS，于是自动从这个列表里消失 ——
+    /// 一张已经补过的单永远挂在上面，久了就没人看了。
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<FailedPrintJob> PendingReprints(TimeSpan? since = null)
+    {
+        var from = AppTime.ToDbText(_now() - (since ?? TimeSpan.FromDays(3)));
+
+        return
+        [
+            .. _repos.PrintTickets.All()
+                .Where(t => t.Status == TicketStatusFail)
+                .Where(t => string.CompareOrdinal(t.CreatedAt, from) >= 0)
+                .OrderByDescending(t => t.Id)
+                .Select(t => new FailedPrintJob(
+                    t.Id,
+                    t.TicketNo,
+                    t.OrderId,
+                    _repos.Orders.GetByKey(t.OrderId)?.OrderNo ?? $"#{t.OrderId}",
+                    TableNumber.Display(_repos.Orders.GetByKey(t.OrderId)?.TableNo),
+                    t.ItemCount,
+                    t.PrinterName ?? string.Empty,
+                    t.ErrMsg ?? string.Empty,
+                    t.CreatedAt))
+        ];
     }
 
     /// <summary>工单里记的明细行 id（JSON 数组）</summary>
@@ -425,6 +504,11 @@ public sealed class PrintService
     // ─────────────────────────── 内部 ───────────────────────────
 
     /// <summary>建一张工单记录（先记 PENDING，投递后改状态）</summary>
+    /// <remarks>
+    /// <c>printMode</c> 记的是这张工单怎么来的：<c>AUTO</c> 出单自动打、
+    /// <c>MANUAL</c> 手动打、<c>REPRINT</c> 补打。
+    /// <b>必须区分开</b> —— 回查"这张纸到底是自动出的还是人补的"全靠它。
+    /// </remarks>
     private long CreateTicket(
         long orderId,
         string ticketType,
@@ -432,7 +516,8 @@ public sealed class PrintService
         int slipCount,
         Printer? printer,
         int cols,
-        long operatorId)
+        long operatorId,
+        string printMode)
     {
         var ticket = new PrintTicket
         {
@@ -445,7 +530,7 @@ public sealed class PrintService
             // 张数 = 纸的张数（一道菜一张），不是明细行数
             ItemCount = slipCount,
             ItemsJson = JsonSerializer.Serialize(rowIds),
-            PrintMode = TicketPrintMode.Manual,
+            PrintMode = printMode,
             Status = TicketStatusPending,
             OperatorId = operatorId,
             CreatedAt = AppTime.ToDbText(_now())

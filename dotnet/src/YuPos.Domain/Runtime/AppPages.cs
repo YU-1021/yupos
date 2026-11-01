@@ -28,7 +28,6 @@ public static class AppPages
     public const string Dashboard = "dashboard";
     public const string Home = "home";
     public const string Ordering = "ordering";
-    public const string OrderDetail = "order-detail";
     public const string Cashier = "cashier";
     public const string Orders = "orders";
     public const string Menu = "menu";
@@ -61,9 +60,12 @@ public static class AppPages
         new(Printers, "打印机设置", "⎙", true),
         new(Settings, "系统设置", "⚙", true),
 
-        // 隐藏页：从主页 / 订单列表带着上下文点进来
-        new(Ordering, "点菜明细", "✎", false),
-        new(OrderDetail, "订单详情", string.Empty, false)
+        // 隐藏页：从主页带着上下文点进来
+        //
+        // 曾经还有一个「订单详情」隐藏页，但订单管理页已经把明细内嵌了，
+        // 那个页面**没有任何地方导航得到**（死页）。已删除 ——
+        // 留着一个点不到的页面只会让人以为哪里点漏了。
+        new(Ordering, "点菜明细", "✎", false)
     ];
 
     /// <summary>出现在左侧导航里的页面</summary>

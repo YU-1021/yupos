@@ -163,15 +163,29 @@ public sealed class OrderService
     /// 页码从 1 开始（界面上也显示"第 1 页"）；超出范围时<b>夹到最后一页</b>而不是返回空，
     /// 这样"查到最后一页、删掉几条再点下一页"不会突然变成一片空白。
     /// </para>
+    /// <para>
+    /// <b>两个边界条件在这里兜，不指望每个调用方自己管</b>：
+    /// </para>
+    /// <list type="bullet">
+    ///   <item><b>起止日期反了 → 自动对调</b>。静默返回空最坑：
+    ///     人会以为"这天真的一单都没有"。对调之后总能给出他真正想看的那一段。</item>
+    ///   <item><b>状态传了不认识的值 → 明确报错</b>。返回空同样会被误读成"没有单"；
+    ///     而这其实是程序写错了，应该当场说出来。</item>
+    /// </list>
     /// </remarks>
     public OrderQueryResult Query(OrderQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
 
         var pageSize = Math.Clamp(query.PageSize, 1, 500);
-        var from = query.From.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var to = query.To.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var status = string.IsNullOrWhiteSpace(query.Status) ? null : query.Status;
+
+        // 起止反了就对调：让人先看到结果，比返回空、比报错都友好
+        var fromDate = query.From <= query.To ? query.From : query.To;
+        var toDate = query.From <= query.To ? query.To : query.From;
+
+        var from = fromDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var to = toDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var status = NormalizeStatus(query.Status);
 
         var totals = _repos.Orders.Totals(from, to, status, query.Keyword);
 
@@ -187,6 +201,33 @@ public sealed class OrderService
             offset: (page - 1) * pageSize);
 
         return new OrderQueryResult(rows, totals, page, pageSize);
+    }
+
+    /// <summary>
+    /// 把状态参数收敛成"要过滤的值"或 null（不过滤）。
+    /// </summary>
+    /// <remarks>
+    /// 空串与 <c>ALL</c> 都表示不限（界面上"不限"就是这两种之一）。
+    /// <b>其他不认识的取值直接报错</b>：静默当成空结果会让人以为"这天没有单"，
+    /// 而这其实是程序把状态值写错了 —— 那种错必须当场暴露，不能装成正常。
+    /// </remarks>
+    private static string? NormalizeStatus(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status) ||
+            string.Equals(status, "ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var known = status is OrderStatus.Pending
+            or OrderStatus.Paid
+            or OrderStatus.Making
+            or OrderStatus.Done
+            or OrderStatus.Cancelled;
+
+        return known
+            ? status
+            : throw new DomainValidationException($"没有「{status}」这种订单状态，请检查查询条件");
     }
 
     // ─────────────────────────── 加菜 ───────────────────────────
