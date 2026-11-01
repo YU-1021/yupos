@@ -114,7 +114,10 @@ public class CashierMapTests : IDisposable
             var cart = new DraftCart();
             cart.SetTable("6");
             cart.AddDish(hot, categoryName: "热菜", qty: 3);
-            cart.AddDish(hot, categoryName: "热菜", remark: "少辣", qty: 1);
+
+            // 同一样菜只有一行：再点一次是数量加一，备注写在这一行上
+            var line = cart.AddDish(hot, categoryName: "热菜");
+            cart.SetLineRemark(line.LineId, "一份少辣一份免葱");
 
             var order = services.Orders.CreateOrder(cart, services.Session.RequireOperatorId());
 
@@ -132,25 +135,18 @@ public class CashierMapTests : IDisposable
             var lines = (ItemsControl)page.FindName("LineList")!;
             var rows = lines.Items.Cast<object>().ToArray();
 
-            // 同菜同备注合并 → 两行；备注不同的那行单独在
-            Assert.Equal(2, rows.Length);
+            // 同一样菜只有一行（数量 4），备注一条
+            var row = Assert.Single(rows);
 
-            var byName = rows.Select(r => new
-            {
-                Name = r.GetType().GetProperty("DishName")!.GetValue(r) as string,
-                Qty = (long)r.GetType().GetProperty("Qty")!.GetValue(r)!,
-                Options = ((System.Collections.IEnumerable)r.GetType().GetProperty("VoidOptions")!.GetValue(r)!)
-                    .Cast<long>().ToArray()
-            }).ToArray();
+            Assert.Equal(hot.Name, row.GetType().GetProperty("DishName")!.GetValue(row) as string);
+            Assert.Equal(4L, (long)row.GetType().GetProperty("Qty")!.GetValue(row)!);
+            Assert.Equal("一份少辣一份免葱", row.GetType().GetProperty("Remark")!.GetValue(row) as string);
 
-            var three = byName.Single(r => r.Qty == 3);
-            var one = byName.Single(r => r.Qty == 1);
+            // 退菜数量下拉覆盖 1..这一行的数量
+            var options = ((System.Collections.IEnumerable)row.GetType().GetProperty("VoidOptions")!.GetValue(row)!)
+                .Cast<long>().ToArray();
 
-            Assert.All(byName, r => Assert.Equal(hot.Name, r.Name));
-
-            // 退菜数量下拉：3 份的行能选 1/2/3，1 份的行只选 1
-            Assert.Equal([1L, 2L, 3L], three.Options);
-            Assert.Equal([1L], one.Options);
+            Assert.Equal([1L, 2L, 3L, 4L], options);
         });
     }
 

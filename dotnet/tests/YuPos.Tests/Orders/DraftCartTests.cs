@@ -81,7 +81,7 @@ public class DraftCartTests
 
     /// <summary>备注不同是两道做法，不能合并。</summary>
     [Fact]
-    public void 同菜不同备注不合并()
+    public void 同菜不同备注也合并成一行()
     {
         var cart = new DraftCart();
         var dish = MakeDish(1, "小炒肉", 2800);
@@ -90,11 +90,30 @@ public class DraftCartTests
         cart.AddDish(dish, remark: "不要辣");
         cart.AddDish(dish);
 
-        Assert.Equal(3, cart.Lines.Count);
+        Assert.Single(cart.Lines);
+        Assert.Equal(3, cart.Lines[0].Qty);
         Assert.Equal(2800 * 3, cart.TotalCent);
+
+        // **已有备注不被后续点击覆盖**：写好的要求不能被悄悄抹掉
+        Assert.Equal("少辣", cart.Lines[0].Remark);
     }
 
-    /// <summary>备注两侧空白会被去掉后再比对，所以"少辣"与"  少辣  "算同一种做法。</summary>
+    /// <summary>原来没有备注时，合并进来带的备注会填上。</summary>
+    [Fact]
+    public void 合并时原来没有备注就填上()
+    {
+        var cart = new DraftCart();
+        var dish = MakeDish(1, "小炒肉", 2800);
+
+        cart.AddDish(dish);
+        cart.AddDish(dish, remark: "少辣");
+
+        Assert.Single(cart.Lines);
+        Assert.Equal(2, cart.Lines[0].Qty);
+        Assert.Equal("少辣", cart.Lines[0].Remark);
+    }
+
+    /// <summary>备注两侧空白会被去掉后存下来（存进库的是干净文本）。</summary>
     [Fact]
     public void 备注两侧空白被去掉后仍算同一种做法()
     {
@@ -370,7 +389,7 @@ public class DraftCartTests
         var cart = new DraftCart();
         var dish = MakeDish(1, "小炒肉", 2800);
         var a = cart.AddDish(dish, remark: "少辣");
-        var b = cart.AddDish(dish, remark: "不要辣");
+        var b = cart.AddDish(MakeDish(2, "米饭", 300));
 
         Assert.NotEqual(a.LineId, b.LineId);
         Assert.Equal(2, cart.Lines.Select(l => l.LineId).Distinct().Count());

@@ -130,14 +130,15 @@ public sealed class DraftCart
     /// </param>
     /// <remarks>
     /// <para>
-    /// <b>同菜同备注合并成一行、数量累加</b>（用户 2026-11-01 定稿）：
-    /// 点两次同一样菜就是那一行的数量变 2，收银台最常见的动作是"这个再来一份"，
-    /// 每次点都新起一行会让核对变成数行数。
+    /// <b>同一样菜合并成一行、数量累加，备注只有一份</b>（用户 2026-11-01 定稿）：
+    /// 点两次同一样菜就是那一行的数量变 2；**备注不参与合并判断** ——
+    /// 一份少辣一份免葱这类要求，由店家在<b>那一条备注里写清楚</b>
+    /// （比如"一份少辣一份免葱"），而不是让程序拆成两行两张纸。
     /// </para>
     /// <para>
-    /// <b>但备注不同就各占一行</b>：那是两道做法（一份少辣、一份免葱），
-    /// 合并成"x2份"之后"哪一份少辣"这条信息就没了 ——
-    /// 厨房单也按（菜名 + 备注）分组，正是为了不把这两种做法混成一张纸。
+    /// 合并时<b>不覆盖已有备注</b>：已经写好的要求不能被后续一次点击悄悄抹掉。
+    /// 只有这一行还没有备注、而这次带进来了备注时才填上。
+    /// 要改备注请用点菜页的「备注」按钮。
     /// </para>
     /// </remarks>
     public CartLine AddDish(Dish dish, long qty = 1, string? remark = null, string? categoryName = null)
@@ -152,15 +153,19 @@ public sealed class DraftCart
 
         var normalizedRemark = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim();
 
-        // 合并键是（菜品 + 备注）：同菜同备注才累加，备注不同视为两道做法
-        var existing = _lines.FirstOrDefault(l =>
-            !l.IsCustom &&
-            l.DishId == dish.Id &&
-            string.Equals(l.Remark, normalizedRemark, StringComparison.Ordinal));
+        // 合并键只有菜品：同一样菜永远是一行
+        var existing = _lines.FirstOrDefault(l => !l.IsCustom && l.DishId == dish.Id);
 
         if (existing is not null)
         {
             existing.Qty += qty;
+
+            // 已有备注不动；原来没有才填
+            if (existing.Remark is null && normalizedRemark is not null)
+            {
+                existing.Remark = normalizedRemark;
+            }
+
             return existing;
         }
 

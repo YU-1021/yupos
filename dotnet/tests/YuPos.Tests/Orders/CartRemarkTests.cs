@@ -71,27 +71,19 @@ public class CartRemarkTests
         Assert.Equal("免葱", cart.Lines[0].Remark);
     }
 
-    /// <summary>
-    /// 改完备注**不与其他行合并**，哪怕改成与另一行一模一样。
-    /// </summary>
-    /// <remarks>
-    /// 合并会让人"刚改的那行不见了"，收银台上这是惊吓不是便利。
-    /// 明细本来就是逐行落库的，两行不影响账。
-    /// </remarks>
+    /// <summary>改备注只改那一行，不影响数量。</summary>
     [Fact]
-    public void 改完备注不合并到同菜同备注的另一行()
+    public void 改备注只改那一行且不动数量()
     {
         var cart = new DraftCart();
-        var first = cart.AddDish(Dish(), qty: 1, remark: "少辣", categoryName: "热菜");
-        var second = cart.AddDish(Dish(), qty: 2, categoryName: "热菜");
+        var line = cart.AddDish(Dish(), qty: 2, categoryName: "热菜");
 
-        // 把第二行的备注改成与第一行相同
-        cart.SetLineRemark(second.LineId, "少辣");
+        Assert.Null(line.Remark);
 
-        Assert.Equal(2, cart.Lines.Count);
-        Assert.Equal(3, cart.TotalQty);
-        Assert.Contains(cart.Lines, l => l.LineId == first.LineId);
-        Assert.Contains(cart.Lines, l => l.LineId == second.LineId);
+        cart.SetLineRemark(line.LineId, "一份少辣一份免葱");
+
+        Assert.Equal("一份少辣一份免葱", cart.Lines[0].Remark);
+        Assert.Equal(2, cart.Lines[0].Qty);
     }
 
     [Fact]
@@ -102,20 +94,25 @@ public class CartRemarkTests
         Assert.Throws<YuPos.Domain.DomainNotFoundException>(() => cart.SetLineRemark(999, "少辣"));
     }
 
-    /// <summary>备注是菜品级的，清掉备注后同菜的另一份仍能单独存在。</summary>
+    /// <summary>
+    /// 备注是**一道菜一条**（同一样菜只有一行）。
+    /// </summary>
+    /// <remarks>
+    /// 一份少辣一份免葱这类要求由店家在那一条备注里写清楚，程序不拆行 ——
+    /// 拆行会连带拆纸，厨房收到一堆"同一样菜"的纸反而更容易做错。
+    /// </remarks>
     [Fact]
-    public void 清除备注后仍算独立的一行()
+    public void 同一样菜只有一条备注()
     {
         var cart = new DraftCart();
-        var a = cart.AddDish(Dish(), qty: 1, remark: "少辣", categoryName: "热菜");
-        var b = cart.AddDish(Dish(), qty: 1, remark: "免葱", categoryName: "热菜");
+        var line = cart.AddDish(Dish(), qty: 1, remark: "少辣", categoryName: "热菜");
 
-        Assert.Equal(2, cart.Lines.Count);
+        // 再点一次同一样菜：合并到同一行，备注不动
+        cart.AddDish(Dish(), qty: 1, categoryName: "热菜");
 
-        cart.SetLineRemark(b.LineId, null);
-
-        Assert.Equal(2, cart.Lines.Count);
-        Assert.Null(cart.Lines.First(l => l.LineId == b.LineId).Remark);
-        Assert.Equal("少辣", cart.Lines.First(l => l.LineId == a.LineId).Remark);
+        Assert.Single(cart.Lines);
+        Assert.Equal(2, cart.Lines[0].Qty);
+        Assert.Equal("少辣", cart.Lines[0].Remark);
+        Assert.Equal(line.LineId, cart.Lines[0].LineId);
     }
 }

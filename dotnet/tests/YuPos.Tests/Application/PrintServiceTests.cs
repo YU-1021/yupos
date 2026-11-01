@@ -291,34 +291,32 @@ public class PrintServiceTests : IDisposable
     /// 但备注不同必须分成两张 —— 合并成"x3份"之后厨师不知道该给哪一份少辣。
     /// </remarks>
     [Fact]
-    public void 同菜同备注合并成一张而不同备注分成两张()
+    public void 同样菜只有一张纸且备注只有一份()
     {
         var cart = new Domain.Orders.DraftCart();
         cart.SetTable("6");
         cart.SetPeopleCount(2);
 
-        // 同一道菜、备注不同 → 购物车不会合并，会留成两行
-        cart.AddDish(_db.Dish("小炒肉"), qty: 1, categoryName: "热菜", remark: "少辣");
-        cart.AddDish(_db.Dish("小炒肉"), qty: 2, categoryName: "热菜", remark: "免葱");
+        // 同一道菜点两次：一张单里只有一行、一条备注
+        var line = cart.AddDish(_db.Dish("小炒肉"), qty: 1, categoryName: "热菜");
+        cart.AddDish(_db.Dish("小炒肉"), qty: 2, categoryName: "热菜");
+        cart.SetLineRemark(line.LineId, "一份少辣一份免葱");
+
         var order = _db.Orders.CreateOrder(cart, _db.OperatorId);
 
-        Assert.Equal(2, _db.Orders.GetDetail(order.Id)!.Lines.Normal.Count);
+        // 购物车合并成一行，数量 3
+        Assert.Equal(3, _db.Orders.GetDetail(order.Id)!.Lines.Normal.Sum(l => l.EffectiveQty));
 
         var outcome = CreateService().SendKitchen(order.Id, _db.OperatorId);
 
-        // 两道做法 → 两张纸
+        // 一张纸，写着 x3份 + 那一条备注
         var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
-        Assert.Equal(2, ticket.ItemCount);
+        Assert.Equal(1, ticket.ItemCount);
 
         var content = KitchenText();
 
-        // 各自的数量写在自己的纸上
-        Assert.Contains("小炒肉  x1份", content, StringComparison.Ordinal);
-        Assert.Contains("小炒肉  x2份", content, StringComparison.Ordinal);
-
-        // **各自的备注在自己的纸上** —— 备注必须参与分组键，理由就是这个
-        Assert.Contains("※ 少辣", content, StringComparison.Ordinal);
-        Assert.Contains("※ 免葱", content, StringComparison.Ordinal);
+        Assert.Contains("小炒肉  x3份", content, StringComparison.Ordinal);
+        Assert.Contains("※ 一份少辣一份免葱", content, StringComparison.Ordinal);
     }
 
     /// <summary>同菜同备注点两次 → 合并成一张 x2份，不拆两张。</summary>

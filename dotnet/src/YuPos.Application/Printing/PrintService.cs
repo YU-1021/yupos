@@ -177,18 +177,18 @@ public sealed class PrintService
     }
 
     /// <summary>
-    /// 把出单计划摊成**一道菜一张纸**（同菜同备注的份数合成一行）。
+    /// 把出单计划摊成**一道菜一张纸**（同一样菜的数量合成一行）。
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>分组键是（标题 + 菜名 + 备注）</b>（用户 2026-11-01 定稿）：
+    /// <b>分组键是（标题 + 菜名），备注不参与</b>（用户 2026-11-01 定稿）：
     /// </para>
     /// <list type="bullet">
-    ///   <item><b>同菜同备注合并</b>：点两次小炒肉合成一张 <c>x2份</c>，
-    ///     不拆成两张 —— 一道菜做一次，拆开反而让人以为要做两次；</item>
-    ///   <item><b>备注不同分成两张</b>：一份少辣、一份免葱合并成"x2份"之后，
-    ///     厨师就不知道该给哪一份少辣了。**备注必须参与分组键**，
-    ///     这正是当初产生歧义的根因；</item>
+    ///   <item><b>同一样菜一张纸</b>：点两次小炒肉合成一张 <c>x2份</c> ——
+    ///     一道菜做一次，拆开反而让人以为要做两次；</item>
+    ///   <item><b>备注只有一份</b>：一份少辣一份免葱这类要求，
+    ///     由店家在那一条备注里写清楚（"一份少辣一份免葱"），
+    ///     程序不拆行也不拆纸；</item>
     ///   <item><b>首菜单与加菜单分开</b>：小炒肉已出过首菜单、后来又加一份，
     ///     加菜单那张是"再做一份"的指令；合成 x3 会让
     ///     "首单那份是否已做完"变得说不清。</item>
@@ -204,18 +204,23 @@ public sealed class PrintService
         var table = TableNumber.Display(detail.Order.TableNo);
         var slips = new List<KitchenSlip>(plan.Normal.Count + plan.Additions.Count);
 
-        // （标题 + 菜名 + 备注）→ 已合并到 slips 的第几张
+        // （标题 + 菜名）→ 已合并到 slips 的第几张
         var mergedAt = new Dictionary<string, int>(StringComparer.Ordinal);
 
         void Merge(string kind, OrderLine line)
         {
             var qty = Math.Max(1, line.EffectiveQty);
-            var key = $"{kind}\u0000{line.DishName}\u0000{line.Remark}";
+            var key = $"{kind}\u0000{line.DishName}";
 
             if (mergedAt.TryGetValue(key, out var at))
             {
                 var existing = slips[at];
-                slips[at] = existing with { Qty = existing.Qty + qty };
+                slips[at] = existing with
+                {
+                    Qty = existing.Qty + qty,
+                    // 合并进来的行若带备注而原来没有，补上；已有备注不覆盖
+                    Remark = string.IsNullOrWhiteSpace(existing.Remark) ? line.Remark : existing.Remark
+                };
                 return;
             }
 
@@ -341,7 +346,7 @@ public sealed class PrintService
 
         var table = TableNumber.Display(detail.Order.TableNo);
 
-        // 与原单同样的规矩：按（标题 + 菜名 + 备注）合并，同菜同备注的数量合成一行
+        // 与原单同样的规矩：按（标题 + 菜名）合并，同一样菜的数量合成一行
         var slips = new List<KitchenSlip>();
         var mergedAt = new Dictionary<string, int>(StringComparer.Ordinal);
 
@@ -349,11 +354,15 @@ public sealed class PrintService
         {
             var kind = KitchenSlipKind.Of(l.ChangeType);
             var qty = Math.Max(1, l.ChangeType == ItemChangeType.Void ? l.Item.ChangeQty : l.EffectiveQty);
-            var key = $"{kind}\u0000{l.DishName}\u0000{l.Remark}";
+            var key = $"{kind}\u0000{l.DishName}";
 
             if (mergedAt.TryGetValue(key, out var at))
             {
-                slips[at] = slips[at] with { Qty = slips[at].Qty + qty };
+                slips[at] = slips[at] with
+                {
+                    Qty = slips[at].Qty + qty,
+                    Remark = string.IsNullOrWhiteSpace(slips[at].Remark) ? l.Remark : slips[at].Remark
+                };
                 continue;
             }
 
