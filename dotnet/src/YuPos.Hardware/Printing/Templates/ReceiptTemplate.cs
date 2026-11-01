@@ -141,8 +141,16 @@ public static class ReceiptTemplate
         // ── 合计与实收 ──
         lines.Add(TextLayout.TwoCols("金额合计", Money.ToYuanWithSymbol(totalCent), cols));
 
-        // 实收：正常等于应收；折扣或部分收款时才是别的数，两者都印出来最清楚
+        // 实收：正常等于应收；有优惠或部分收款时才是别的数，两者都印出来最清楚
         var paidCent = data.PaidCent > 0 ? data.PaidCent : totalCent;
+
+        // **优惠多少用小字夹在两行之间**（用户 2026-11-01 要求）：
+        // 顾客一眼看到"应收多少、实收多少、让了多少"，不用自己算减法。
+        if (paidCent < totalCent)
+        {
+            lines.Add(TextLayout.DiscountLine(totalCent - paidCent, cols));
+        }
+
         lines.Add(TextLayout.TwoCols("实收金额", Money.ToYuanWithSymbol(paidCent), cols));
 
         if (!string.IsNullOrWhiteSpace(data.Footer))
@@ -183,6 +191,13 @@ public static class ReceiptTemplate
         for (var i = 0; i < lines.Length; i++)
         {
             var line = lines[i].TrimEnd();
+
+            // 优惠那行印小字（字体 B）：它是解释性信息，不该和金额抢注意力
+            if (line.TrimStart().StartsWith(TextLayout.DiscountPrefix, StringComparison.Ordinal))
+            {
+                builder.Small(line);
+                continue;
+            }
 
             // 只放大"店铺名称"一行会被 58mm 挤掉，所以整张小票统一正常字号：
             // 靠加粗 + 居中体现层级，不靠字号

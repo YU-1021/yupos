@@ -70,6 +70,16 @@ public static class EscPosCommands
     public static byte[] Bold(bool on) => [ESC, 0x45, on ? (byte)1 : (byte)0];
 
     /// <summary>
+    /// 字体开关：<c>ESC M n</c>（0 = 字体 A，1 = 字体 B）。
+    /// </summary>
+    /// <remarks>
+    /// <b>这是唯一能把字印小的办法</b>：<c>GS !</c> 只能放大不能缩小，
+    /// 而字体 B 在多数热敏机上是更窄更小的字符集。
+    /// 58mm 纸上要"小字标注"（比如优惠了多少）只能靠它。
+    /// </remarks>
+    public static byte[] FontB(bool on) => [ESC, 0x4d, on ? (byte)1 : (byte)0];
+
+    /// <summary>
     /// Code128 条码（Function2 格式）。
     /// </summary>
     /// <remarks>

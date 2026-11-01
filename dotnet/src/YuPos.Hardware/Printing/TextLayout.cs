@@ -1,3 +1,5 @@
+using YuPos.Domain;
+
 namespace YuPos.Hardware.Printing;
 
 /// <summary>
@@ -162,6 +164,24 @@ public static class TextLayout
             + PadLeft(qty, qtyWidth)
             + PadLeft(amount, amountWidth);
     }
+    /// <summary>
+    /// 优惠标注的固定前缀。
+    /// </summary>
+    /// <remarks>
+    /// 单独抽成常量是因为小票的<b>文本渲染</b>与<b>字节流转小字</b>要靠它对齐：
+    /// 字节流那边逐行判断"这行是不是优惠标注"，靠前缀比靠位置可靠。
+    /// </remarks>
+    public const string DiscountPrefix = "（优惠";
+
+    /// <summary>
+    /// 优惠标注一行：<c>（优惠 -￥13.00）</c>，右对齐贴在两行金额之间。
+    /// </summary>
+    /// <remarks>
+    /// 顾客一眼看到"应收多少、实收多少、让了多少"，不用自己算减法。
+    /// </remarks>
+    public static string DiscountLine(long discountCent, int width) =>
+        PadLeft($"{DiscountPrefix} -{Money.ToYuanWithSymbol(discountCent)}）", width);
+
     /// <summary>重复字符成一行分隔线</summary>
     /// <summary>
     /// 截断并加省略号（列宽不足时用）。

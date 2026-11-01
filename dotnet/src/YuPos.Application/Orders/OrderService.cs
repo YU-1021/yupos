@@ -447,11 +447,14 @@ public sealed class OrderService
     /// </summary>
     /// <param name="orderId">订单</param>
     /// <param name="operatorId">收款人</param>
+    /// <param name="paidCent">
+    /// 实收金额；留空为按应收金额收。填了较小的数就是**给了优惠**。
+    /// </param>
     /// <remarks>
     /// 只处理现金；微信付款码走收款编排（P6），成功后调用
     /// <see cref="MarkPaid"/>，这条路径是共用的。
     /// </remarks>
-    public Order CheckoutCash(long orderId, long operatorId)
+    public Order CheckoutCash(long orderId, long operatorId, long? paidCent = null)
     {
         var detail = RequireDetail(orderId);
 
@@ -460,12 +463,31 @@ public sealed class OrderService
             throw new DomainValidationException("订单金额为 0，无法结算");
         }
 
+        // 优惠：实收可以少于应收，但不能为 0 或负数，也不能多于应收。
+        //
+        // **多收的不是优惠，是找零**：顾客给 100 收 88 的单，实收该记 88
+        // （多出来的 12 会找回去）。把 100 记成实收会把营业额抬高，对账时怎么都对不上 ——
+        // 所以这里直接拦住并说清楚该填多少。
+        var paid = paidCent ?? detail.Order.TotalCent;
+
+        if (paid <= 0)
+        {
+            throw new DomainValidationException("实收金额必须大于 0");
+        }
+
+        if (paid > detail.Order.TotalCent)
+        {
+            throw new DomainValidationException(
+                $"实收 {Money.ToYuanWithSymbol(paid)} 大于应收 {Money.ToYuanWithSymbol(detail.Order.TotalCent)}；"
+                + "多出来的是找零，实收请填应收金额");
+        }
+
         var now = _now();
         var paidAt = AppTime.ToDbText(now);
 
         using var transaction = _connection.BeginTransaction();
 
-        var order = MarkPaid(orderId, PaymentMethod.Cash, detail.Order.TotalCent, operatorId, paidAt);
+        var order = MarkPaid(orderId, PaymentMethod.Cash, paid, operatorId, paidAt);
 
         // pay_no 是 NOT NULL + UNIQUE 的本地支付流水号。
         // 早先漏写它 → 第二次收款就撞唯一约束（SQLite Error 19），
@@ -479,7 +501,8 @@ public sealed class OrderService
             OrderId = orderId,
             PayNo = payNo,
             Method = PaymentMethod.Cash,
-            AmountCent = detail.Order.TotalCent,
+            // 流水记**实收**：这才是真正进抽屉的钱，汇总与对账都靠它
+            AmountCent = paid,
             Status = PayStatus.Success,
             OperatorId = operatorId,
             ConfirmedBy = operatorId,

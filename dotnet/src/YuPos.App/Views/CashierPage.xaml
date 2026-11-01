@@ -145,6 +145,29 @@
                             Margin="0,2,0,0"
                             Style="{StaticResource Caption}" />
 
+                        <!--
+                            优惠：填了比应收小的数就是让了价；留空 = 按应收全额收。
+                            顺手把"让了多少"算给收银员看，免得口算出错。
+                        -->
+                        <DockPanel Margin="0,8,0,0">
+                            <TextBlock
+                                DockPanel.Dock="Left"
+                                VerticalAlignment="Center"
+                                Text="实收金额" />
+                            <TextBlock
+                                x:Name="DiscountText"
+                                Margin="10,0,0,0"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource Muted}" />
+                            <TextBox
+                                x:Name="PaidBox"
+                                MinWidth="110"
+                                Margin="10,0,0,0"
+                                VerticalAlignment="Center"
+                                TextChanged="OnPaidChanged"
+                                ToolTip="留空 = 按应收全额收；填比应收小的数就是给优惠" />
+                        </DockPanel>
+
                         <UniformGrid Margin="0,8,0,0" Columns="2">
                             <Button
                                 Margin="0,0,4,0"

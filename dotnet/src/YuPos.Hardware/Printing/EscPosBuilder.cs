@@ -89,6 +89,29 @@ public sealed class EscPosBuilder
     /// <summary>分隔线</summary>
     public EscPosBuilder Divider(char ch = '-') => Text(TextLayout.Divider(Cols, ch));
 
+    /// <summary>
+    /// 小字一行（字体 B）。
+    /// </summary>
+    /// <remarks>
+    /// <c>GS !</c> 只能放大不能缩小，所以"小字"只能切到字体 B
+    /// （多数热敏机上它更窄更小）。打完立刻切回字体 A ——
+    /// 忘了切回去的话，后面所有行都会变成小字，而那种错在纸上很难一眼看出。
+    /// </remarks>
+    public EscPosBuilder Small(string? text, TextAlign align = TextAlign.Left)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return this;
+        }
+
+        _nodes.Add(EscPosCommands.FontB(true));
+        _nodes.Add(EscPosCommands.Align(align));
+        _nodes.Add(Gb18030.Instance.GetBytes(text + "\n"));
+        _nodes.Add(EscPosCommands.FontB(false));
+
+        return this;
+    }
+
     /// <summary>走纸</summary>
     public EscPosBuilder Blank(int lines = 1)
     {

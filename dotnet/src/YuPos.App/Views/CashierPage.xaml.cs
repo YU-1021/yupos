@@ -232,10 +232,28 @@ public partial class CashierPage : UserControl
             return;
         }
 
-        var amount = TotalText.Text;
+        // 实收留空 = 全额；填了较小的数 = 给了优惠
+        long? paidCent = null;
+
+        if (!string.IsNullOrWhiteSpace(PaidBox.Text))
+        {
+            if (!Money.TryParseYuan(PaidBox.Text, out var parsed))
+            {
+                ShowMessage("实收金额填写有误 —— 请填数字（例如 88 或 88.50）", isError: true);
+                return;
+            }
+
+            paidCent = parsed;
+        }
+
+        var pay = paidCent ?? _selected.TotalCent;
+        var discount = _selected.TotalCent - pay;
+
+        var amountText = Money.ToYuanWithSymbol(pay)
+            + (discount > 0 ? $"（应收 {Money.ToYuanWithSymbol(_selected.TotalCent)}，优惠 {Money.ToYuanWithSymbol(discount)}）" : string.Empty);
 
         if (MessageBox.Show(
-                $"确认收到现金 {amount}？\n\n订单 {_selected.OrderNo}　{TableNumber.Display(_selected.TableNo)}",
+                $"确认收到现金 {amountText}？\n\n订单 {_selected.OrderNo}　{TableNumber.Display(_selected.TableNo)}",
                 "现金收款",
                 MessageBoxButton.OKCancel,
                 MessageBoxImage.Question) != MessageBoxResult.OK)
@@ -246,12 +264,14 @@ public partial class CashierPage : UserControl
         try
         {
             var orderId = _selected.Id;
-            var paid = _services.Orders.CheckoutCash(orderId, RequireOperator());
+            var paid = _services.Orders.CheckoutCash(orderId, RequireOperator(), paidCent);
 
             // 收款成功后自动出小票：少点一次，也避免"忘了打小票"
             var printed = TryPrintReceipt(orderId);
 
+            PaidBox.Clear();
             ReloadPending();
+
             ShowMessage(
                 $"已收款 {Money.ToYuanWithSymbol(paid.PaidCent)}（{paid.OrderNo}）{printed}",
                 isError: false);
@@ -260,6 +280,43 @@ public partial class CashierPage : UserControl
         {
             ShowMessage($"收款失败：{ex.Message}", isError: true);
         }
+    }
+
+    /// <summary>
+    /// 实收金额一变就重算"让了多少"，让收银员随时看得见差价。
+    /// </summary>
+    /// <remarks>
+    /// 只做提示、不做拦截：填错了要等到点收款才报错，
+    /// 因为在输入过程中不断弹错误会很烦（还没输完就说不对）。
+    /// </remarks>
+    private void OnPaidChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_selected is null)
+        {
+            DiscountText.Text = string.Empty;
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(PaidBox.Text))
+        {
+            DiscountText.Text = "（留空 = 全额）";
+            return;
+        }
+
+        if (!Money.TryParseYuan(PaidBox.Text, out var parsed))
+        {
+            DiscountText.Text = "（金额格式不对）";
+            return;
+        }
+
+        var discount = _selected.TotalCent - parsed;
+
+        DiscountText.Text = discount switch
+        {
+            > 0 => $"优惠 {Money.ToYuanWithSymbol(discount)}",
+            0 => "无优惠",
+            _ => $"超出 {Money.ToYuanWithSymbol(-discount)}（多收的是找零）"
+        };
     }
 
     private string TryPrintReceipt(long orderId)
