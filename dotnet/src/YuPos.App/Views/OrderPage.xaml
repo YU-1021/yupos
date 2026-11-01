@@ -181,7 +181,11 @@
                     Margin="8,8,8,0"
                     Header="已点菜品"
                     Visibility="Collapsed">
-                    <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
+                    <!--
+                        列表高度放宽到 280：160 只装得下三四道菜，
+                        一桌点十道菜就得在很小的框里滚 —— 看不全就容易点重。
+                    -->
+                    <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto">
                         <ItemsControl x:Name="ExistingList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
@@ -191,7 +195,8 @@
                                             FontWeight="Bold"
                                             Text="{Binding Qty}" />
                                         <StackPanel>
-                                            <TextBlock Text="{Binding DishName}" />
+                                            <!--  多份时带圈号（与小票、厨房单一致）  -->
+                                            <TextBlock Text="{Binding DishText}" />
                                             <TextBlock
                                                 Foreground="{StaticResource Muted}"
                                                 Text="{Binding Remark}" />

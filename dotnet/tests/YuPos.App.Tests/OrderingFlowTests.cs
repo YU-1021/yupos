@@ -212,6 +212,45 @@ public class OrderingFlowTests : IDisposable
     }
 
     /// <summary>
+    /// 已点菜品列表里，多份的菜也要带圈号（用户 2026-11-01 要求）。
+    /// </summary>
+    /// <remarks>
+    /// 加菜模式下如果只看到两行"小炒肉"，就不知道哪一份是哪一份 ——
+    /// 编号必须与点菜页的购物车、厨房单一致。
+    /// </remarks>
+    [Fact]
+    public void 已点菜品多份时也带圈号()
+    {
+        PageLoadTests.RunSta(() =>
+        {
+            PageLoadTests.EnsureApplicationResources();
+            using var services = _host.CreateServicesForTest();
+            SignIn(services);
+
+            var dish = services.Repositories.Dishes.All()[0];
+            var cart = new YuPos.Domain.Orders.DraftCart();
+            cart.SetTable("8");
+            cart.AddDish(dish, categoryName: "热菜");
+            cart.AddDish(dish, categoryName: "热菜");
+            var order = services.Orders.CreateOrder(cart, services.Session.RequireOperatorId());
+
+            var page = new OrderPage(services, OrderSession.AddTo(order.Id));
+            page.Measure(new Size(1200, 800));
+            page.Arrange(new Rect(0, 0, 1200, 800));
+            page.UpdateLayout();
+
+            var list = (ItemsControl)page.FindName("ExistingList")!;
+            var texts = list.Items.Cast<object>()
+                .Select(item => item.GetType().GetProperty("DishText")!.GetValue(item) as string ?? string.Empty)
+                .ToArray();
+
+            Assert.Equal(2, texts.Length);
+            Assert.Contains($"{dish.Name} ①", texts);
+            Assert.Contains($"{dish.Name} ②", texts);
+        });
+    }
+
+    /// <summary>
     /// 加菜模式进来（从主页点有客的桌）时，已点菜品应当**立刻**显示出来。
     /// </summary>
     [Fact]

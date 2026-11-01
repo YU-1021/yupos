@@ -132,10 +132,16 @@ public partial class OrderPage : UserControl
             return;
         }
 
-        foreach (var line in detail.Lines.Effective.Where(l => l.EffectiveQty > 0))
+        // 与点菜页、厨房单同一套编号：多份时标 ①②，单份不标
+        var active = detail.Lines.Effective.Where(l => l.EffectiveQty > 0).ToArray();
+        var labels = PortionNumber.Labels([.. active.Select(l => l.DishName)]);
+
+        for (var i = 0; i < active.Length; i++)
         {
+            var line = active[i];
+
             _existing.Add(new ExistingRow(
-                line.DishName,
+                PortionNumber.WithLabel(line.DishName, labels[i]),
                 $"{line.EffectiveQty}{line.Unit}",
                 string.IsNullOrWhiteSpace(line.Remark) ? string.Empty : $"备注：{line.Remark}"));
         }
@@ -487,11 +493,13 @@ public partial class OrderPage : UserControl
     /// <summary>菜品按钮项</summary>
     public sealed record DishView(long Id, string Name, string PriceText, Dish Dish);
 
-    /// <summary>已点菜品的一行（加菜模式只读展示）</summary>
-    /// <param name="DishName">菜名</param>
-    /// <param name="Qty">份数（已带单位，如 <c>2份</c>）</param>
+    /// <summary>
+    /// 已点菜品的一行（加菜模式只读展示）。
+    /// </summary>
+    /// <param name="DishText">菜名 + 圈号（<c>小炒肉 ②</c>；单份时不带圈号）</param>
+    /// <param name="Qty">份数（已带单位，如 <c>1份</c>）</param>
     /// <param name="Remark">备注（没备注时为空串）</param>
-    public sealed record ExistingRow(string DishName, string Qty, string Remark);
+    public sealed record ExistingRow(string DishText, string Qty, string Remark);
 
     /// <summary>
     /// 购物车行（**一行 = 一份**）。
