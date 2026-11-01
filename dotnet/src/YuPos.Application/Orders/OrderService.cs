@@ -515,6 +515,63 @@ public sealed class OrderService
     }
 
     /// <summary>
+    /// 微信付款码收款**已确认收到钱**之后结账。
+    /// </summary>
+    /// <param name="orderId">订单</param>
+    /// <param name="wxTransactionId">微信支付订单号（成功时微信返回，对账要用）</param>
+    /// <param name="operatorId">收款人</param>
+    /// <remarks>
+    /// <para>
+    /// <b>只有确认收到钱才允许调用它</b>（见 <c>PaymentService</c>：
+    /// 下单/查单判定为成功之后才走到这里）。"不确定"一律不得结账 ——
+    /// 那等于白送一份菜。
+    /// </para>
+    /// <para>
+    /// 金额固定按**应收**记：付款码支付的金额由下单时的 <c>total_fee</c> 决定，
+    /// 顾客实际付的就是这个数（优惠要在下单之前用实收金额算好）。
+    /// </para>
+    /// </remarks>
+    public Order CheckoutWechat(long orderId, string? wxTransactionId, long operatorId)
+    {
+        var detail = RequireDetail(orderId);
+
+        if (detail.Order.TotalCent <= 0)
+        {
+            throw new DomainValidationException("订单金额为 0，无法结算");
+        }
+
+        var now = _now();
+        var paidAt = AppTime.ToDbText(now);
+
+        using var transaction = _connection.BeginTransaction();
+
+        var order = MarkPaid(orderId, PaymentMethod.WxMicropay, detail.Order.TotalCent, operatorId, paidAt);
+
+        var payNo = PayNumbers.Next(_now(), candidate =>
+            _repos.PayTransactions.All().Any(t => string.Equals(t.PayNo, candidate, StringComparison.Ordinal)));
+
+        _repos.PayTransactions.Insert(new PayTransaction
+        {
+            OrderId = orderId,
+            PayNo = payNo,
+            Method = PaymentMethod.WxMicropay,
+            TransactionId = wxTransactionId,
+            OutTradeNo = order.OrderNo,
+            TradeType = "MICROPAY",
+            TradeState = "SUCCESS",
+            AmountCent = detail.Order.TotalCent,
+            Status = PayStatus.Success,
+            OperatorId = operatorId,
+            ConfirmedBy = operatorId,
+            CreatedAt = paidAt,
+            FinishedAt = paidAt
+        });
+
+        transaction.Commit();
+        return order;
+    }
+
+    /// <summary>
     /// 把订单标记为已支付（现金与微信共用）。
     /// </summary>
     private Order MarkPaid(long orderId, string payMethod, long amountCent, long operatorId, string paidAt)

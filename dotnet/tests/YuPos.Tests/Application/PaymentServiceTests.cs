@@ -1,0 +1,212 @@
+using YuPos.Application.Payments;
+using YuPos.Domain.Entities;
+
+namespace YuPos.Tests.Application;
+
+/// <summary>
+/// 付款码收款编排（<see cref="PaymentService"/>）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>测的是官方流程规则</b>（微信支付 skill：
+/// <c>流程规则与测试用例/付款码支付-状态不明须查单并撤销</c>）：
+/// 下单出错/没应答 → 查单 → 45 秒内继续查 → 超时撤销 → 撤销没应答再撤一次。
+/// </para>
+/// <para>
+/// <b>两条铁律的测试重点</b>：
+/// </para>
+/// <list type="bullet">
+///   <item>只有明确成功才结账 —— "不确定"绝不能把订单标记成已付款（那等于白送菜）</item>
+///   <item>撤销之后必须再查一次 —— 撤的同时顾客付款成功是真实存在的竞态</item>
+/// </list>
+/// <para>
+/// 等待用注入的 <c>delay</c> 直接跳过，测试不真的睡 45 秒。
+/// </para>
+/// </remarks>
+public class PaymentServiceTests : IDisposable
+{
+    private readonly TempDatabase _db = new();
+    private readonly List<string> _progress = [];
+
+    public PaymentServiceTests() => _db.CreateService();
+
+    public void Dispose() => _db.Dispose();
+
+    /// <summary>造一张金额末位可控的单（场景由单号末位决定）</summary>
+    private Order Open(string tableNo = "6")
+    {
+        var cart = new Domain.Orders.DraftCart();
+        cart.SetTable(tableNo);
+        cart.AddDish(_db.Dish("小炒肉"));
+        cart.AddDish(_db.Dish("米饭"));
+
+        return _db.Orders.CreateOrder(cart, _db.OperatorId);
+    }
+
+    /// <summary>把订单号末位改造成想要的场景（模拟通道按末位出牌）</summary>
+    private void ForceScenario(long orderId, char lastDigit)
+    {
+        var order = _db.Repositories.Orders.GetByKey(orderId)!;
+        order.OrderNo = order.OrderNo[..^1] + lastDigit;
+        _db.Repositories.Orders.Update(order, orderId);
+    }
+
+    private PaymentService Create(IMicropayChannel? channel = null) =>
+        new(
+            _db.Repositories,
+            _db.Orders,
+            channel ?? new MockMicropayChannel(),
+            () => _db.Now,
+            (_, _) => Task.CompletedTask);
+
+    private const string ValidCode = "134567890123456789";
+
+    [Fact]
+    public async Task 下单直接成功就算收到钱()
+    {
+        var order = Open();
+        ForceScenario(order.Id, '0');
+
+        var result = await Create().CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        Assert.Equal(CollectStatus.Paid, result.Status);
+
+        var paid = _db.Orders.GetDetail(order.Id)!.Order;
+        Assert.Equal(OrderStatus.Paid, paid.Status);
+        Assert.Equal(PaymentMethod.WxMicropay, paid.PayMethod);
+
+        // 流水记了微信单号，对账要用
+        var tx = Assert.Single(_db.Repositories.PayTransactions.All());
+        Assert.Equal(PaymentMethod.WxMicropay, tx.Method);
+        Assert.NotNull(tx.TransactionId);
+        Assert.Equal(PayStatus.Success, tx.Status);
+    }
+
+    /// <summary>余额不足是**明确失败**：不能结账，也不要傻等 45 秒。</summary>
+    [Fact]
+    public async Task 明确失败不结账()
+    {
+        var order = Open();
+        ForceScenario(order.Id, '2');
+
+        var result = await Create().CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        Assert.Equal(CollectStatus.Failed, result.Status);
+        Assert.Equal(OrderStatus.Pending, _db.Orders.GetDetail(order.Id)!.Order.Status);
+        Assert.Empty(_db.Repositories.PayTransactions.All());
+    }
+
+    /// <summary>先"支付中"、查单后成功 —— 这是最常见的一条路。</summary>
+    [Fact]
+    public async Task 支付中经查单确认成功()
+    {
+        var order = Open();
+        ForceScenario(order.Id, '1');
+
+        var result = await Create().CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        Assert.Equal(CollectStatus.Paid, result.Status);
+        Assert.Equal(OrderStatus.Paid, _db.Orders.GetDetail(order.Id)!.Order.Status);
+    }
+
+    /// <summary>下单没应答但钱其实收到了 —— 必须靠查单救回来，绝不能当成失败。</summary>
+    [Fact]
+    public async Task 下单超时但查单确认成功()
+    {
+        var order = Open();
+        ForceScenario(order.Id, '5');
+
+        var result = await Create().CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        Assert.Equal(CollectStatus.Paid, result.Status);
+        Assert.Equal(OrderStatus.Paid, _db.Orders.GetDetail(order.Id)!.Order.Status);
+    }
+
+    /// <summary>45 秒都不明确 → 撤销 → 没收到钱，可以换方式重收。</summary>
+    [Fact]
+    public async Task 一直不明确就撤销()
+    {
+        var order = Open();
+        ForceScenario(order.Id, '3');
+
+        var result = await Create().CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        Assert.Equal(CollectStatus.Reversed, result.Status);
+
+        // 撤销之后**没收到钱**：订单必须还是待支付
+        Assert.Equal(OrderStatus.Pending, _db.Orders.GetDetail(order.Id)!.Order.Status);
+        Assert.Empty(_db.Repositories.PayTransactions.All());
+    }
+
+    /// <summary>
+    /// 撤不掉的必须转人工核对 —— 这时**可能其实已经收到钱了**，不能让收银员盲目重收。
+    /// </summary>
+    [Fact]
+    public async Task 撤销无应答转人工核对()
+    {
+        var order = Open();
+        ForceScenario(order.Id, '4');
+
+        var result = await Create().CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        Assert.Equal(CollectStatus.ManualCheck, result.Status);
+        Assert.True(result.NeedsManualCheck);
+        Assert.Equal(OrderStatus.Pending, _db.Orders.GetDetail(order.Id)!.Order.Status);
+    }
+
+    /// <summary>没有商户证书时根本撤不了，直接转人工核对（不要假装撤成功了）。</summary>
+    [Fact]
+    public async Task 没有撤销能力时转人工核对()
+    {
+        var order = Open();
+        ForceScenario(order.Id, '3');
+
+        var result = await Create(new MockMicropayChannel { CanReverse = false })
+            .CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        Assert.Equal(CollectStatus.ManualCheck, result.Status);
+        Assert.Contains("后台", result.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>每次调用都落 <c>pay_log</c>：排障全靠它。</summary>
+    [Fact]
+    public async Task 每次调用都留痕()
+    {
+        var order = Open();
+        ForceScenario(order.Id, '3');
+
+        await Create().CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        var logs = _db.Repositories.PayLogs.All();
+
+        Assert.Contains(logs, l => l.Api == "micropay");
+        Assert.Contains(logs, l => l.Api == "orderquery");
+        Assert.Contains(logs, l => l.Api == "reverse");
+    }
+
+    [Fact]
+    public async Task 付款码格式不对直接拒绝()
+    {
+        var order = Open();
+
+        var result = await Create().CollectAsync(order.Id, "abc", _db.OperatorId);
+
+        Assert.Equal(CollectStatus.Failed, result.Status);
+        Assert.Equal(OrderStatus.Pending, _db.Orders.GetDetail(order.Id)!.Order.Status);
+
+        // 连微信都不该调用
+        Assert.Empty(_db.Repositories.PayLogs.All());
+    }
+
+    [Fact]
+    public async Task 已结账的单不能再收一次()
+    {
+        var order = Open();
+        ForceScenario(order.Id, '0');
+
+        await Create().CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        await Assert.ThrowsAsync<YuPos.Domain.DomainStateException>(
+            () => Create().CollectAsync(order.Id, ValidCode, _db.OperatorId));
+    }
+}
