@@ -46,6 +46,9 @@ public sealed class OrderLine
 
     public long PriceCent => Item.PriceCent;
 
+    /// <summary>单位（份 / 斤 / 瓶）。小票与厨房单上的数量都要带它</summary>
+    public string Unit => string.IsNullOrWhiteSpace(Item.Unit) ? "份" : Item.Unit;
+
     public string? Remark => Item.Remark;
 
     public string ChangeType => Item.ChangeType;

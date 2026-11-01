@@ -4,7 +4,6 @@ using YuPos.Domain.Entities;
 using YuPos.Domain.Orders;
 using YuPos.Domain.Runtime;
 using YuPos.Hardware.Printing;
-using YuPos.Hardware.Printing.Templates;
 
 namespace YuPos.Tests.Application;
 
@@ -151,13 +150,16 @@ public class PrintServiceTests : IDisposable
 
         var outcome = service.SendKitchen(order.Id, _db.OperatorId);
 
-        // 加菜单 + 退菜单各一张
-        Assert.Equal(2, outcome.TicketIds.Count);
-        var types = outcome.TicketIds
-            .Select(id => _db.Repositories.PrintTickets.GetByKey(id)!.TicketType)
-            .OrderBy(t => t, StringComparer.Ordinal)
-            .ToArray();
-        Assert.Equal([ItemChangeType.Add, ItemChangeType.Void], types);
+        // 一次投递 = 一张工单，但纸是"一道菜一张"：加菜 1 张 + 退菜 1 张 = 2 张纸
+        var ticket = _db.Repositories.PrintTickets.GetByKey(Assert.Single(outcome.TicketIds))!;
+        Assert.Equal(2, ticket.ItemCount);
+
+        var content = File.ReadAllText(
+            Directory.GetFiles(_outDir, "*.txt").Last(),
+            System.Text.Encoding.UTF8);
+
+        Assert.Contains("加菜单", content, StringComparison.Ordinal);
+        Assert.Contains("退菜单", content, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -240,82 +242,53 @@ public class PrintServiceTests : IDisposable
             Directory.GetFiles(_outDir, "*.txt").Single(),
             System.Text.Encoding.UTF8);
 
-        Assert.Contains("￥", content, StringComparison.Ordinal);
-        Assert.Contains("应收合计", content, StringComparison.Ordinal);
-        Assert.Contains("现金", content, StringComparison.Ordinal);
+        // 新小票版式：店名 / 消费小票 / 台号…结单时间 / 四列明细 / 合计 / 实收
         Assert.Contains("测试大排档", content, StringComparison.Ordinal);
+        Assert.Contains("消费小票", content, StringComparison.Ordinal);
+        Assert.Contains("台号：", content, StringComparison.Ordinal);
+        Assert.Contains("开台时间：", content, StringComparison.Ordinal);
+        Assert.Contains("结单时间：", content, StringComparison.Ordinal);
+        Assert.Contains("金额合计", content, StringComparison.Ordinal);
+        Assert.Contains("实收金额", content, StringComparison.Ordinal);
+        Assert.Contains("￥", content, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// 重复打小票：只多印一张纸，不改任何业务数据。
+    /// </summary>
+    /// <remarks>
+    /// 新版式里**刻意没有"补打"字样**：小票是给顾客的，
+    /// 印上"补打"只会让顾客疑惑，而"这是第几次打印"库里记着（print_log）。
+    /// </remarks>
     [Fact]
-    public void 补打小票会带补打标记()
+    public void 重复打小票不改业务数据()
     {
         var order = NewOrder();
         _db.Orders.CheckoutCash(order.Id, _db.OperatorId);
         var service = CreateService();
 
-        service.PrintReceipt(order.Id, _db.OperatorId, reprint: true);
+        service.PrintReceipt(order.Id, _db.OperatorId);
+        var before = _db.Orders.GetDetail(order.Id)!;
 
-        var content = File.ReadAllText(
-            Directory.GetFiles(_outDir, "*.txt").Single(),
-            System.Text.Encoding.UTF8);
+        service.PrintReceipt(order.Id, _db.OperatorId);
 
-        Assert.Contains("补打小票", content, StringComparison.Ordinal);
+        var after = _db.Orders.GetDetail(order.Id)!;
+        Assert.Equal(before.Order.TotalCent, after.Order.TotalCent);
+        Assert.Equal(before.Order.PaidCent, after.Order.PaidCent);
+        Assert.Equal(before.Order.Status, after.Order.Status);
+
+        // 两次打印各留一条日志
+        Assert.Equal(2, _db.Repositories.PrintLogs.All().Count);
+
+        var content = File.ReadAllText(Directory.GetFiles(_outDir, "*.txt").Last(), System.Text.Encoding.UTF8);
+        Assert.Contains("消费小票", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("补打", content, StringComparison.Ordinal);
     }
 
     // ─────────────────────────── 出菜单 ───────────────────────────
 
-    [Fact]
-    public void 出菜单不含价格且按分类分组()
-    {
-        var order = NewOrder();
-        var service = CreateService();
 
-        var outcome = service.PrintOrderSlip(order.Id, _db.OperatorId, SlipType.Order);
 
-        Assert.True(outcome.Dispatched);
-        var content = File.ReadAllText(
-            Directory.GetFiles(_outDir, "*.txt").Single(),
-            System.Text.Encoding.UTF8);
-
-        Assert.DoesNotContain("￥", content, StringComparison.Ordinal);
-        Assert.DoesNotMatch(@"\d+\.\d{2}", content);
-        Assert.Contains("【热菜】", content, StringComparison.Ordinal);
-        Assert.Contains("出 菜 单", content, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void 加菜单只列本次新增()
-    {
-        var order = NewOrder();
-        var additions = new DraftCart();
-        additions.AddDish(_db.Dish("米饭"), qty: 2, categoryName: "热菜");
-        _db.Orders.AddDishes(order.Id, additions, _db.OperatorId);
-
-        var service = CreateService();
-        var outcome = service.PrintOrderSlip(order.Id, _db.OperatorId, SlipType.Add);
-
-        Assert.True(outcome.Dispatched);
-        var content = File.ReadAllText(
-            Directory.GetFiles(_outDir, "*.txt").Single(),
-            System.Text.Encoding.UTF8);
-
-        Assert.Contains("加 菜 单", content, StringComparison.Ordinal);
-        Assert.Contains("米饭", content, StringComparison.Ordinal);
-        // 只列本次新增：原单的小炒肉不该出现
-        Assert.DoesNotContain("小炒肉", content, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void 本次没有加菜时明确回绝()
-    {
-        var order = NewOrder();
-        var service = CreateService();
-
-        var outcome = service.PrintOrderSlip(order.Id, _db.OperatorId, SlipType.Add);
-
-        Assert.False(outcome.Dispatched);
-        Assert.Contains("没有加菜", outcome.Message, StringComparison.Ordinal);
-    }
 
     // ─────────────────────────── 补打 ───────────────────────────
 

@@ -198,19 +198,17 @@
                     BorderThickness="0,0,0,1">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <!--
+                                只留「打消费小票」。
+                                「出菜单」与「出单到厨房」已按用户要求删除：
+                                菜单不给客人打（客人不看），
+                                出单到厨房统一在点单页做（那里才知道是新点还是加菜）。
+                            -->
                             <Button
-                                MinWidth="72"
-                                Click="OnPrintSlip"
-                                Content="出菜单" />
-                            <Button
-                                MinWidth="88"
-                                Click="OnSendKitchen"
-                                Content="出单到厨房" />
-                            <Button
-                                MinWidth="72"
+                                MinWidth="96"
                                 Margin="0"
                                 Click="OnPrintReceipt"
-                                Content="打小票" />
+                                Content="打消费小票" />
                         </StackPanel>
                         <TextBlock
                             x:Name="SelectedTitleText"

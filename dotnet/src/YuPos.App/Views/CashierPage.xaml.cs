@@ -6,7 +6,6 @@ using YuPos.App.Services;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
 using YuPos.Domain.Orders;
-using YuPos.Hardware.Printing.Templates;
 
 namespace YuPos.App.Views;
 
@@ -162,17 +161,18 @@ public partial class CashierPage : UserControl
 
     // ─────────────────────── 打印 ───────────────────────
 
-    private void OnPrintSlip(object sender, RoutedEventArgs e) =>
-        RunPrint("出菜单", () => _services.Printing.PrintOrderSlip(
-            RequireOrderId(), RequireOperator(), SlipType.Order));
-
-    private void OnSendKitchen(object sender, RoutedEventArgs e) =>
-        RunPrint("厨房出单", () => _services.Printing.SendKitchen(RequireOrderId(), RequireOperator()));
-
-    private void OnPrintReceipt(object sender, RoutedEventArgs e) =>
-        RunPrint("顾客小票", () => _services.Printing.PrintReceipt(RequireOrderId(), RequireOperator()));
-
-    private void RunPrint(string label, Func<YuPos.Application.Printing.PrintOutcome> action)
+    /// <summary>
+    /// 打消费小票。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 收银页<b>只保留这一个打印功能</b>：出菜单与出单到厨房已删除 ——
+    /// 菜单不给客人打（客人不看），出单到厨房在点单页做
+    /// （那里才知道这一单是"新点的"还是"加菜"，才能打对标题）。
+    /// </para>
+    /// <para>结算后会自动打一次，这个按钮用于漏打或顾客再要一张。</para>
+    /// </remarks>
+    private void OnPrintReceipt(object sender, RoutedEventArgs e)
     {
         if (_selected is null)
         {
@@ -182,12 +182,15 @@ public partial class CashierPage : UserControl
 
         try
         {
-            var outcome = action();
-            ShowMessage($"{label}：{outcome.Message}", isError: !outcome.Dispatched);
+            var outcome = _services.Printing.PrintReceipt(
+                RequireOrderId(),
+                RequireOperator());
+
+            ShowMessage(outcome.Message, isError: !outcome.Dispatched);
         }
         catch (DomainException ex)
         {
-            ShowMessage($"{label}失败：{ex.Message}", isError: true);
+            ShowMessage($"打小票失败：{ex.Message}", isError: true);
         }
     }
 

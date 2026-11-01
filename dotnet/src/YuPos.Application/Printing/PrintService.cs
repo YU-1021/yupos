@@ -11,10 +11,10 @@ using YuPos.Hardware.Printing.Templates;
 namespace YuPos.Application.Printing;
 
 /// <summary>一次打印的结果。</summary>
-/// <param name="JobType">单据类型（receipt / slip / kitchen）</param>
+/// <param name="JobType">单据类型（receipt / kitchen）</param>
 /// <param name="Dispatched">是否有内容被投递</param>
 /// <param name="Message">给收银员看的说明</param>
-/// <param name="TicketIds">新建的工单 id（厨房单才会有）</param>
+/// <param name="TicketIds">新建的工单 id（厨房单才有）</param>
 /// <param name="Files">模拟模式下写出的文件</param>
 public sealed record PrintOutcome(
     string JobType,
@@ -30,27 +30,30 @@ public sealed record PrintOutcome(
 /// <summary>
 /// 打印编排：渲染单据 → 投递 → 记工单与日志。
 ///
-/// <para>
-/// <b>两条不能破的规矩</b>（都来自旧版踩过的坑）：
-/// </para>
-/// <list type="number">
-///   <item><b>先投递，再标记"已派发"</b>。反过来一旦打印机卡纸，
-///     这张单就永久消失了（系统认为已出、实际没出）。</item>
-///   <item><b>补打绝不改动业务数据</b>。补打只是"再印一份纸"，
-///     不能回写 <c>printed_qty</c> / <c>printed_ticket_id</c>，
-///     否则补打会被当成"又出了一次单"，厨房多收一张、账目也会乱。</item>
+/// <para><b>两类纸，各走各的</b>：</para>
+/// <list type="bullet">
+///   <item><b>厨房单</b>（80mm，刀片机）：<b>一道菜一张纸</b>，每张末尾切一刀。
+///     标题区分首菜单 / 加菜单 / 退菜单 —— 厨师靠它判断是正常做、插单还是停做。</item>
+///   <item><b>消费小票</b>（58mm）：结算后自动打给顾客；收银页也能手动补打。</item>
 /// </list>
 ///
 /// <para>
-/// <b>打印失败也要标记已派发</b>：否则收银员每点一次"出单"都会重打一遍，
-/// 厨房会收到好几张同样的单。宁可漏一张让人工补，也不要重复轰炸厨房 ——
-/// 这个取舍是刻意的，与旧版一致。
+/// <b>已经取消的东西</b>：给客人/前台看的「出菜单」「加菜单」。
+/// 用户明确不需要，留着只是多一套要维护的模板。
 /// </para>
+///
+/// <para><b>三条不能破的规矩</b>（都来自踩过的坑）：</para>
+/// <list type="number">
+///   <item><b>先投递，再标记"已派发"</b>。反过来一旦卡纸，这张单就永久消失了。</item>
+///   <item><b>补打绝不改动业务数据</b>。不回写 <c>printed_qty</c> / <c>printed_ticket_id</c>，
+///     也不新建工单（新建会让"出过几次单"查不清）。</item>
+///   <item><b>打印失败也要标记已派发</b>：否则收银员每点一次都会重打，
+///     厨房被重复单轰炸。宁可漏一张让人工补。</item>
+/// </list>
 /// </summary>
 public sealed class PrintService
 {
     private const string JobReceipt = "receipt";
-    private const string JobSlip = "slip";
     private const string JobKitchen = "kitchen";
 
     private const string TicketStatusPending = "PENDING";
@@ -85,11 +88,11 @@ public sealed class PrintService
     // ─────────────────────────── 厨房单 ───────────────────────────
 
     /// <summary>
-    /// 出单到厨房：把"尚未派发"的首单/加菜/退菜分别打成工单。
+    /// 出单到厨房：把"尚未派发"的菜**一道一张**打出来。
     /// </summary>
     /// <remarks>
-    /// 三类内容各打一张而不是混在一张：厨房按单做菜，
-    /// "客人退了什么"和"客人加了什么"混在一起最容易看漏。
+    /// 首单行打成「首菜单」，加菜行打成「加菜单」，退菜行打成「退菜单」。
+    /// 混在一次投递里，但每张纸的标题不同，厨师不会看错。
     /// </remarks>
     public PrintOutcome SendKitchen(long orderId, long operatorId)
     {
@@ -99,85 +102,119 @@ public sealed class PrintService
         var plan = KitchenTicketPlanner.Plan(detail.Lines);
         if (plan.IsEmpty)
         {
-            return PrintOutcome.Nothing(JobKitchen, "没有需要出单的菜（可能已经出过单）");
+            return PrintOutcome.Nothing(JobKitchen, "没有需要出单的菜（可能已经出过单了）");
         }
 
-        var allRowIds = plan.RowIds;
-        var ticketIds = new List<long>();
+        var slips = BuildSlips(detail, plan);
+        var printer = ResolveKitchenPrinter(plan);
+        var cols = KitchenColumns(printer);
+
+        var ticketId = CreateTicket(
+            orderId,
+            KindOf(plan),
+            plan.RowIds,
+            slips.Count,
+            printer,
+            cols,
+            operatorId);
+
+        var text = KitchenSlipTemplate.RenderBatchText(slips, cols);
+        var buffer = KitchenSlipTemplate.BuildBatchBuffer(slips, cols, (int)(printer?.CutMode ?? 0));
+
         var files = new List<string>();
-        var failures = new List<string>();
+        var summary = Dispatch(JobKitchen, printer, buffer, text, null, cols, files);
 
-        // 三类各一张单；用同一个工单号的序号段，便于按订单回查
-        foreach (var (type, lines) in new[]
-                 {
-                     (ItemChangeType.Normal, plan.Normal),
-                     (ItemChangeType.Add, plan.Additions),
-                     (ItemChangeType.Void, plan.Voids)
-                 })
-        {
-            if (lines.Count == 0)
-            {
-                continue;
-            }
-
-            var printer = ResolveKitchenPrinter(lines);
-            var ticket = CreateTicket(orderId, type, lines, printer, operatorId);
-
-            var result = RenderAndDispatch(
-                ticket,
-                type,
-                lines,
-                detail.Order,
-                printer,
-                operatorId,
-                files,
-                failures);
-
-            ticketIds.Add(ticket);
-            _ = result;
-        }
+        UpdateTicketStatus(ticketId, summary.Ok ? TicketStatusSuccess : TicketStatusFail, summary.Message);
+        RecordLog(orderId, JobKitchen, printer, cols, slips.Count, summary, operatorId);
 
         // **投递之后**才标记已派发；打印失败也标记（见类注释里的取舍）
-        _orders.MarkKitchenDispatched(orderId, allRowIds, ticketIds.Count > 0 ? ticketIds[0] : null);
+        _orders.MarkKitchenDispatched(orderId, plan.RowIds, ticketId);
 
-        var message = failures.Count == 0
-            ? $"已出单 {ticketIds.Count} 张到厨房"
-            : $"已出单 {ticketIds.Count} 张，但有 {failures.Count} 张未送达：{string.Join("；", failures)}";
+        var kinds = string.Join("、", slips.Select(s => s.Kind).Distinct(StringComparer.Ordinal));
 
-        return new PrintOutcome(JobKitchen, true, message, ticketIds, files);
+        return new PrintOutcome(
+            JobKitchen,
+            true,
+            summary.Ok
+                ? $"已出 {slips.Count} 张（{kinds}）到厨房"
+                : $"已记 {slips.Count} 张（{kinds}），但未送达：{summary.Message}",
+            [ticketId],
+            files);
     }
 
-    /// <summary>按菜品所属分类挑出品口；没配置分类绑定时用默认厨房机</summary>
-    private Printer? ResolveKitchenPrinter(IReadOnlyList<OrderLine> lines)
+    /// <summary>
+    /// 把出单计划摊成"一道菜一张"。
+    /// </summary>
+    /// <remarks>
+    /// 多份<b>不拆成多张</b>：一道菜厨房只做一次，拆三张反而让人以为要做三次。
+    /// 份数写在纸上（<c>x3份</c>）即可。
+    /// </remarks>
+    private static List<KitchenSlip> BuildSlips(OrderDetail detail, KitchenTicketPlan plan)
     {
-        // 同一张单里可能有多个分类，用第一道菜的绑定做代表 ——
-        // 一张纸只能进一台机器，混分类的分单属于后续增强（见计划文档）
-        var categoryId = lines
+        var table = TableNumber.Display(detail.Order.TableNo);
+        var slips = new List<KitchenSlip>(plan.Normal.Count + plan.Additions.Count + plan.Voids.Count);
+
+        // 顺序按"首单 → 加菜 → 退菜"：厨师先做正菜，再看插单与停做
+        foreach (var line in plan.Normal)
+        {
+            slips.Add(new KitchenSlip(KitchenSlipKind.First, table, line.DishName, line.EffectiveQty, line.Unit));
+        }
+
+        foreach (var line in plan.Additions)
+        {
+            slips.Add(new KitchenSlip(KitchenSlipKind.Added, table, line.DishName, line.EffectiveQty, line.Unit));
+        }
+
+        foreach (var line in plan.Voids)
+        {
+            // 退菜的数量记在 change_qty 上（原行的 qty 不动）
+            slips.Add(new KitchenSlip(
+                KitchenSlipKind.Voided,
+                table,
+                line.DishName,
+                line.Item.ChangeQty,
+                line.Unit));
+        }
+
+        return slips;
+    }
+
+    /// <summary>整批工单的类型：混批时按"首单优先"记，仅用于回溯</summary>
+    private static string KindOf(KitchenTicketPlan plan) =>
+        plan.Normal.Count > 0 ? ItemChangeType.Normal
+        : plan.Additions.Count > 0 ? ItemChangeType.Add
+        : ItemChangeType.Void;
+
+    /// <summary>80mm 是厨房机的默认纸宽；登记了打印机就按登记的来</summary>
+    private static int KitchenColumns(Printer? printer) =>
+        (int)(printer?.PaperCols ?? KitchenSlipTemplate.DefaultCols);
+
+    private Printer? ResolveKitchenPrinter(KitchenTicketPlan plan)
+    {
+        // 同一批里可能有多个分类，用第一道菜的绑定做代表 ——
+        // 一次投递只能进一台机器，按分类拆单属于后续增强
+        var categoryId = plan.Normal.Concat(plan.Additions).Concat(plan.Voids)
             .Select(l => l.Item.CategoryId)
             .FirstOrDefault(id => id is not null);
 
         return _printers.Resolve(PrinterUsage.Kitchen, categoryId) ?? _printers.Kitchen();
     }
 
-    // ─────────────────────────── 顾客小票 ───────────────────────────
+    // ─────────────────────────── 消费小票 ───────────────────────────
 
     /// <summary>
-    /// 打顾客小票。**只允许已支付的订单**（它是结算凭证，给顾客带走的）。
+    /// 打消费小票。**只允许已结算的订单**（它是结算凭证，给顾客带走的）。
     /// </summary>
-    /// <param name="orderId">订单</param>
-    /// <param name="operatorId">经手人</param>
-    /// <param name="reprint">是否补打（会多一行标记）</param>
-    public PrintOutcome PrintReceipt(long orderId, long operatorId, bool reprint = false)
+    public PrintOutcome PrintReceipt(long orderId, long operatorId)
     {
         var detail = _orders.GetDetail(orderId)
             ?? throw new DomainNotFoundException($"订单 {orderId} 不存在");
 
-        if (!string.Equals(detail.Order.Status, OrderStatus.Paid, StringComparison.Ordinal) &&
-            !string.Equals(detail.Order.Status, OrderStatus.Making, StringComparison.Ordinal) &&
-            !string.Equals(detail.Order.Status, OrderStatus.Done, StringComparison.Ordinal))
+        if (string.Equals(detail.Order.Status, OrderStatus.Pending, StringComparison.Ordinal) ||
+            string.Equals(detail.Order.Status, OrderStatus.Cancelled, StringComparison.Ordinal))
         {
             throw new DomainStateException(
-                $"订单当前是「{OrderStateMachine.TextOf(detail.Order.Status)}」，结算之后才能打顾客小票");
+                $"订单当前是「{OrderStateMachine.TextOf(detail.Order.Status)}」，结算之后才能打消费小票");
         }
 
         var printer = _printers.Receipt();
@@ -186,121 +223,35 @@ public sealed class PrintService
         var data = new ReceiptPrintData(
             ShopName: _settings.App.ShopName,
             ShopPhone: _settings.App.ShopPhone,
-            Title: _settings.Receipt.Title,
-            Footer: _settings.Receipt.Footer,
             PaperCols: cols,
-            Reprint: reprint,
             Order: detail.Order,
             Items: detail.Lines.Effective,
-            Payments: _repos.PayTransactions.All().Where(t => t.OrderId == orderId).ToArray());
+            PaidCent: detail.Order.PaidCent,
+            Footer: _settings.Receipt.Footer);
 
         var text = ReceiptTemplate.RenderText(data);
         var buffer = ReceiptTemplate.BuildBuffer(data, (int)(printer?.CutMode ?? 0));
 
         var files = new List<string>();
-        var outcome = Dispatch(
-            JobReceipt,
-            printer,
-            buffer,
-            text,
-            reprint ? "补打小票" : null,
-            cols,
-            files);
-
-        RecordLog(orderId, JobReceipt, printer, cols, detail.Lines.Effective.Count, outcome, operatorId);
+        var summary = Dispatch(JobReceipt, printer, buffer, text, null, cols, files);
+        RecordLog(orderId, JobReceipt, printer, cols, detail.Lines.Effective.Count, summary, operatorId);
 
         return new PrintOutcome(
             JobReceipt,
             true,
-            reprint ? "已补打顾客小票" : "已打顾客小票",
+            summary.Ok ? "已打消费小票" : $"小票未送达：{summary.Message}",
             [],
             files);
-    }
-
-    // ─────────────────────────── 出菜单 / 加菜单 ───────────────────────────
-
-    /// <summary>
-    /// 打出菜单 / 加菜单（不含价格，给服务员核对与划菜）。
-    /// </summary>
-    /// <param name="orderId">订单</param>
-    /// <param name="operatorId">经手人</param>
-    /// <param name="slipType">ORDER 出菜单 / ADD 加菜单</param>
-    public PrintOutcome PrintOrderSlip(long orderId, long operatorId, string slipType)
-    {
-        var detail = _orders.GetDetail(orderId)
-            ?? throw new DomainNotFoundException($"订单 {orderId} 不存在");
-
-        var isAdd = string.Equals(slipType, SlipType.Add, StringComparison.Ordinal);
-
-        // 出菜单：整单当前有效的菜（含不送厨房的酒水、纸巾）
-        // 加菜单：本次新增的菜
-        var source = isAdd
-            ? detail.Lines.Additions.Where(l => l.EffectiveQty > 0).ToArray()
-            : detail.Lines.Effective.Where(l => l.EffectiveQty > 0).ToArray();
-
-        if (source.Length == 0)
-        {
-            return PrintOutcome.Nothing(JobSlip, isAdd ? "本次没有加菜" : "订单里没有菜品");
-        }
-
-        var lines = source
-            .Select(l => new OrderSlipLine(
-                l.DishName,
-                l.EffectiveQty,
-                l.Remark,
-                l.CategoryName,
-                isAdd || l.ChangeType == ItemChangeType.Add))
-            .ToArray();
-
-        var printer = _printers.Receipt();
-        var cols = (int)(printer?.PaperCols ?? _settings.Receipt.PaperCols);
-
-        var data = new OrderSlipPrintData(
-            ShopName: _settings.App.ShopName,
-            Order: detail.Order,
-            Items: lines,
-            SlipType: isAdd ? SlipType.Add : SlipType.Order,
-            CategoryOrder: CategoryOrderMap(),
-            Cols: cols,
-            PrintTime: AppTime.ToDbText(_now()),
-            PrintRemark: true);
-
-        var text = OrderSlipTemplate.RenderText(data);
-        var buffer = OrderSlipTemplate.BuildBuffer(data, (int)(printer?.CutMode ?? 0));
-
-        var files = new List<string>();
-        var outcome = Dispatch(JobSlip, printer, buffer, text, null, cols, files);
-        RecordLog(orderId, JobSlip, printer, cols, lines.Length, outcome, operatorId);
-
-        return new PrintOutcome(
-            JobSlip,
-            true,
-            isAdd ? "已打加菜单" : "已打出菜单",
-            [],
-            files);
-    }
-
-    /// <summary>分类排序表（出菜单按它分组）</summary>
-    private Dictionary<string, int> CategoryOrderMap()
-    {
-        var map = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var category in _repos.Categories.All())
-        {
-            map[category.Name] = (int)category.SortNo;
-        }
-
-        return map;
     }
 
     // ─────────────────────────── 补打 ───────────────────────────
 
     /// <summary>
-    /// 补打一张已存在的工单。
+    /// 补打一张厨房工单。
     /// </summary>
     /// <remarks>
-    /// <b>绝不改动业务数据</b>：只重建字节并投递，
-    /// 不回写 <c>printed_qty</c> / <c>printed_ticket_id</c>，也不新建工单
-    /// （新建会让"出过几次单"这件事查不清）。
+    /// <b>绝不改动业务数据</b>：只按工单里记的明细行重建那几张纸并投递，
+    /// 不回写 <c>printed_qty</c> / <c>printed_ticket_id</c>，也不新建工单。
     /// </remarks>
     public PrintOutcome ReprintTicket(long ticketId, long operatorId)
     {
@@ -310,43 +261,44 @@ public sealed class PrintService
         var detail = _orders.GetDetail(ticket.OrderId)
             ?? throw new DomainNotFoundException($"工单 {ticketId} 对应的订单不存在");
 
-        var rows = ParseTicketRows(ticket.ItemsJson, detail.Lines);
-        var lines = rows.Select(id => detail.Lines.Lines.FirstOrDefault(l => l.Id == id))
-            .Where(l => l is not null)
-            .Select(l => l!)
-            .ToArray();
+        var rowIds = ParseTicketRows(ticket.ItemsJson);
+        var rows = detail.Lines.Lines.Where(l => rowIds.Contains(l.Id)).ToArray();
 
-        if (lines.Length == 0)
+        if (rows.Length == 0)
         {
             return PrintOutcome.Nothing(JobKitchen, "这张工单的明细已不在订单里，无法补打");
         }
 
+        var table = TableNumber.Display(detail.Order.TableNo);
+        var slips = rows
+            .Select(l => new KitchenSlip(
+                KitchenSlipKind.Of(l.ChangeType),
+                table,
+                l.DishName,
+                l.ChangeType == ItemChangeType.Void ? l.Item.ChangeQty : l.EffectiveQty,
+                l.Unit))
+            .ToArray();
+
         var printer = _printers.Kitchen();
-        var cols = (int)(ticket.PaperCols ?? printer?.PaperCols ?? _settings.Kitchen.PaperCols);
+        var cols = (int)(ticket.PaperCols ?? KitchenColumns(printer));
 
-        var data = new KitchenPrintData(
-            ShopName: _settings.App.ShopName,
-            Order: detail.Order,
-            PrinterName: printer?.Name,
-            Section: new KitchenSection(
-                ticket.TicketType,
-                lines.Select(l => new KitchenLine(l.DishName, l.EffectiveQty, l.Remark, l.PriceCent)).ToArray()),
-            Cols: cols,
-            PrintTime: AppTime.ToDbText(_now()),
-            PrintRemark: _settings.Kitchen.PrintRemark);
-
-        var text = KitchenTemplate.RenderText(data);
-        var buffer = KitchenTemplate.BuildBuffer(data, (int)(printer?.CutMode ?? 0));
+        var text = KitchenSlipTemplate.RenderBatchText(slips, cols);
+        var buffer = KitchenSlipTemplate.BuildBatchBuffer(slips, cols, (int)(printer?.CutMode ?? 0));
 
         var files = new List<string>();
-        var outcome = Dispatch(JobKitchen, printer, buffer, text, $"补打 {ticket.TicketNo}", cols, files);
-        RecordLog(ticket.OrderId, JobKitchen, printer, cols, lines.Length, outcome, operatorId, ticketId);
+        var summary = Dispatch(JobKitchen, printer, buffer, text, $"补打 {ticket.TicketNo}", cols, files);
+        RecordLog(ticket.OrderId, JobKitchen, printer, cols, slips.Length, summary, operatorId);
 
-        return new PrintOutcome(JobKitchen, true, $"已补打工单 {ticket.TicketNo}", [ticketId], files);
+        return new PrintOutcome(
+            JobKitchen,
+            true,
+            $"已补打工单 {ticket.TicketNo}（{slips.Length} 张）",
+            [ticketId],
+            files);
     }
 
     /// <summary>工单里记的明细行 id（JSON 数组）</summary>
-    private static IReadOnlyList<long> ParseTicketRows(string? itemsJson, OrderLineSet lines)
+    private static IReadOnlyList<long> ParseTicketRows(string? itemsJson)
     {
         if (string.IsNullOrWhiteSpace(itemsJson))
         {
@@ -359,19 +311,20 @@ public sealed class PrintService
         }
         catch (JsonException)
         {
-            // 老工单的 JSON 形状可能不同；退化成"整单明细"也比补打失败好
-            return lines.Lines.Select(l => l.Id).ToArray();
+            return [];
         }
     }
 
     // ─────────────────────────── 内部 ───────────────────────────
 
-    /// <summary>建一张工单记录（先记为 PENDING，投递后改状态）</summary>
+    /// <summary>建一张工单记录（先记 PENDING，投递后改状态）</summary>
     private long CreateTicket(
         long orderId,
         string ticketType,
-        IReadOnlyList<OrderLine> lines,
+        IReadOnlyList<long> rowIds,
+        int slipCount,
         Printer? printer,
+        int cols,
         long operatorId)
     {
         var ticket = new PrintTicket
@@ -381,10 +334,11 @@ public sealed class PrintService
             TicketType = ticketType,
             PrinterId = printer?.Id,
             PrinterName = printer?.Name,
-            PaperCols = printer?.PaperCols ?? _settings.Kitchen.PaperCols,
-            ItemCount = lines.Count,
-            ItemsJson = JsonSerializer.Serialize(lines.Select(l => l.Id).ToArray()),
-            PrintMode = TicketPrintMode.Auto,
+            PaperCols = cols,
+            // 张数 = 纸的张数（一道菜一张），不是明细行数
+            ItemCount = slipCount,
+            ItemsJson = JsonSerializer.Serialize(rowIds),
+            PrintMode = TicketPrintMode.Manual,
             Status = TicketStatusPending,
             OperatorId = operatorId,
             CreatedAt = AppTime.ToDbText(_now())
@@ -394,12 +348,10 @@ public sealed class PrintService
     }
 
     /// <summary>
-    /// 工单号：<c>K</c> + yyyyMMdd + 当天 4 位序号（与旧版一致）。
+    /// 工单号：<c>K</c> + yyyyMMdd + 当天 4 位序号。
     /// </summary>
     /// <remarks>
-    /// 用"当天已有工单数 + 1"而不是独立序号表：工单号只是给人回查用的，
-    /// 不是账目凭据；而 <c>print_ticket</c> 没有唯一约束，
-    /// 并发时偶尔重号也不会破坏数据（真正的凭据是单号 <c>order_no</c>）。
+    /// 工单号只是给人回查用的，不是账目凭据；真正的凭据是单号 <c>order_no</c>。
     /// </remarks>
     private string NextTicketNo()
     {
@@ -409,47 +361,6 @@ public sealed class PrintService
             .Count(t => t.TicketNo.StartsWith(prefix, StringComparison.Ordinal));
 
         return $"{prefix}{(count + 1).ToString("D4", System.Globalization.CultureInfo.InvariantCulture)}";
-    }
-
-    private DispatchSummary RenderAndDispatch(
-        long ticketId,
-        string ticketType,
-        IReadOnlyList<OrderLine> lines,
-        Order order,
-        Printer? printer,
-        long operatorId,
-        List<string> files,
-        List<string> failures)
-    {
-        var cols = (int)(printer?.PaperCols ?? _settings.Kitchen.PaperCols);
-
-        var data = new KitchenPrintData(
-            ShopName: _settings.App.ShopName,
-            Order: order,
-            PrinterName: printer?.Name,
-            Section: new KitchenSection(
-                ticketType,
-                lines.Select(l => new KitchenLine(l.DishName, l.EffectiveQty, l.Remark, l.PriceCent)).ToArray()),
-            Cols: cols,
-            PrintTime: AppTime.ToDbText(_now()),
-            PrintRemark: _settings.Kitchen.PrintRemark);
-
-        var text = KitchenTemplate.RenderText(data);
-        var buffer = KitchenTemplate.BuildBuffer(data, (int)(printer?.CutMode ?? 0));
-
-        var before = files.Count;
-        var summary = Dispatch(JobKitchen, printer, buffer, text, null, cols, files);
-        _ = before;
-
-        if (!summary.Ok)
-        {
-            failures.Add(summary.Message);
-        }
-
-        UpdateTicketStatus(ticketId, summary.Ok ? TicketStatusSuccess : TicketStatusFail, summary.Message);
-        RecordLog(order.Id, JobKitchen, printer, cols, lines.Count, summary, operatorId, ticketId);
-
-        return summary;
     }
 
     /// <summary>投递，并把结果归一成"成功/失败 + 说明"</summary>
@@ -501,8 +412,7 @@ public sealed class PrintService
         int cols,
         int itemCount,
         DispatchSummary summary,
-        long operatorId,
-        long? ticketId = null)
+        long operatorId)
     {
         _repos.PrintLogs.Insert(new PrintLog
         {
@@ -517,8 +427,6 @@ public sealed class PrintService
             OperatorId = operatorId,
             CreatedAt = AppTime.ToDbText(_now())
         });
-
-        _ = ticketId;
     }
 
     private readonly record struct DispatchSummary(bool Ok, string Message);

@@ -194,6 +194,9 @@ public sealed class OrderService
                 IsCustom = line.IsCustom,
                 ChangeType = ItemChangeType.Add,
                 ChangeQty = line.Qty,
+                // 单位也要带过来：加菜行同样要上小票与厨房单，
+                // 少了它按斤/按瓶的菜会被显示成"份"（龙虾按斤、茅台按瓶，都会印错）
+                Unit = line.Unit,
                 Seq = line.IsCustom ? -1 : 0,
                 ChangePrinted = false,
                 ChangedBy = operatorId,
@@ -249,6 +252,8 @@ public sealed class OrderService
             ChangeType = ItemChangeType.Void,
             ChangeQty = voidQty,
             RefItemId = itemId,
+            // 退菜单上也要写清单位（"退 1 斤"和"退 1 份"对厨房是两件事）
+            Unit = line.Unit,
             Seq = 0,
             ChangePrinted = false,
             ChangedBy = operatorId,

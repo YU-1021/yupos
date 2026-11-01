@@ -133,7 +133,66 @@ public static class TextLayout
         return new string(' ', pad) + value;
     }
 
+    /// <summary>
+    /// 四列排版：名称 / 单价 / 数量 / 金额（消费小票用）。
+    /// </summary>
+    /// <remarks>
+    /// 列宽固定为 数量 5 / 单价 7 / 金额 8，剩下的都给名称。
+    /// 58mm（32 列）下名称只剩 12 列 —— 长菜名会被截断，这是"四列 + 窄纸"的必然结果；
+    /// 想让菜名完整就登记一台 80mm 的小票机（名称能拿到 28 列）。
+    /// </remarks>
+    public static string FourCols(string? name, string? price, string? qty, string? amount, int width)
+    {
+        const int qtyWidth = 5;
+        const int priceWidth = 7;
+        const int amountWidth = 8;
+        var nameWidth = Math.Max(4, width - qtyWidth - priceWidth - amountWidth);
+
+        return PadRight(TruncateEllipsis(name, nameWidth), nameWidth)
+            + PadLeft(price, priceWidth)
+            + PadLeft(qty, qtyWidth)
+            + PadLeft(amount, amountWidth);
+    }
     /// <summary>重复字符成一行分隔线</summary>
+    /// <summary>
+    /// 截断并加省略号（列宽不足时用）。
+    /// </summary>
+    /// <remarks>
+    /// 直接硬截会留下"蒜蓉小龙虾（"这种断在半个括号上的残句，
+    /// 看的人以为菜名就长这样。加个省略号至少说明"这里被截了"。
+    /// </remarks>
+    public static string TruncateEllipsis(string? text, int maxWidth)
+    {
+        if (string.IsNullOrEmpty(text) || maxWidth <= 0)
+        {
+            return string.Empty;
+        }
+
+        if (Width(text) <= maxWidth)
+        {
+            return text;
+        }
+
+        // 留一个省略号的宽度（'…' 是宽字符，占 2 列）
+        var budget = maxWidth - 2;
+        var builder = new System.Text.StringBuilder();
+        var used = 0;
+
+        foreach (var ch in text)
+        {
+            var w = Width(ch);
+            if (used + w > budget)
+            {
+                break;
+            }
+
+            builder.Append(ch);
+            used += w;
+        }
+
+        return builder.Append('…').ToString();
+    }
+
     public static string Divider(int cols, char ch = '-') => new(ch, Math.Max(0, cols));
 
     /// <summary>把多行文本按换行拆开（兼容 CRLF）</summary>

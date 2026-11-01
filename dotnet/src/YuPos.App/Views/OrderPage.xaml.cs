@@ -88,6 +88,7 @@ public partial class OrderPage : UserControl
             ? $"{TableNumber.Display(table)}　{_session.PeopleCount} 人"
             : $"打包带走　{_session.PeopleCount} 人";
         SessionHintText.Text = "点完菜后按「开单」";
+        RefreshKitchenButton();
     }
 
     /// <summary>
@@ -114,9 +115,9 @@ public partial class OrderPage : UserControl
         LoadExisting();
 
         SaveButton.Content = "加菜";
-        SendKitchenButton.IsEnabled = true;
         SessionText.Text = $"{TableNumber.Display(detail.Order.TableNo)}　{detail.Order.OrderNo}";
         SessionHintText.Text = hint;
+        RefreshKitchenButton();
     }
 
     /// <summary>重新读一遍「已点菜品」（开单与加菜后都要刷）</summary>
@@ -351,12 +352,59 @@ public partial class OrderPage : UserControl
         try
         {
             var outcome = _services.Printing.SendKitchen(id, _services.Session.RequireOperatorId());
+            RefreshKitchenButton();
             ShowMessage(outcome.Message, isError: !outcome.Dispatched);
         }
         catch (DomainException ex)
         {
             ShowMessage($"出单失败：{ex.Message}", isError: true);
         }
+    }
+
+    /// <summary>
+    /// 按"还欠哪几种单"刷新出单按钮的文案与可用状态。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么按钮要写清是首菜单还是加菜单</b>：原来的按钮只写"出单到厨房"，
+    /// 收银员按之前不知道这一下打出去的是首菜单还是加菜单，
+    /// 也就没法判断"我这一下按对了没有"。
+    /// </para>
+    /// <para>
+    /// 文案直接列出还欠哪几种；都出齐了就禁用并写明"已出齐"，
+    /// 避免按下去什么也不发生。
+    /// </para>
+    /// </remarks>
+    private void RefreshKitchenButton()
+    {
+        var detail = _orderId is { } id ? _services.Orders.GetDetail(id) : null;
+        if (detail is null)
+        {
+            SendKitchenButton.Content = "出单到厨房";
+            SendKitchenButton.IsEnabled = false;
+            return;
+        }
+
+        var plan = KitchenTicketPlanner.Plan(detail.Lines);
+        var labels = new List<string>();
+
+        if (plan.Normal.Count > 0)
+        {
+            labels.Add("打首菜单");
+        }
+
+        if (plan.Additions.Count > 0)
+        {
+            labels.Add("打加菜单");
+        }
+
+        if (plan.Voids.Count > 0)
+        {
+            labels.Add("打退菜单");
+        }
+
+        SendKitchenButton.Content = labels.Count == 0 ? "厨房单已出齐" : string.Join(" + ", labels);
+        SendKitchenButton.IsEnabled = labels.Count > 0;
     }
 
     // ─────────────────────── 刷新 ───────────────────────

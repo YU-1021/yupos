@@ -355,13 +355,11 @@ public class PrintPerformanceTests : IDisposable
         return new ReceiptPrintData(
             ShopName: "老王大排档",
             ShopPhone: "0755-88886666",
-            Title: "消费小票",
-            Footer: "谢谢光临，欢迎下次再来！",
             PaperCols: 32,
-            Reprint: false,
             Order: order,
             Items: YuPos.Domain.Orders.OrderLineCalculator.Decorate(raw).Lines,
-            Payments: []);
+            PaidCent: order.PaidCent,
+            Footer: "谢谢光临，欢迎下次再来！");
     }
 }
 

@@ -23,10 +23,16 @@ public sealed class CartLine
         CategoryName = categoryName;
         PrintKitchen = printKitchen;
         IsCustom = isCustom;
+
+        // 单位从菜品带过来（斤/瓶/份），自定菜没有菜品记录就按"份"
+        Unit = string.IsNullOrWhiteSpace(dish?.Unit) ? "份" : dish.Unit;
     }
 
     /// <summary>行标识（界面绑定与操作都用它）</summary>
     public long LineId { get; }
+
+    /// <summary>下单时的单位快照（份 / 斤 / 瓶）。小票与厨房单上的数量都要带它</summary>
+    public string Unit { get; }
 
     /// <summary>菜品；临时菜品为 null</summary>
     public Dish? Dish { get; }
@@ -241,6 +247,7 @@ public sealed class DraftCart
                 PriceCent = line.PriceCent,
                 Qty = line.Qty,
                 AmountCent = line.AmountCent,
+                Unit = line.Unit,
                 Remark = line.Remark,
                 PrintKitchen = line.PrintKitchen,
                 KitchenPrinterId = line.Dish?.KitchenPrinterId,
