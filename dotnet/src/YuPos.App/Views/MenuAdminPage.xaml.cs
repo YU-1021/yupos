@@ -1,0 +1,493 @@
+using System.Collections.ObjectModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using YuPos.App.Services;
+using YuPos.Application.Menu;
+using YuPos.Domain;
+using YuPos.Domain.Entities;
+
+namespace YuPos.App.Views;
+
+/// <summary>
+/// 菜单管理：分类与菜品的维护。
+///
+/// <para>
+/// 三栏：左分类、中菜品、右编辑表单。
+/// 表单是"选中即填充、改完点保存"的模式 —— 不做弹窗，
+/// 因为改菜单常常要连着改好几道菜，弹窗会一路挡着看不了列表。
+/// </para>
+/// </summary>
+public partial class MenuAdminPage : UserControl
+{
+    private readonly YuPos.Data.Repositories.Repositories _repos;
+    private readonly MenuService _menu;
+    private readonly ObservableCollection<CategoryRow> _categories = [];
+    private readonly ObservableCollection<DishRow> _dishes = [];
+
+    private long? _currentCategoryId;
+    private long? _editingDishId;
+    private string? _pendingDishName;
+
+    public MenuAdminPage(AppServices services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        _repos = services.Repositories;
+        _menu = new MenuService(services.Repositories);
+
+        InitializeComponent();
+
+        CategoryList.ItemsSource = _categories;
+        DishGrid.ItemsSource = _dishes;
+        UnitBox.ItemsSource = new[] { "份", "斤", "瓶", "例", "只", "条", "碗", "位" };
+        UnitBox.Text = "份";
+
+        Reload();
+    }
+
+    /// <summary>新增菜品时预填的菜名（点菜页"临时菜"转正式菜用得上）</summary>
+    public void PrefillNewDish(string dishName)
+    {
+        _editingDishId = null;
+        _pendingDishName = dishName;
+        FormTitle.Text = "新增菜品";
+        NameBox.Text = dishName;
+        PriceBox.Clear();
+        UnitBox.Text = "份";
+        CodeBox.Clear();
+        RemarkBox.Clear();
+        KitchenCheck.IsChecked = true;
+        KitchenPrinterBox.SelectedItem = null;
+        NameBox.Focus();
+    }
+
+    // ─────────────────────── 加载 ───────────────────────
+
+    private void Reload()
+    {
+        var keep = _currentCategoryId;
+
+        _categories.Clear();
+        foreach (var category in _menu.Categories(includeDisabled: true))
+        {
+            _categories.Add(new CategoryRow(
+                category.Id,
+                category.IsEnabled ? category.Name : $"{category.Name}（已停用）",
+                category));
+        }
+
+        ReloadPrinters();
+
+        if (_categories.Count == 0)
+        {
+            _currentCategoryId = null;
+            CategoryList.SelectedItem = null;
+            ReloadDishes();
+            return;
+        }
+
+        var index = keep is { } id ? _categories.ToList().FindIndex(c => c.Id == id) : 0;
+        CategoryList.SelectedIndex = index >= 0 ? index : 0;
+    }
+
+    /// <summary>
+    /// 出品口下拉：启用中的厨房机（空 = 跟着分类绑定或默认厨房机走）。
+    /// </summary>
+    private void ReloadPrinters()
+    {
+        var printers = new List<PrinterOption> { new(null, "（按分类 / 默认厨房机）") };
+
+        printers.AddRange(
+            _repos.Printers.All()
+                .Where(p => p.IsEnabled && p.Usage == PrinterUsage.Kitchen)
+                .OrderByDescending(p => p.IsDefault)
+                .ThenBy(p => p.Id)
+                .Select(p => new PrinterOption(p.Id, $"{p.Name}（{p.PaperCols} 列）")));
+
+        var keep = (KitchenPrinterBox.SelectedItem as PrinterOption)?.Id;
+
+        KitchenPrinterBox.ItemsSource = printers;
+        KitchenPrinterBox.SelectedItem = printers.FirstOrDefault(p => p.Id == keep) ?? printers[0];
+    }
+    private void ReloadDishes()
+    {
+        _dishes.Clear();
+
+        if (_currentCategoryId is not { } categoryId)
+        {
+            DishTitle.Text = "菜品";
+            return;
+        }
+
+        var all = _menu.DishesIn(categoryId, includeDisabled: true);
+        foreach (var dish in all)
+        {
+            _dishes.Add(new DishRow(
+                dish.Id,
+                dish.Name,
+                Money.ToYuanText(dish.PriceCent),
+                dish.Unit,
+                dish.PrintKitchen ? "送" : "—",
+                dish.IsEnabled ? "启用" : "已停用",
+                dish));
+        }
+
+        DishTitle.Text = $"{(CategoryList.SelectedItem is CategoryRow row ? row.Display : string.Empty)}（{_dishes.Count} 道菜）";
+    }
+
+    private void OnCategoryChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _currentCategoryId = (CategoryList.SelectedItem as CategoryRow)?.Id;
+        ReloadDishes();
+        HideMessage();
+    }
+
+    private void OnDishChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DishGrid.SelectedItem is not DishRow row)
+        {
+            return;
+        }
+
+        _editingDishId = row.Id;
+        FormTitle.Text = $"编辑：{row.Name}";
+
+        NameBox.Text = row.Dish.Name;
+        PriceBox.Text = Money.ToYuanText(row.Dish.PriceCent);
+        UnitBox.Text = row.Dish.Unit;
+        CodeBox.Text = row.Dish.Code ?? string.Empty;
+        RemarkBox.Text = row.Dish.Remark ?? string.Empty;
+        KitchenCheck.IsChecked = row.Dish.PrintKitchen;
+
+        HideMessage();
+    }
+
+    // ─────────────────────── 分类操作 ───────────────────────
+
+    private void OnAddCategory(object sender, RoutedEventArgs e)
+    {
+        var name = Ask("新增分类", "分类名：", string.Empty);
+        if (name is null)
+        {
+            return;
+        }
+
+        Run(() =>
+        {
+            var category = _menu.AddCategory(name);
+            _currentCategoryId = category.Id;
+            Reload();
+            ShowMessage($"已新增分类「{category.Name}」", isError: false);
+        });
+    }
+
+    private void OnRenameCategory(object sender, RoutedEventArgs e)
+    {
+        if (CategoryList.SelectedItem is not CategoryRow row)
+        {
+            ShowMessage("请先选一个分类", isError: true);
+            return;
+        }
+
+        var name = Ask("分类改名", "新的分类名：", row.Category.Name);
+        if (name is null)
+        {
+            return;
+        }
+
+        Run(() =>
+        {
+            _menu.RenameCategory(row.Id, name);
+            _currentCategoryId = row.Id;
+            Reload();
+            ShowMessage($"已改名为「{name}」", isError: false);
+        });
+    }
+
+    private void OnToggleCategory(object sender, RoutedEventArgs e)
+    {
+        if (CategoryList.SelectedItem is not CategoryRow row)
+        {
+            ShowMessage("请先选一个分类", isError: true);
+            return;
+        }
+
+        Run(() =>
+        {
+            _menu.SetCategoryEnabled(row.Id, !row.Category.IsEnabled);
+            _currentCategoryId = row.Id;
+            Reload();
+            ShowMessage($"「{row.Category.Name}」已{(row.Category.IsEnabled ? "停用" : "启用")}", isError: false);
+        });
+    }
+
+    private void OnDeleteCategory(object sender, RoutedEventArgs e)
+    {
+        if (CategoryList.SelectedItem is not CategoryRow row)
+        {
+            ShowMessage("请先选一个分类", isError: true);
+            return;
+        }
+
+        if (MessageBox.Show(
+                $"确定删除分类「{row.Category.Name}」？\n\n（分类下面还有菜时不允许删除）",
+                "删除分类",
+                MessageBoxButton.OKCancel,
+                MessageBoxImage.Warning) != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        Run(() =>
+        {
+            _menu.DeleteCategory(row.Id);
+            Reload();
+            ShowMessage($"已删除分类「{row.Category.Name}」", isError: false);
+        });
+    }
+
+    private void OnMoveCategoryUp(object sender, RoutedEventArgs e) => MoveCategory(-1);
+
+    private void OnMoveCategoryDown(object sender, RoutedEventArgs e) => MoveCategory(1);
+
+    private void MoveCategory(int delta)
+    {
+        if (CategoryList.SelectedItem is not CategoryRow row)
+        {
+            ShowMessage("请先选一个分类", isError: true);
+            return;
+        }
+
+        Run(() =>
+        {
+            _menu.MoveCategory(row.Id, delta);
+            _currentCategoryId = row.Id;
+            Reload();
+        });
+    }
+
+    // ─────────────────────── 菜品操作 ───────────────────────
+
+    private void OnNewDish(object sender, RoutedEventArgs e)
+    {
+        _editingDishId = null;
+        FormTitle.Text = "新增菜品";
+        NameBox.Text = _pendingDishName ?? string.Empty;
+        _pendingDishName = null;
+        PriceBox.Clear();
+        UnitBox.Text = "份";
+        CodeBox.Clear();
+        RemarkBox.Clear();
+        KitchenCheck.IsChecked = true;
+        HideMessage();
+        NameBox.Focus();
+    }
+
+    private void OnClearForm(object sender, RoutedEventArgs e) => OnNewDish(sender, e);
+
+    private void OnSaveDish(object sender, RoutedEventArgs e)
+    {
+        // 新增菜品必须先有分类；编辑时分类无关（菜品已经在某个分类里了）
+        if (_editingDishId is null && _currentCategoryId is null)
+        {
+            ShowMessage("请先在左栏选一个分类", isError: true);
+            return;
+        }
+
+        Run(() =>
+        {
+            var priceText = PriceBox.Text;
+
+            if (!MenuService.TryParseYuan(priceText, out var priceCent))
+            {
+                throw new DomainValidationException("售价请填合法的金额（如 28 或 28.50，最多两位小数）");
+            }
+
+            var unit = string.IsNullOrWhiteSpace(UnitBox.Text) ? "份" : UnitBox.Text;
+            var printerId = (KitchenPrinterBox.SelectedItem as PrinterOption)?.Id;
+
+            if (_editingDishId is { } dishId)
+            {
+                _menu.UpdateDish(
+                    dishId,
+                    NameBox.Text,
+                    priceCent,
+                    unit,
+                    KitchenCheck.IsChecked == true,
+                    CodeBox.Text,
+                    printerId,
+                    RemarkBox.Text);
+
+                ReloadDishes();
+                ShowMessage($"已保存「{NameBox.Text.Trim()}」", isError: false);
+                return;
+            }
+
+            var dish = _menu.AddDish(
+                _currentCategoryId!.Value,
+                NameBox.Text,
+                priceCent,
+                unit,
+                KitchenCheck.IsChecked == true,
+                CodeBox.Text,
+                printerId,
+                RemarkBox.Text);
+
+            ReloadDishes();
+            _editingDishId = dish.Id;
+            FormTitle.Text = $"编辑：{dish.Name}";
+            ShowMessage($"已新增菜品「{dish.Name}」", isError: false);
+        });
+    }
+
+    private void OnToggleDish(object sender, RoutedEventArgs e)
+    {
+        if (DishGrid.SelectedItem is not DishRow row)
+        {
+            ShowMessage("请先选一道菜", isError: true);
+            return;
+        }
+
+        Run(() =>
+        {
+            _menu.SetDishEnabled(row.Id, !row.Dish.IsEnabled);
+            ReloadDishes();
+            ShowMessage($"「{row.Name}」已{(row.Dish.IsEnabled ? "停用" : "启用")}", isError: false);
+        });
+    }
+
+    private void OnDeleteDish(object sender, RoutedEventArgs e)
+    {
+        if (DishGrid.SelectedItem is not DishRow row)
+        {
+            ShowMessage("请先选一道菜", isError: true);
+            return;
+        }
+
+        if (MessageBox.Show(
+                $"确定删除「{row.Name}」？\n\n（卖出过的菜不允许删除，只能停用）",
+                "删除菜品",
+                MessageBoxButton.OKCancel,
+                MessageBoxImage.Warning) != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        Run(() =>
+        {
+            _menu.DeleteDish(row.Id);
+            ReloadDishes();
+            ShowMessage($"已删除「{row.Name}」", isError: false);
+        });
+    }
+
+    private void OnMoveDishUp(object sender, RoutedEventArgs e) => MoveDish(-1);
+
+    private void OnMoveDishDown(object sender, RoutedEventArgs e) => MoveDish(1);
+
+    private void MoveDish(int delta)
+    {
+        if (DishGrid.SelectedItem is not DishRow row)
+        {
+            ShowMessage("请先选一道菜", isError: true);
+            return;
+        }
+
+        Run(() =>
+        {
+            _menu.MoveDish(row.Id, delta);
+            ReloadDishes();
+        });
+    }
+
+    private void OnMoveDishToCategory(object sender, RoutedEventArgs e)
+    {
+        if (DishGrid.SelectedItem is not DishRow row)
+        {
+            ShowMessage("请先选一道菜", isError: true);
+            return;
+        }
+
+        var options = _menu.Categories(includeDisabled: true).Where(c => c.Id != _currentCategoryId).ToArray();
+        if (options.Length == 0)
+        {
+            ShowMessage("只有一个分类，没有可移动的目标", isError: true);
+            return;
+        }
+
+        var pick = AskChoice(
+            "改分类",
+            $"把「{row.Name}」移到哪个分类？",
+            [.. options.Select(c => (c.Id, c.Name))]);
+
+        if (pick is not { } targetCategoryId)
+        {
+            return;
+        }
+
+        Run(() =>
+        {
+            _menu.MoveDishToCategory(row.Id, targetCategoryId);
+            ReloadDishes();
+            ShowMessage($"「{row.Name}」已改到「{options.First(c => c.Id == targetCategoryId).Name}」", isError: false);
+        });
+    }
+
+    // ─────────────────────── 辅助 ───────────────────────
+
+    private void Run(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (DomainException ex)
+        {
+            ShowMessage(ex.Message, isError: true);
+        }
+    }
+
+    private void ShowMessage(string message, bool isError)
+    {
+        MessageText.Text = message;
+        MessageText.Foreground = (Brush)FindResource(isError ? "Danger" : "Ok");
+        MessageText.Visibility = Visibility.Visible;
+    }
+
+    private void HideMessage() => MessageText.Visibility = Visibility.Collapsed;
+
+    /// <summary>问一句文本（分类名之类）。取消返回 null。</summary>
+    private string? Ask(string title, string label, string initial)
+    {
+        var dialog = new TextInputDialog(title, label, initial) { Owner = Window.GetWindow(this) };
+        return dialog.ShowDialog() == true ? dialog.Value : null;
+    }
+
+    /// <summary>从若干选项里挑一个。取消返回 null。</summary>
+    private long? AskChoice(string title, string label, IReadOnlyList<(long Id, string Name)> options)
+    {
+        var dialog = new ChoiceDialog(title, label, [.. options.Select(o => (o.Id, o.Name))])
+        {
+            Owner = Window.GetWindow(this)
+        };
+
+        return dialog.ShowDialog() == true ? dialog.SelectedId : null;
+    }
+
+    /// <summary>分类列表的一行（Display 带「已停用」后缀，便于一眼看出状态）</summary>
+    public sealed record CategoryRow(long Id, string Display, Category Category);
+
+    /// <summary>菜品列表的一行</summary>
+    public sealed record DishRow(
+        long Id,
+        string Name,
+        string PriceText,
+        string Unit,
+        string KitchenText,
+        string StatusText,
+        Dish Dish);
+
+    /// <summary>出品口下拉项</summary>
+    public sealed record PrinterOption(long? Id, string Display);
+}

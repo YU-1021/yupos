@@ -147,7 +147,7 @@ public class PageLoadTests : IDisposable
                 (AppPages.Dashboard, s => new YuPos.App.Views.DashboardPage(s)),
                 (AppPages.OrderDetail, s => new PlaceholderPage("订单详情")),
                 (AppPages.Orders, s => new PlaceholderPage("订单管理")),
-                (AppPages.Menu, s => new PlaceholderPage("菜单管理")),
+                (AppPages.Menu, s => new YuPos.App.Views.MenuAdminPage(s)),
                 (AppPages.Printers, s => new PlaceholderPage("打印机设置")),
                 (AppPages.Settings, s => new PlaceholderPage("系统设置"))
             };
