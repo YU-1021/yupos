@@ -1,30 +1,39 @@
 <ResourceDictionary
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
 
     <!--
-        ══════════════ 主题（极简） ══════════════
+        ══════════════ 主题：分工说明 ══════════════
 
-        **刻意只用 Setter，不写任何 ControlTemplate。**
+        **控件长什么样，由 HandyControl 负责；这里只管"语义与文字排版"。**
 
-        理由（都是踩过的坑）：自定义 ControlTemplate 会带来两类问题 ——
-          1. 类型/继承写错就闪退（BasedOn 不相关类型、Thickness 当 Width 用）；
-          2. 卡片、间距全手工摆，窗口一缩放或换 DPI 就错位。
-        用原生控件 + 只改几个尺寸属性，外观由 Windows 负责，
-        缩放与 DPI 自适应也是现成的。
+        背景（两次踩坑换来的）：
+          1. 早期把旧版 Electron 观感 1:1 搬过来，写了 1000 多行自定义
+             ControlTemplate —— 结果错位、换 DPI 就崩，还两次启动闪退；
+          2. 之后退回"只用原生控件 + Setter"，确实稳，但界面素得像工具窗口。
+        现在改成本文件只定义**业务语义**（主色/危险/成功/桌台色）、文字样式、
+        点击区域尺寸，控件模板交给 HandyControl（见 App.xaml 的合并顺序）。
 
-        这里只做三件事：
-          ① 统一中文字体（默认字体在中文下不好看）；
-          ② 把按钮/输入框的点击区域放大到适合收银台（触屏与盲按）；
-          ③ 定义一个"主操作"样式，用**加粗放大**而不是换颜色来突出
-             —— 换颜色会和原生模板的悬停效果打架。
+        文件里**仍然不写任何 ControlTemplate** —— 由 UiHygieneTests 守着。
+        需要改控件外观时，优先看 HandyControl 是否已有对应 keyed 样式，
+        不要再回到自绘模板那条路。
     -->
 
-    <!-- 主色（只用于文字强调与选中态，不覆盖控件模板） -->
-    <SolidColorBrush x:Key="Accent" Color="#FF0B5CAB" />
-    <SolidColorBrush x:Key="Danger" Color="#FFB3261E" />
-    <SolidColorBrush x:Key="Ok" Color="#FF1B6B3A" />
-    <SolidColorBrush x:Key="Muted" Color="#FF666666" />
+    <!-- 业务语义色：只表达含义，不参与控件模板 -->
+    <SolidColorBrush x:Key="Accent" Color="#FF1A6EE8" />
+    <SolidColorBrush x:Key="Danger" Color="#FFC0392B" />
+    <SolidColorBrush x:Key="Ok" Color="#FF1B7A4B" />
+    <SolidColorBrush x:Key="Warn" Color="#FFB26A00" />
+    <SolidColorBrush x:Key="Muted" Color="#FF6B7280" />
+
+    <!-- 面与线：页面底、卡片面、次级面、分割线。
+         这四个是替换散落 SystemColors 的落点（页面里不得直接引用 SystemColors） -->
+    <SolidColorBrush x:Key="Canvas" Color="#FFF4F6F9" />
+    <SolidColorBrush x:Key="Surface" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="SurfaceAlt" Color="#FFF7F9FC" />
+    <SolidColorBrush x:Key="Line" Color="#FFDCE1E8" />
+    <SolidColorBrush x:Key="LineStrong" Color="#FFC3CBD6" />
 
     <!-- 桌台图：绿=空闲、红=有人。用浅底深字，远看颜色分得清、近看字也清楚 -->
     <SolidColorBrush x:Key="TableFree" Color="#FFDFF3E3" />
@@ -40,56 +49,70 @@
         <Setter Property="FontSize" Value="14" />
     </Style>
 
-    <!-- 按钮：只放大点击区域，外观交给系统 -->
-    <Style TargetType="Button">
-        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="Padding" Value="12,6" />
-        <Setter Property="MinWidth" Value="88" />
-        <Setter Property="MinHeight" Value="32" />
-        <Setter Property="Margin" Value="0,0,8,0" />
-    </Style>
+    <!--
+        按钮：**不再定义隐式样式**，外观交给 HandyControl 的 Button 模板。
 
-    <!-- 主操作：加粗 + 更大，不换颜色 -->
+        为什么不保留原来的隐式 Button 样式：隐式样式在同一类型上只能有一个生效，
+        我们写一份就等于把 HandyControl 的按钮模板整份盖掉 ——
+        症状是"引了库，按钮还是系统灰块"。
+
+        主操作按钮走独立 key，需要它的地方显式 Style="{StaticResource PrimaryButton}"。
+        BasedOn 用 {x:Type Button}（当前生效的隐式按钮样式，即 HandyControl 那份），
+        这样换皮肤时主操作按钮跟着变，不用改第二处。
+    -->
     <Style
         x:Key="PrimaryButton"
         BasedOn="{StaticResource {x:Type Button}}"
         TargetType="Button">
+        <Setter Property="Background" Value="{StaticResource Accent}" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
         <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="FontSize" Value="15" />
         <Setter Property="MinHeight" Value="40" />
         <Setter Property="MinWidth" Value="120" />
         <Setter Property="Padding" Value="16,8" />
     </Style>
 
-    <Style TargetType="TextBox">
-        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="Padding" Value="6,4" />
-        <Setter Property="MinHeight" Value="30" />
+    <!-- 危险操作按钮：退菜、作废、撤销收款 —— 与主操作同等重要，只换语义色 -->
+    <Style
+        x:Key="DangerButton"
+        BasedOn="{StaticResource {x:Type Button}}"
+        TargetType="Button">
+        <Setter Property="Foreground" Value="{StaticResource Danger}" />
+        <Setter Property="BorderBrush" Value="{StaticResource Danger}" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="Padding" Value="14,6" />
     </Style>
 
-    <Style TargetType="PasswordBox">
-        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="Padding" Value="6,4" />
-        <Setter Property="MinHeight" Value="30" />
-    </Style>
+    <!--
+        输入类控件（TextBox / PasswordBox / ComboBox / ListBox）同样不再写隐式样式：
+        字体由 Window 上的 FontFamily 继承（MainWindow 与三个对话框都设了），
+        其余外观交给 HandyControl。写隐式样式只会把库的模板盖掉。
+    -->
 
-    <Style TargetType="ComboBox">
-        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="MinHeight" Value="30" />
-    </Style>
+    <!--
+        DataGrid：**这里是唯一保留隐式样式的控件**，而且是刻意的。
 
-    <Style TargetType="ListBox">
-        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="14" />
-    </Style>
+        理由：这份样式里除了字体，其余全是**行为**不是外观 ——
+        AutoGenerateColumns=False（列在 XAML 里显式定义，自动生成会多出一堆垃圾列）、
+        IsReadOnly=True、SelectionUnit=FullRow。这些一旦跟着 HandyControl 走，
+        表格会变成可编辑、可新增行，等于把只读报表改成数据录入器。
 
+        代价是 HandyControl 的 DataGrid 外观被这份隐式样式盖掉，
+        所以下面自己把配色补齐（面/线/斑马纹），让它看起来跟新界面是一套。
+    -->
     <Style TargetType="DataGrid">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
         <Setter Property="FontSize" Value="14" />
-        <Setter Property="RowHeight" Value="34" />
+        <Setter Property="RowHeight" Value="36" />
+        <Setter Property="RowBackground" Value="{StaticResource Surface}" />
+        <Setter Property="AlternatingRowBackground" Value="{StaticResource SurfaceAlt}" />
+        <Setter Property="Background" Value="{StaticResource Surface}" />
+        <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+        <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource Line}" />
+        <Setter Property="ColumnHeaderHeight" Value="34" />
         <Setter Property="AutoGenerateColumns" Value="False" />
         <Setter Property="CanUserAddRows" Value="False" />
         <Setter Property="CanUserDeleteRows" Value="False" />
@@ -122,6 +145,21 @@
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{StaticResource Muted}" />
     </Style>
+
+    <!--
+        ══════════════ 尺寸刻度 ══════════════
+
+        只用于 Padding / Margin / MinHeight / MinWidth / FontSize。
+
+        **不要用在 Width / Height 上** —— Thickness 与 double 不通用，
+        写错的表现是"切到那一页就闪退"，而且编译与普通单测都发现不了
+        （本项目真实踩过）。宽高一律用 MinWidth/MinHeight 让内容自己撑。
+    -->
+    <Thickness x:Key="PadCard">12</Thickness>
+    <Thickness x:Key="PadCardLg">16</Thickness>
+    <Thickness x:Key="GapRow">0,0,0,8</Thickness>
+    <sys:Double x:Key="HitMin">36</sys:Double>
+    <sys:Double x:Key="HitTouch">44</sys:Double>
 
     <!-- 金额：等宽数字 + 右对齐，避免个位/十位跳动 -->
     <Style x:Key="Amount" TargetType="TextBlock">
