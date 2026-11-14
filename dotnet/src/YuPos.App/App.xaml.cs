@@ -1,5 +1,9 @@
 using System.IO;
 using System.Windows.Threading;
+// 统一走 HandyControl 的弹窗：外观与其余界面一致（圆角、字体、按钮层级），
+// 而且它把按钮顺序与默认焦点也统一了 —— 原生 MessageBox 在不同 Windows 版本上
+// 按钮顺序与样式都不一样，收银员容易点错。
+using MessageBox = HandyControl.Controls.MessageBox;
 using YuPos.App.Diagnostics;
 using System.Windows;
 using YuPos.App.Services;

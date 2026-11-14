@@ -7,6 +7,7 @@
     Height="780"
     MinWidth="900"
     MinHeight="600"
+    Background="{StaticResource Canvas}"
     FontFamily="{StaticResource UiFont}"
     FontSize="14"
     WindowStartupLocation="CenterScreen">
@@ -26,8 +27,9 @@
         <!--  ══ 顶栏 ══  -->
         <Border
             DockPanel.Dock="Top"
-            Padding="12,8"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            Padding="14,10"
+            Background="{StaticResource Surface}"
+            BorderBrush="{StaticResource Line}"
             BorderThickness="0,0,0,1">
             <DockPanel>
                 <!--  右侧：模式 / 机器号 / 操作员  -->
@@ -78,15 +80,33 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!--  左侧导航：原生 ListBox  -->
+            <!--
+                左侧导航：仍是原生 ListBox。
+
+                为什么**不用** HandyControl 的 SideMenu：3.5.1 里没有这个控件
+                （查过包内的 HandyControl.xml，SideMenu / Card / Tag 都不存在），
+                硬上只能自己拼一套，又回到"自绘"那条错位的老路。
+                这里让 HandyControl 的 ListBox/ListBoxItem 隐式样式接管外观，
+                再用 ItemContainerStyle 把点击区域调到触屏够用的大小。
+            -->
             <ListBox
                 x:Name="NavList"
                 Grid.Column="0"
-                MinWidth="150"
-                Padding="0,4"
-                BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                MinWidth="168"
+                Padding="6,8"
+                Background="{StaticResource Surface}"
+                BorderBrush="{StaticResource Line}"
                 BorderThickness="0,0,1,0"
                 SelectionChanged="OnNavChanged">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="MinHeight" Value="{StaticResource HitTouch}" />
+                        <Setter Property="Padding" Value="10,8" />
+                        <Setter Property="Margin" Value="0,0,0,2" />
+                        <Setter Property="FontSize" Value="14" />
+                        <Setter Property="VerticalContentAlignment" Value="Center" />
+                    </Style>
+                </ListBox.ItemContainerStyle>
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Margin="4,6" Orientation="Horizontal">
@@ -101,7 +121,7 @@
             <Grid Grid.Column="1">
                 <ContentControl x:Name="PageHost" />
 
-                <Border x:Name="LoginGate" Background="{x:Static SystemColors.ControlBrush}">
+                <Border x:Name="LoginGate" Background="{StaticResource Canvas}">
                     <ContentControl x:Name="LoginHost" />
                 </Border>
             </Grid>

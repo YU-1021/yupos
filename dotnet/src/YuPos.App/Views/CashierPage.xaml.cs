@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+// 弹窗统一走 HandyControl（与其余界面同一套外观与按钮顺序）
+using MessageBox = HandyControl.Controls.MessageBox;
 using System.Windows.Media;
 using YuPos.App.Services;
 using YuPos.Domain;
