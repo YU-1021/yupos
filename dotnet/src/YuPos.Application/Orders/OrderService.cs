@@ -494,7 +494,7 @@ public sealed class OrderService
         // 而且报错发生在收款路径上，属于"钱已收、流水写不进"的严重问题。
         // 这个缺陷是单元测试抓出来的。
         var payNo = PayNumbers.Next(_now(), candidate =>
-            _repos.PayTransactions.All().Any(t => string.Equals(t.PayNo, candidate, StringComparison.Ordinal)));
+            PayNoExists(candidate));
 
         _repos.PayTransactions.Insert(new PayTransaction
         {
@@ -548,7 +548,7 @@ public sealed class OrderService
         var order = MarkPaid(orderId, PaymentMethod.WxMicropay, detail.Order.TotalCent, operatorId, paidAt);
 
         var payNo = PayNumbers.Next(_now(), candidate =>
-            _repos.PayTransactions.All().Any(t => string.Equals(t.PayNo, candidate, StringComparison.Ordinal)));
+            PayNoExists(candidate));
 
         _repos.PayTransactions.Insert(new PayTransaction
         {
@@ -569,6 +569,28 @@ public sealed class OrderService
 
         transaction.Commit();
         return order;
+    }
+
+    /// <summary>
+    /// 流水号是否已存在（**点查，不读全表**）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 原先用 <c>_repos.PayTransactions.All().Any(...)</c> 查重：把整张流水表读进内存再逐条比较。
+    /// 28 行时无感，但一年 11 万行后，<b>每次收款</b>都要分配 11 万个对象 + GC，
+    /// 收银台会偶发卡顿 —— 这是"每天大量订单"最先崩的地方。
+    /// </para>
+    /// <para>
+    /// <c>pay_no</c> 有 <c>UNIQUE</c> 约束（SQLite 自动建索引），所以改成点查是 O(log n)。
+    /// </para>
+    /// </remarks>
+    private bool PayNoExists(string payNo)
+    {
+        using var command = _repos.Connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM pay_transaction WHERE pay_no = $no LIMIT 1;";
+        command.Parameters.AddWithValue("$no", payNo);
+
+        return command.ExecuteScalar() is not null;
     }
 
     /// <summary>
