@@ -144,7 +144,8 @@ public partial class TableAdminPage : UserControl
                 $"确定删除「{row.Name}」？\n\n已结账的历史单据仍会保留这个桌名。",
                 "删除桌台",
                 MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning) != MessageBoxResult.OK)
+                MessageBoxImage.Warning,
+                MessageBoxResult.Cancel) != MessageBoxResult.OK)
         {
             return;
         }

@@ -254,11 +254,13 @@ public partial class CashierPage : UserControl
         var amountText = Money.ToYuanWithSymbol(pay)
             + (discount > 0 ? $"（应收 {Money.ToYuanWithSymbol(_selected.TotalCent)}，优惠 {Money.ToYuanWithSymbol(discount)}）" : string.Empty);
 
+        // 默认按钮钉死 Cancel：这是收钱的动作，误按回车不能等于确认收款
         if (MessageBox.Show(
                 $"确认收到现金 {amountText}？\n\n订单 {_selected.OrderNo}　{TableNumber.Display(_selected.TableNo)}",
                 "现金收款",
                 MessageBoxButton.OKCancel,
-                MessageBoxImage.Question) != MessageBoxResult.OK)
+                MessageBoxImage.Question,
+                MessageBoxResult.Cancel) != MessageBoxResult.OK)
         {
             return;
         }

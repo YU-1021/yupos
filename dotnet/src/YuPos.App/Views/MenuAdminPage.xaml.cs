@@ -213,7 +213,8 @@ public partial class MenuAdminPage : UserControl
                 $"确定删除分类「{row.Category.Name}」？\n\n（分类下面还有菜时不允许删除）",
                 "删除分类",
                 MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning) != MessageBoxResult.OK)
+                MessageBoxImage.Warning,
+                MessageBoxResult.Cancel) != MessageBoxResult.OK)
         {
             return;
         }
@@ -342,7 +343,8 @@ public partial class MenuAdminPage : UserControl
                 $"确定删除「{row.Name}」？\n\n（卖出过的菜不允许删除，只能停用）",
                 "删除菜品",
                 MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning) != MessageBoxResult.OK)
+                MessageBoxImage.Warning,
+                MessageBoxResult.Cancel) != MessageBoxResult.OK)
         {
             return;
         }

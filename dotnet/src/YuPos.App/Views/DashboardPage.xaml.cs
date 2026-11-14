@@ -305,7 +305,8 @@ public partial class DashboardPage : UserControl
                 "此操作不可撤销，确定继续？",
                 "清空所有订单",
                 MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning) != MessageBoxResult.OK)
+                MessageBoxImage.Warning,
+                MessageBoxResult.Cancel) != MessageBoxResult.OK)
         {
             return;
         }

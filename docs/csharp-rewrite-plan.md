@@ -113,11 +113,21 @@ CANCELLED→ （终态）
 | 放大点击区域（`Padding` / `MinHeight`） | 写死的像素宽（`Width="320"`） |
 | 少量语义色（危险/成功/次要文字） | 散落在页面里的色值字面量 |
 
-**机器校验**（`UiHygieneTests`）：
+**机器校验**（`UiHygieneTests`，共 7 条）：
+
 ① 色值只能写在 `Themes/AppTheme.xaml`；
 ② 所有 `{StaticResource}` 引用必须有定义（否则启动闪退）；
 ③ 页面与主题都**不得出现 `ControlTemplate`**；
-④ 页面**不得直接引用 `SystemColors`**（改用 `Line` / `LineStrong` / `Canvas` / `Surface` 令牌）。
+④ 页面**不得直接引用 `SystemColors`**（改用 `Line` / `LineStrong` / `Canvas` / `Surface` 令牌）；
+⑤ **隐式样式必须 `BasedOn` 库的隐式样式**（唯一例外：`TargetType="Control"`，
+   WPF 按精确类型匹配，它不会替换任何具体控件的样式）；
+⑥ **确认类弹窗必须显式指定默认按钮**（`OKCancel` 必须配 `MessageBoxResult`）；
+⑦ 名称里不得泄漏类型名（另一份测试守）。
+
+> **静态自检的计数口径**：③④ 报的"0 处"是**排除 XML 注释之后**的计数。
+> 源码注释里仍会举例写到 `ControlTemplate` / `SystemColors` 字样
+> （测试用 `StripXmlComments` 先剥注释再扫）。
+> 用 `grep` 直接复核会数到这几处注释，**不要据此判断测试失效**。
 
 ### 4.2 第三方界面库：HandyControl 3.5.1（2026-11 引入）
 
@@ -134,10 +144,21 @@ CANCELLED→ （终态）
 
 三条配套约定，改动前先看：
 
-1. **不要给控件写隐式样式**（`<Style TargetType="Button">`）——隐式样式在同一类型上
-   只能生效一个，写一份就把库的模板整份盖掉，症状是"引了库，按钮还是灰块"。
-   例外只有 `DataGrid`：那份样式里是**行为**（`AutoGenerateColumns=False`、
-   `IsReadOnly`、`SelectionUnit=FullRow`），跟着库走会把只读报表变成数据录入器。
+1. **给控件写隐式样式必须 `BasedOn` 库的隐式样式**——隐式样式在同一类型上只能生效一个，
+   不写 `BasedOn` 就把库那份整份扔掉，症状是"引了库，按钮还是灰块"。
+
+   ```xml
+   <!-- 对：继承库外观，只补行为 -->
+   <Style TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
+       <Setter Property="IsReadOnly" Value="True" />
+   </Style>
+   ```
+
+   `DataGrid` 是唯一保留隐式样式的控件，且**只放行为**（`AutoGenerateColumns=False`、
+   `IsReadOnly`、`SelectionUnit=FullRow`…）——不写外观（行高、行背景、边框、网格线、
+   表头高度都交给库），否则又变成"同一屏两套外观"。
+   唯一不需要 `BasedOn` 的是 `TargetType="Control"`：WPF 按精确类型匹配，
+   它只加可继承属性（字体），不会替换任何具体控件。
 2. **不要开 `.NET 10` 的 `ThemeMode`（Fluent）**：系统模板会与 HandyControl 互相覆盖，
    同一控件一会儿一种外观。二者只能选一个，这里选 HandyControl。
 3. **引用库的画笔/样式用 `{DynamicResource}`**：库的画笔是换皮肤时会变的，

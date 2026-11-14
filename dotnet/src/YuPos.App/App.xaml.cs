@@ -89,13 +89,12 @@ public partial class App : System.Windows.Application
         {
             AppLog.Warn("已有实例在运行，本次启动退出");
 
-            MessageBox.Show(
+            ShowFatal(
                 "收银程序已经在运行了。\n\n"
                 + "同时开两个会让单号重复、两台界面各改各的，所以这里不让开第二个。\n\n"
                 + "请切换到已经开着的那个窗口；如果找不到它，"
                 + "先在任务栏里找一找，或重启电脑后再试。",
                 "yupos 已经在运行",
-                MessageBoxButton.OK,
                 MessageBoxImage.Information);
 
             Shutdown(0);
@@ -124,12 +123,11 @@ public partial class App : System.Windows.Application
         {
             // 装配失败：把原因说清楚再退出，不要崩在后台
             var detail = log.Count > 0 ? $"\n\n启动过程：\n  {string.Join("\n  ", log)}" : string.Empty;
-            MessageBox.Show(
+            ShowFatal(
                 $"启动失败，无法打开数据库。\n\n{ex.Message}{detail}\n\n" +
                 $"数据库位置：\n{AppServices.DatabaseFile}\n\n" +
                 "请确认该文件没有被其它程序占用，并检查磁盘空间。",
                 "yupos 启动失败",
-                MessageBoxButton.OK,
                 MessageBoxImage.Error);
 
             Shutdown(1);
@@ -260,6 +258,27 @@ public partial class App : System.Windows.Application
     }
 
     /// <summary>
+    /// 启动阶段的致命提示：**用原生 MessageBox**，不用 HandyControl。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 用到它的两处都在装配完成之前：单实例冲突、数据库打不开。
+    /// </para>
+    /// <para>
+    /// <b>报错通道要依赖最少</b>：界面库在这一刻若因任何原因构造失败
+    /// （主题包没找到、字体缺失、DPI 相关初始化异常），
+    /// 表现就是"程序一声不响地退出"—— 比样式不统一糟糕得多。
+    /// 先用全名调用绕开文件顶部的别名。
+    /// </para>
+    /// <para>
+    /// 正常运行中的提示（<see cref="OnDispatcherException"/>）仍走 HandyControl：
+    /// 那时界面已经起来了，样式统一更重要。
+    /// </para>
+    /// </remarks>
+    private static void ShowFatal(string text, string title, MessageBoxImage icon) =>
+        System.Windows.MessageBox.Show(text, title, MessageBoxButton.OK, icon);
+
+    /// <summary>
     /// 非界面线程异常：进程保不住了，至少把遗言写下来。
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
@@ -327,7 +346,8 @@ public partial class App : System.Windows.Application
                 "此操作不可撤销，确定继续？",
                 "清空所有订单",
                 MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning);
+                MessageBoxImage.Warning,
+                MessageBoxResult.Cancel);
 
             if (answer != MessageBoxResult.OK)
             {

@@ -191,7 +191,8 @@ public partial class PrinterSettingsPage : UserControl
                 $"确定删除「{row.Printer.Name}」？\n\n它的「分类 → 出品口」绑定会一并清掉；历史打印记录不受影响。",
                 "删除打印机",
                 MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning) != MessageBoxResult.OK)
+                MessageBoxImage.Warning,
+                MessageBoxResult.Cancel) != MessageBoxResult.OK)
         {
             return;
         }

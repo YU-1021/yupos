@@ -103,16 +103,17 @@
         代价是 HandyControl 的 DataGrid 外观被这份隐式样式盖掉，
         所以下面自己把配色补齐（面/线/斑马纹），让它看起来跟新界面是一套。
     -->
-    <Style TargetType="DataGrid">
-        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="RowHeight" Value="36" />
-        <Setter Property="RowBackground" Value="{StaticResource Surface}" />
-        <Setter Property="AlternatingRowBackground" Value="{StaticResource SurfaceAlt}" />
-        <Setter Property="Background" Value="{StaticResource Surface}" />
-        <Setter Property="BorderBrush" Value="{StaticResource Line}" />
-        <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource Line}" />
-        <Setter Property="ColumnHeaderHeight" Value="34" />
+    <!--
+        DataGrid：**只补行为，外观交给 HandyControl**。
+
+        ‼️ 必须 BasedOn 库的隐式样式（{x:Type DataGrid}）。
+        隐式样式同类型只能活一个 —— 不写 BasedOn 就等于把库那份整份扔掉，
+        结果是"按钮、输入框是库的观感，表格还是旧观感"，同一屏两套外观（踩过）。
+
+        这里只留**行为**setter：只读报表不能被点成数据录入器。
+        外观类（行高、行背景、边框、网格线、表头高度）一律删掉，让库决定。
+    -->
+    <Style TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
         <Setter Property="AutoGenerateColumns" Value="False" />
         <Setter Property="CanUserAddRows" Value="False" />
         <Setter Property="CanUserDeleteRows" Value="False" />

@@ -204,4 +204,195 @@ public class UiHygieneTests
             "（Line / LineStrong / Canvas / Surface / SurfaceAlt）：\n  " +
             string.Join("\n  ", problems));
     }
+
+    /// <summary>
+    /// **隐式样式必须 BasedOn 库的隐式样式**（除基类型 <c>Control</c> 外）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 隐式样式（不带 <c>x:Key</c>）在同一个类型上只能生效一个。
+    /// 我们自己写一份 <c>TargetType="DataGrid"</c> 却没 <c>BasedOn</c>，
+    /// 等于把 HandyControl 那份**整份扔掉** —— 表现是
+    /// "按钮、输入框是库的观感，表格还是旧观感"，同一屏两套外观。
+    /// 这个 bug 在引入 HandyControl 的改造里真实发生过（DataGrid），
+    /// 所以加这条守卫。
+    /// </para>
+    /// <para>
+    /// <b>为什么 <c>Control</c> 例外</b>：WPF 按**精确类型**匹配隐式样式，
+    /// <c>TargetType="Control"</c> 不会替换任何具体控件（Button/TextBox…）的样式，
+    /// 它只是给所有控件加一层可继承属性（字体等）。这是本项目唯一的例外。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 隐式样式必须继承库的样式()
+    {
+        var problems = new List<string>();
+
+        foreach (var file in ThemeFiles())
+        {
+            var text = StripXmlComments(File.ReadAllText(file));
+
+            foreach (Match match in Regex.Matches(text, @"<Style\b[^>]*>", RegexOptions.Singleline))
+            {
+                var tag = match.Value;
+
+                var hasKey = Regex.IsMatch(tag, @"x:Key\s*=");
+                var hasBasedOn = Regex.IsMatch(tag, @"BasedOn\s*=");
+                var target = Regex.Match(tag, @"TargetType\s*=\s*""([^""]+)""").Groups[1].Value;
+
+                if (hasKey || hasBasedOn)
+                {
+                    continue;
+                }
+
+                if (string.Equals(target, "Control", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                problems.Add($"{Path.GetFileName(file)}：隐式样式 TargetType=\"{target}\" 没有 BasedOn");
+            }
+        }
+
+        Assert.True(
+            problems.Count == 0,
+            "以下隐式样式会**整份盖掉** HandyControl 的控件外观 —— " +
+            "请加 BasedOn=\"{StaticResource {x:Type 该类型}}\"，只补行为 setter：\n  " +
+            string.Join("\n  ", problems));
+    }
+
+    /// <summary>
+    /// **确认类弹窗必须显式指定默认按钮**。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 原生 MessageBox 的默认按钮随 Windows 版本变，HandyControl 的也有自己的默认。
+    /// 不写死就出现"误按回车等于确认"——收款、删除菜品、清空订单这些
+    /// 都在这条线上，代价是把钱点错或把数据删掉。
+    /// </para>
+    /// <para>
+    /// 实际发生过：收款确认与退菜确认在同一文件里，一个写了 <c>MessageBoxResult.Cancel</c>、
+    /// 一个没写。所以这条守卫按"<c>OKCancel</c> 必须配 <c>MessageBoxResult</c>"来查。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 确认类弹窗必须指定默认按钮()
+    {
+        var problems = new List<string>();
+
+        foreach (var file in AppCodeFiles())
+        {
+            var text = File.ReadAllText(file);
+
+            foreach (Match match in Regex.Matches(text, @"MessageBox\.Show\s*\("))
+            {
+                // 只取**实参**（括号配对到收尾），不能取到后面那句
+                // `!= MessageBoxResult.OK` —— 那是判断，不是默认按钮（踩过：
+                // 最早按固定字宽截窗口，结果永远能匹配到，守卫等于没写）
+                var open = match.Index + match.Length - 1;
+                var args = ArgumentsOf(text, open);
+
+                if (args is null)
+                {
+                    continue;
+                }
+
+                if (!args.Contains("MessageBoxButton.OKCancel", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (!Regex.IsMatch(args, @"MessageBoxResult\.(OK|Cancel|Yes|No)"))
+                {
+                    problems.Add($"{Path.GetFileName(file)}：OKCancel 弹窗没指定默认按钮");
+                }
+            }
+        }
+
+        Assert.True(
+            problems.Count == 0,
+            "以下确认弹窗没显式指定默认按钮 —— 请补 MessageBoxResult.Cancel" +
+            "（删除/收款这类操作，误按回车不能等于确认）：\n  " +
+            string.Join("\n  ", problems));
+    }
+
+    /// <summary>
+    /// 取出从 <paramref name="openParen"/> 起、括号配对内的实参文本。
+    /// </summary>
+    /// <remarks>
+    /// 字符串字面量里的括号不参与配对（弹窗文案里有「（）」），
+    /// 所以扫描时跳过引号内部。
+    /// </remarks>
+    private static string? ArgumentsOf(string text, int openParen)
+    {
+        var depth = 0;
+        var inString = false;
+        var inChar = false;
+
+        for (var i = openParen; i < text.Length; i++)
+        {
+            var c = text[i];
+
+            if (inString)
+            {
+                if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    inString = false;
+                }
+
+                continue;
+            }
+
+            if (inChar)
+            {
+                if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c == '\'')
+                {
+                    inChar = false;
+                }
+
+                continue;
+            }
+
+            switch (c)
+            {
+                case '"':
+                    inString = true;
+                    break;
+                case '\'':
+                    inChar = true;
+                    break;
+                case '(':
+                    depth++;
+                    break;
+                case ')':
+                    depth--;
+                    if (depth == 0)
+                    {
+                        return text[(openParen + 1)..i];
+                    }
+
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>App 项目里的全部 C#（不含生成目录）</summary>
+    private static IReadOnlyList<string> AppCodeFiles() =>
+        [.. Directory
+            .EnumerateFiles(AppRoot, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .OrderBy(f => f, StringComparer.Ordinal)];
 }
