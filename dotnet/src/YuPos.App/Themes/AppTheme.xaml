@@ -43,6 +43,24 @@
 
     <FontFamily x:Key="UiFont">Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>
 
+    <!--
+        ══════════════ 尺寸刻度 ══════════════
+
+        只用于 Padding / Margin / MinHeight / MinWidth / FontSize。
+
+        **不要用在 Width / Height 上** —— Thickness 与 double 不通用，
+        写错的表现是"切到那一页就闪退"，而且编译与普通单测都发现不了
+        （本项目真实踩过）。宽高一律用 MinWidth/MinHeight 让内容自己撑。
+
+        ‼️ 这组令牌必须定义在所有样式**之前**：StaticResource 要求先定义后引用，
+        写在后面会变成"引用不存在的资源"，加载即抛异常。
+    -->
+    <Thickness x:Key="PadCard">12</Thickness>
+    <Thickness x:Key="PadCardLg">16</Thickness>
+    <Thickness x:Key="GapRow">0,0,0,8</Thickness>
+    <sys:Double x:Key="HitMin">36</sys:Double>
+    <sys:Double x:Key="HitTouch">44</sys:Double>
+
     <!-- 全局字体 -->
     <Style TargetType="Control">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
@@ -50,15 +68,42 @@
     </Style>
 
     <!--
-        按钮：**不再定义隐式样式**，外观交给 HandyControl 的 Button 模板。
+        ══════════════ Button：解除库写死的高度 ══════════════
 
-        为什么不保留原来的隐式 Button 样式：隐式样式在同一类型上只能有一个生效，
-        我们写一份就等于把 HandyControl 的按钮模板整份盖掉 ——
-        症状是"引了库，按钮还是系统灰块"。
+        HandyControl 的 ButtonBase 样式把 **Height 写死 28**、**FontSize 写死 12**。
+        两个后果都是真实发生过的：
 
-        主操作按钮走独立 key，需要它的地方显式 Style="{StaticResource PrimaryButton}"。
-        BasedOn 用 {x:Type Button}（当前生效的隐式按钮样式，即 HandyControl 那份），
-        这样换皮肤时主操作按钮跟着变，不用改第二处。
+        1. 两行内容的按钮被裁 —— 点菜页的菜品卡片（菜名 + 价格）需要约 42px，
+           被压到 36（我们的 MinHeight）后，价格那行被切掉一半。
+           WPF 里固定 Height 优先，MinHeight 只能在更大时兜底，所以原来那点
+           MinHeight 救不回来。
+        2. 按钮内文字比令牌层小 2px（14 → 12），整屏看着"缩了一号"。
+
+        Height 改回 Auto（= double.NaN）：让内容决定高度。
+        MinHeight 仍用 HitMin(36)：收银台要能点准。
+
+        ‼️ 本样式必须写在 PrimaryButton / SecondaryButton **之前**：
+        它们 BasedOn="{StaticResource {x:Type Button}}"，写在后面就继承不到这一层，
+        库的 Height=28 会残留（现在靠它们自己的 MinHeight 才没被裁，属于侥幸）。
+
+        BasedOn 也不能省：库的模板、悬停/按下态、换皮肤仍归库管，我们只补尺寸与字号。
+    -->
+    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Height" Value="Auto" />
+        <Setter Property="MinHeight" Value="{StaticResource HitMin}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="Padding" Value="12,6" />
+    </Style>
+
+    <!--
+        业务按钮外观（主操作/危险操作）走独立 key，需要的地方显式引用。
+
+        为什么用独立 key 而不是再写一份隐式样式：隐式样式在同一类型上只能有一个，
+        上面那份已经占了位置。业务按钮只需改颜色/字重，用 key 更明确，
+        也不会意外波及普通按钮。
+
+        BasedOn 用 {x:Type Button}：指向**上面那份隐式样式**（再往上才是库），
+        所以 Height=Auto 与 MinHeight 会继承下来，换皮肤时也跟着库变。
     -->
     <Style
         x:Key="PrimaryButton"
@@ -146,21 +191,6 @@
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{StaticResource Muted}" />
     </Style>
-
-    <!--
-        ══════════════ 尺寸刻度 ══════════════
-
-        只用于 Padding / Margin / MinHeight / MinWidth / FontSize。
-
-        **不要用在 Width / Height 上** —— Thickness 与 double 不通用，
-        写错的表现是"切到那一页就闪退"，而且编译与普通单测都发现不了
-        （本项目真实踩过）。宽高一律用 MinWidth/MinHeight 让内容自己撑。
-    -->
-    <Thickness x:Key="PadCard">12</Thickness>
-    <Thickness x:Key="PadCardLg">16</Thickness>
-    <Thickness x:Key="GapRow">0,0,0,8</Thickness>
-    <sys:Double x:Key="HitMin">36</sys:Double>
-    <sys:Double x:Key="HitTouch">44</sys:Double>
 
     <!-- 金额：等宽数字 + 右对齐，避免个位/十位跳动 -->
     <Style x:Key="Amount" TargetType="TextBlock">

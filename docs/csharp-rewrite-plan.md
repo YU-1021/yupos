@@ -164,6 +164,42 @@ CANCELLED→ （终态）
 3. **引用库的画笔/样式用 `{DynamicResource}`**：库的画笔是换皮肤时会变的，
    用 `StaticResource` 拿到的是一份快照，换皮后不跟着变。
 
+### 4.2.1 已知的库约束：Button 高度写死 28
+
+**症状**（真机踩到）：点菜页菜品卡片是两行（菜名 + 价格），价格那一行被裁掉一半；
+整屏看过去所有按钮都"缩了一号"。
+
+**根因**（把库的资源字典装进 `Application.Resources` 逐层打印确认）：
+
+```
+Button 隐式样式链
+  第 2 层  Template = ControlTemplate
+  第 3 层  Height = 28   Padding = 10,5   FontSize = 12   ← ButtonBase 层写死
+```
+
+`Height` 是固定值，WPF 里它优先于内容；我们只设 `MinHeight=36`，所以卡片卡在 36，
+而两行内容 + 上下 padding 需要约 42 → 裁掉。`FontSize=12` 又让按钮文字比令牌层的 14 小 2px。
+
+**处理**：`AppTheme.xaml` 里一条隐式 Button 样式（位于 `PrimaryButton` **之前**，
+否则业务按钮继承不到）：
+
+```xml
+<Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+    <Setter Property="Height" Value="Auto" />          <!-- 解除写死的 28 -->
+    <Setter Property="MinHeight" Value="{StaticResource HitMin}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Padding" Value="12,6" />
+</Style>
+```
+
+**守卫**：`ButtonLayoutTests` 真实布局后量像素 ——
+卡片高度必须被内容撑开（≥40）、每行文字的下沿必须还在卡片里。
+反向验证：去掉 `Height="Auto"` 后卡片正好回到 36px，测试精确变红。
+
+> 同类坑：`ToggleButton` 也是 `Height=28`（项目当前未使用）；
+> `TextBox`/`ComboBox`/`DatePicker` 给的是 `MinHeight=28`（下限，不会裁）。
+
+
 引入前已确认包内可用控件（查 `HandyControl.xml`）：**有** `Growl`、`MessageBox`、
 `NumericUpDown`、`ToggleBlock`、`InfoElement` 附加属性；**没有** `SideMenu`、
 `Card`、`Tag` —— 导航与卡片不要按这三个去设计。

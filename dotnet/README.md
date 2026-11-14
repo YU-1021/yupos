@@ -79,10 +79,15 @@ Domain  ←  Data
 界面库用 **HandyControl 3.5.1**（MIT，零传递依赖）。分工与配套约定写在
 `../docs/csharp-rewrite-plan.md` 的 §4.2，这里只记最容易犯的三条：
 
-1. **别给控件写隐式样式**（`<Style TargetType="Button">`）——会把库的模板整份盖掉，
-   症状是"引了库，界面没变"。唯一例外是 `DataGrid`（里面是行为不是外观）。
+1. **写隐式样式必须 `BasedOn` 库的样式**（`BasedOn="{StaticResource {x:Type Button}}"`）——
+   不写 `BasedOn` 就是把库那份整份扔掉，症状是"引了库，界面没变"。
+   隐式样式里**只补尺寸/字号/行为**，外观仍归库。
 2. **别开 `.NET 10` 的 `ThemeMode`（Fluent）**：与 HandyControl 模板互相覆盖。
 3. **引用库的画笔/样式用 `{DynamicResource}`**，换皮肤才会跟着变。
+4. **库把 `Button` 的高度写死 28、字号写死 12**（`ButtonBase` 层）。
+   两行内容的按钮会被裁 —— 点菜页菜品卡片的价格就是这么被切掉的。
+   已在 `AppTheme.xaml` 里用一条隐式 Button 样式改回 `Height="Auto"`，
+   并用 `ButtonLayoutTests` 量像素守住。
 
 界面回退锚点：tag `pre-ui-refactor`（引入 HandyControl 之前的 `csharp-rewrite`）。
 
