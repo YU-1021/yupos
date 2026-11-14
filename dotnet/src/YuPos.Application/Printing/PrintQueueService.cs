@@ -146,7 +146,8 @@ public sealed class PrintQueueService
         var status = NormalizeStatus(query.Status);
         var pageSize = query.PageSize <= 0 ? 50 : query.PageSize;
 
-        var (from, to) = Window(query.From, query.To);
+        // 队列是内存数据、只看"当下这批"，不做日期窗口
+        var (from, to) = (string.Empty, "9999-12-31 23:59:59");
 
         // 先把"日期 + 关键字"筛出来（汇总与列表共用这一层）
         var scoped = _repos.PrintTickets.All()
@@ -291,13 +292,10 @@ public sealed class PrintQueueService
     /// <remarks>
     /// 待打印 / 失败 / 已作废一律不动 —— 清掉待办等于把人要干的活扔了。
     /// </remarks>
-    public int PurgeSuccess(TimeSpan keep)
+    public int ClearSuccess()
     {
-        var before = AppTime.ToDbText(_now() - keep);
-
         var victims = _repos.PrintTickets.All()
             .Where(t => t.Status == TicketStatus.Success)
-            .Where(t => string.CompareOrdinal(t.CreatedAt, before) < 0)
             .ToList();
 
         foreach (var ticket in victims)

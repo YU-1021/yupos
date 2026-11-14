@@ -1,4 +1,4 @@
-schema-version=2
+schema-version=1
 tables=14
 table|category
   column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1

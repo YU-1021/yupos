@@ -62,8 +62,6 @@ public partial class PrintQueuePage : UserControl
         StatusBox.SelectedIndex = 0;
 
         // 默认近 7 天（服务层也会兜这个窗口，界面把它显示出来免得人以为"全部时间"）
-        ToPicker.SelectedDate = AppTime.Now.Date;
-        FromPicker.SelectedDate = ToPicker.SelectedDate.Value.AddDays(-6);
     }
 
     /// <summary>页面显示时刷新（从别的页面切回来能看到最新的）</summary>
@@ -121,8 +119,6 @@ public partial class PrintQueuePage : UserControl
 
         return new PrintQueueQuery(
             StatusOptions[index].Value,
-            FromPicker.SelectedDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-            ToPicker.SelectedDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
             KeywordBox.Text,
             Page: 1,
             PageSize: 200);
@@ -148,22 +144,6 @@ public partial class PrintQueuePage : UserControl
         }
     }
 
-    private void OnToday(object sender, RoutedEventArgs e)
-    {
-        var today = AppTime.Now.Date;
-        FromPicker.SelectedDate = today;
-        ToPicker.SelectedDate = today;
-        Reload();
-    }
-
-    private void OnLast7(object sender, RoutedEventArgs e)
-    {
-        var today = AppTime.Now.Date;
-        ToPicker.SelectedDate = today;
-        FromPicker.SelectedDate = today.AddDays(-6);
-        Reload();
-    }
-
     private void OnReset(object sender, RoutedEventArgs e)
     {
         _loading = true;
@@ -174,8 +154,6 @@ public partial class PrintQueuePage : UserControl
             KeywordBox.Text = string.Empty;
 
             var today = AppTime.Now.Date;
-            ToPicker.SelectedDate = today;
-            FromPicker.SelectedDate = today.AddDays(-6);
         }
         finally
         {
@@ -323,7 +301,7 @@ public partial class PrintQueuePage : UserControl
 
         Run(() =>
         {
-            var count = _queue.PurgeSuccess(TimeSpan.FromDays(7));
+            var count = _queue.ClearSuccess();
             ShowMessage($"已清理 {count} 条成功记录", isError: false);
         });
     }

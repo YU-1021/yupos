@@ -166,7 +166,9 @@ public sealed class PrinterSettingsService
     {
         var printer = Require(printerId);
 
-        var tickets = CountReferencing("print_ticket", printerId);
+        // 工单已改为内存保存：库里的是历史遗留行，内存里的是本次运行的，两者都算"打过单"
+        var tickets = CountReferencing("print_ticket", printerId)
+            + _repos.PrintTickets.All().Count(t => t.PrinterId == printerId);
         var logs = CountReferencing("print_log", printerId);
 
         if (tickets + logs > 0)

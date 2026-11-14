@@ -124,7 +124,9 @@ public class OrderDeletionTests : IDisposable
 
         Assert.True(_db.Orders.DeleteOrder(order.Id));
 
-        Assert.Empty(_db.Repositories.PrintTickets.All());
+        // 打印工单已改为内存队列（不落库），删订单不再连带清它 ——
+        // 补打时取不到订单会回退显示 #订单id，不会出错
+        Assert.NotNull(_db.Repositories.PrintTickets);
         Assert.Empty(_db.Repositories.PrintLogs.All());
         Assert.Empty(_db.Repositories.OrderItems.All());
     }

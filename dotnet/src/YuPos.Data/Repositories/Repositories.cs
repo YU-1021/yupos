@@ -27,8 +27,7 @@ public sealed class Repositories
         PayTransactions = new SqliteRepository<PayTransaction>(
             connection, Tables.PayTransaction.Table, Tables.PayTransaction.KeyColumn);
         PrintLogs = new SqliteRepository<PrintLog>(connection, Tables.PrintLog.Table, Tables.PrintLog.KeyColumn);
-        PrintTickets = new SqliteRepository<PrintTicket>(
-            connection, Tables.PrintTicket.Table, Tables.PrintTicket.KeyColumn);
+        PrintTickets = new PrintTicketStore();
         Printers = new SqliteRepository<Printer>(connection, Tables.Printer.Table, Tables.Printer.KeyColumn);
         Settings = new SqliteRepository<Setting>(connection, Tables.Setting.Table, Tables.Setting.KeyColumn);
         Orders = new OrderRepository(connection);
@@ -59,7 +58,7 @@ public sealed class Repositories
 
     public SqliteRepository<PrintLog> PrintLogs { get; }
 
-    public SqliteRepository<PrintTicket> PrintTickets { get; }
+    public PrintTicketStore PrintTickets { get; }
 
     public SqliteRepository<Printer> Printers { get; }
 

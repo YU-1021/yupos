@@ -38,8 +38,8 @@ namespace YuPos.Data.Sqlite;
 /// </summary>
 internal static class Migrations
 {
-    /// <summary>最新结构版本（v1 = 合并后的干净基线；v2 = print_ticket 允许 VOIDED）</summary>
-    public const int LatestVersion = 2;
+    /// <summary>最新结构版本（v1 = 合并后的干净基线）</summary>
+    public const int LatestVersion = 1;
 
     /// <summary>
     /// 全部迁移。
@@ -51,8 +51,7 @@ internal static class Migrations
     /// </remarks>
     public static readonly IReadOnlyList<Migration> All =
     [
-        new(1, "baseline", Baseline),
-        new(2, "print_ticket.status 允许 VOIDED（人工标记不再打）", M002TicketStatusVoided)
+        new(1, "baseline", Baseline)
     ];
 
     /// <summary>

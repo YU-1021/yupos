@@ -37,26 +37,6 @@
             <TextBlock
                 Margin="0,0,6,0"
                 VerticalAlignment="Center"
-                Text="从" />
-            <DatePicker
-                x:Name="FromPicker"
-                Width="130"
-                Margin="0,0,8,0"
-                SelectedDateChanged="OnFilterChanged" />
-
-            <TextBlock
-                Margin="0,0,6,0"
-                VerticalAlignment="Center"
-                Text="到" />
-            <DatePicker
-                x:Name="ToPicker"
-                Width="130"
-                Margin="0,0,12,0"
-                SelectedDateChanged="OnFilterChanged" />
-
-            <TextBlock
-                Margin="0,0,6,0"
-                VerticalAlignment="Center"
                 Text="单号/桌号" />
             <TextBox
                 x:Name="KeywordBox"
@@ -64,15 +44,6 @@
                 Margin="0,0,12,0"
                 KeyDown="OnKeywordKeyDown"
                 TextChanged="OnKeywordChanged" />
-
-            <Button
-                Margin="0,0,6,0"
-                Click="OnToday"
-                Content="今天" />
-            <Button
-                Margin="0,0,6,0"
-                Click="OnLast7"
-                Content="近 7 天" />
             <Button
                 Margin="0,0,6,0"
                 Click="OnReset"
@@ -96,7 +67,7 @@
                 <Button
                     x:Name="PurgeButton"
                     Click="OnPurge"
-                    Content="清理成功历史（保留 7 天）" />
+                    Content="清空已成功的记录" />
             </StackPanel>
 
             <TextBlock
@@ -105,13 +76,20 @@
                 FontWeight="Bold" />
         </DockPanel>
 
+        <TextBlock
+            Grid.Row="1"
+            Margin="0,0,0,10"
+            Foreground="{StaticResource Muted}"
+            TextWrapping="Wrap"
+            Text="这些记录只在本次运行期间保留，重启后清空 —— 没补打的请当场补掉。" />
+
         <!--  ══ 列表 ══  -->
         <DataGrid
             x:Name="QueueGrid"
             Grid.Row="2"
             SelectionChanged="OnSelectionChanged">
             <DataGrid.Columns>
-                <DataGridTextColumn Binding="{Binding CreatedAt}" Header="时间" />
+                
                 <DataGridTextColumn Binding="{Binding TicketNo}" Header="工单号" />
                 <DataGridTextColumn Binding="{Binding OrderNo}" Header="订单号" />
                 <DataGridTextColumn Binding="{Binding TableText}" Header="桌号" />

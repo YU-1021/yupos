@@ -113,9 +113,11 @@ public class PrintQueueServiceTests : IDisposable
 
     // ─────────────────────────── 查询 ───────────────────────────
 
-    /// <summary>默认窗口：近 7 天。更早的单不该出现在默认视图里。</summary>
+    /// <summary>
+    /// **不按日期过滤**：队列是内存数据，只看"当下这批"，很早的单照样列出来。
+    /// </summary>
     [Fact]
-    public void 默认只列近七天()
+    public void 不按日期过滤()
     {
         var now = _db.Now;
         Ticket(TicketStatus.Success, createdAt: Db(now.AddDays(-1)));
@@ -123,8 +125,8 @@ public class PrintQueueServiceTests : IDisposable
 
         var result = Query();
 
-        Assert.Equal(1, result.Totals.All);
-        Assert.Single(result.Rows);
+        Assert.Equal(2, result.Totals.All);
+        Assert.Equal(2, result.Rows.Count);
     }
 
     [Fact]
@@ -337,11 +339,11 @@ public class PrintQueueServiceTests : IDisposable
     }
 
     /// <summary>
-    /// 清理只清**成功且够旧**的；待打印/失败/作废一条都不能动 ——
+    /// 清空只清**成功**的；待打印/失败/作废一条都不能动 ——
     /// 清掉待办等于把人要干的活扔了。
     /// </summary>
     [Fact]
-    public void 清理只清成功的旧记录()
+    public void 清空只清成功的不动待办()
     {
         var old = Db(_db.Now.AddDays(-10));
         var fresh = Db(_db.Now.AddHours(-1));
@@ -351,11 +353,11 @@ public class PrintQueueServiceTests : IDisposable
         Ticket(TicketStatus.Pending, createdAt: old);
         var freshSuccess = Ticket(TicketStatus.Success, createdAt: fresh);
 
-        var purged = _queue.PurgeSuccess(TimeSpan.FromDays(7));
+        var purged = _queue.ClearSuccess();
 
-        Assert.Equal(1, purged);
+        Assert.Equal(2, purged);
         Assert.Null(_db.Repositories.PrintTickets.GetByKey(oldSuccess));
-        Assert.NotNull(_db.Repositories.PrintTickets.GetByKey(freshSuccess));
+        Assert.Null(_db.Repositories.PrintTickets.GetByKey(freshSuccess));
 
         // 老单在默认 7 天窗口外，所以这里直接查仓储确认"待办一条没少"
         var left = _db.Repositories.PrintTickets.All();
