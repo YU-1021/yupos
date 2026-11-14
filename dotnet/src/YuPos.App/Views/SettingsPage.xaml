@@ -236,7 +236,7 @@
         <Border
             Grid.Row="1"
             Padding="8"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderBrush="{StaticResource Line}"
             BorderThickness="0,1,0,0">
             <TextBlock
                 x:Name="FooterText"

@@ -35,7 +35,7 @@
                 <Border
                     DockPanel.Dock="Bottom"
                     Padding="6"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,0,0">
                     <UniformGrid Columns="2">
                         <Button
@@ -66,7 +66,7 @@
                 <DataGrid
                     x:Name="PrinterGrid"
                     AutoGenerateColumns="False"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,1,0"
                     IsReadOnly="True"
                     SelectionChanged="OnPrinterChanged"
@@ -96,7 +96,7 @@
                 Grid.Column="1"
                 Width="4"
                 HorizontalAlignment="Stretch"
-                Background="{x:Static SystemColors.ControlDarkBrush}"
+                Background="{StaticResource LineStrong}"
                 ResizeBehavior="PreviousAndNext" />
 
             <!--  ══ 表单 ══  -->
@@ -160,7 +160,7 @@
         <Border
             Grid.Row="1"
             Padding="8"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderBrush="{StaticResource Line}"
             BorderThickness="0,1,0,0">
             <TextBlock
                 Foreground="{StaticResource Muted}"

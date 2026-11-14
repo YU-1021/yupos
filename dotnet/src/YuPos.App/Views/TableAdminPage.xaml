@@ -35,7 +35,7 @@
                     Text="区域" />
                 <ListBox
                     x:Name="AreaList"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,1,0"
                     DisplayMemberPath="Display"
                     SelectionChanged="OnAreaChanged" />
@@ -45,7 +45,7 @@
                 Grid.Column="1"
                 Width="4"
                 HorizontalAlignment="Stretch"
-                Background="{x:Static SystemColors.ControlDarkBrush}"
+                Background="{StaticResource LineStrong}"
                 ResizeBehavior="PreviousAndNext" />
 
             <!--  桌台列表  -->
@@ -59,7 +59,7 @@
                 <DataGrid
                     x:Name="TableGrid"
                     AutoGenerateColumns="False"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,0,0"
                     IsReadOnly="True"
                     SelectionMode="Single">
@@ -84,7 +84,7 @@
                 Grid.Column="3"
                 Width="4"
                 HorizontalAlignment="Stretch"
-                Background="{x:Static SystemColors.ControlDarkBrush}"
+                Background="{StaticResource LineStrong}"
                 ResizeBehavior="PreviousAndNext" />
 
             <!--  操作  -->
@@ -142,7 +142,7 @@
         <Border
             Grid.Row="1"
             Padding="8"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderBrush="{StaticResource Line}"
             BorderThickness="0,1,0,0">
             <TextBlock
                 Foreground="{StaticResource Muted}"

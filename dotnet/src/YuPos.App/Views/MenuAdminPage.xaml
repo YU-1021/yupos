@@ -39,7 +39,7 @@
                 <Border
                     DockPanel.Dock="Bottom"
                     Padding="6"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,0,0">
                     <UniformGrid Columns="2">
                         <Button
@@ -71,7 +71,7 @@
 
                 <ListBox
                     x:Name="CategoryList"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,1,0"
                     DisplayMemberPath="Display"
                     SelectionChanged="OnCategoryChanged" />
@@ -81,7 +81,7 @@
                 Grid.Column="1"
                 Width="4"
                 HorizontalAlignment="Stretch"
-                Background="{x:Static SystemColors.ControlDarkBrush}"
+                Background="{StaticResource LineStrong}"
                 ResizeBehavior="PreviousAndNext" />
 
             <!--  ══ 菜品 ══  -->
@@ -95,7 +95,7 @@
                 <Border
                     DockPanel.Dock="Bottom"
                     Padding="6"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,0,0">
                     <UniformGrid Columns="3">
                         <Button
@@ -128,7 +128,7 @@
                 <DataGrid
                     x:Name="DishGrid"
                     AutoGenerateColumns="False"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,0,0"
                     IsReadOnly="True"
                     SelectionChanged="OnDishChanged"
@@ -162,7 +162,7 @@
                 Grid.Column="3"
                 Width="4"
                 HorizontalAlignment="Stretch"
-                Background="{x:Static SystemColors.ControlDarkBrush}"
+                Background="{StaticResource LineStrong}"
                 ResizeBehavior="PreviousAndNext" />
 
             <!--  ══ 编辑表单 ══  -->
@@ -220,7 +220,7 @@
         <Border
             Grid.Row="1"
             Padding="8"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderBrush="{StaticResource Line}"
             BorderThickness="0,1,0,0">
             <TextBlock
                 Foreground="{StaticResource Muted}"

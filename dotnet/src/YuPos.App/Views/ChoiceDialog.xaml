@@ -52,7 +52,7 @@
 
         <ListBox
             x:Name="OptionList"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderBrush="{StaticResource Line}"
             DisplayMemberPath="Display"
             MouseDoubleClick="OnDoubleClick" />
     </DockPanel>

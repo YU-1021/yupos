@@ -14,7 +14,7 @@
         **没设口令时直接放行**：单人小店开机就该直接进，
         不该被一个从没设过的口令挡在门外。
     -->
-    <Grid Background="{x:Static SystemColors.ControlBrush}">
+    <Grid Background="{StaticResource Canvas}">
         <StackPanel
             MinWidth="320"
             MaxWidth="420"

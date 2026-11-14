@@ -27,7 +27,7 @@
         <Border
             Grid.Row="0"
             Padding="10,8"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderBrush="{StaticResource Line}"
             BorderThickness="0,0,0,1">
             <StackPanel>
                 <WrapPanel>
@@ -166,7 +166,7 @@
                 <Border
                     DockPanel.Dock="Bottom"
                     Padding="8"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,0,0">
                     <DockPanel>
                         <Button
@@ -215,7 +215,7 @@
                 <Border
                     DockPanel.Dock="Bottom"
                     Padding="10,8"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,0,0">
                     <WrapPanel>
                         <Button
@@ -246,7 +246,7 @@
                             <DataTemplate>
                                 <Border
                                     Padding="0,3"
-                                    BorderBrush="{x:Static SystemColors.ControlLightBrush}"
+                                    BorderBrush="{StaticResource Line}"
                                     BorderThickness="0,0,0,1">
                                     <Grid>
                                         <Grid.ColumnDefinitions>

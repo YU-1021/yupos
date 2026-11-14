@@ -168,7 +168,7 @@
                                 <DataTemplate>
                                     <Border
                                         Padding="0,4"
-                                        BorderBrush="{x:Static SystemColors.ControlLightBrush}"
+                                        BorderBrush="{StaticResource Line}"
                                         BorderThickness="0,0,0,1">
                                         <DockPanel>
                                             <Button
@@ -294,7 +294,7 @@
         <Border
             Grid.Row="1"
             Padding="8"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderBrush="{StaticResource Line}"
             BorderThickness="0,1,0,0">
             <DockPanel>
                 <Button
