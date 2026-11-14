@@ -59,13 +59,19 @@ internal static class WpfTestHost
                 //（取决于测试执行顺序）。这个坑真实踩过。
                 ShutdownMode = ShutdownMode.OnExplicitShutdown
             };
-            foreach (var name in new[] { "AppTheme" })
+            // **顺序必须与 App.xaml 完全一致**（HC 皮肤 → HC 模板 → 本项目主题）。
+            // 测试环境与真机外观不一致时，LayoutHealthTests 断言的就不是真机布局，
+            // 等于白测 —— 这类"测了个假对象"的问题比没测更糟。
+            foreach (var source in new[]
+                     {
+                         "pack://application:,,,/HandyControl;component/Themes/SkinDefault.xaml",
+                         "pack://application:,,,/HandyControl;component/Themes/Theme.xaml",
+                         "pack://application:,,,/YuPos.App;component/Themes/AppTheme.xaml"
+                     })
             {
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary
                 {
-                    Source = new Uri(
-                        $"pack://application:,,,/YuPos.App;component/Themes/{name}.xaml",
-                        UriKind.Absolute)
+                    Source = new Uri(source, UriKind.Absolute)
                 });
             }
 

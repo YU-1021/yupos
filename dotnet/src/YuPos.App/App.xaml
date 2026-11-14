@@ -11,10 +11,21 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <!--
-                    极简主题：只有 Setter，没有自定义 ControlTemplate。
-                    控件的模板（外观、悬停、DPI 自适应）全部交给系统默认实现 ——
-                    这是"不错位、能适配"的最稳做法。
+                    ══════════ 合并顺序即优先级，最后合并的隐式样式生效 ══════════
+
+                    1) HandyControl 皮肤色板（Light）
+                    2) HandyControl 控件模板集合
+                    3) 本项目令牌与文字样式（放最后，覆盖语义色与字号）
+
+                    为什么必须先 HC 后本项目：
+                    隐式样式（不带 x:Key）在同一类型上只能有一个生效，
+                    后面合并的会盖掉前面的。我们的 AppTheme 里有 PrimaryButton、
+                    Title、Amount 这些"业务外观"，必须压在 HC 之上；
+                    但控件模板本身（按钮长什么样、输入框边框）留给 HC。
+                    顺序写反表现为"换了库但界面一点没变"。
                 -->
+                <ResourceDictionary Source="pack://application:,,,/HandyControl;component/Themes/SkinDefault.xaml" />
+                <ResourceDictionary Source="pack://application:,,,/HandyControl;component/Themes/Theme.xaml" />
                 <ResourceDictionary Source="Themes/AppTheme.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>

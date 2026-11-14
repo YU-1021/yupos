@@ -1,5 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!--
+      第三方界面库：HandyControl。
+      版本钉死在这里（不用浮动的 3.*）：界面库升级会改控件度量与模板，
+      一旦跟着自动升级，LayoutHealthTests 会在某个不确定的时间红掉。
+
+      为什么破例引入（原决策是"不引入 UI 控件库"）：
+      WPF 原生控件的默认外观在收银台场景下过于粗糙，而我们自己写
+      ControlTemplate 已被证明会错位、会闪退（见 Themes/AppTheme.xaml 顶部注释）。
+      交给 HandyControl 等于"用别人验证过的模板"，这两类问题都不再由我们承担。
+
+      **不开启 .NET 10 的 ThemeMode（Fluent）**：那套系统模板会与 HandyControl 的
+      模板互相覆盖，同一控件一会儿一种外观。二者只能选一个，这里选 HandyControl。
+  -->
+  <ItemGroup>
+    <PackageReference Include="HandyControl" Version="3.5.1" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\YuPos.Application\YuPos.Application.csproj" />
     <ProjectReference Include="..\YuPos.Domain\YuPos.Domain.csproj" />
