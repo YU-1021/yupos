@@ -31,7 +31,7 @@
         <Border
             Grid.Row="0"
             Padding="10,8"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderBrush="{StaticResource Line}"
             BorderThickness="0,0,0,1">
             <DockPanel>
                 <TextBlock
@@ -72,7 +72,7 @@
                 <ListBox
                     x:Name="CategoryList"
                     Grid.Column="0"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,0,1,0"
                     DisplayMemberPath="Name"
                     SelectionChanged="OnCategoryChanged" />
@@ -91,7 +91,8 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Button
-                                    MinWidth="130"
+                                    MinWidth="140"
+                                    MinHeight="{StaticResource HitMin}"
                                     Margin="0,0,6,6"
                                     HorizontalContentAlignment="Left"
                                     Click="OnDishClick"
@@ -113,7 +114,7 @@
                 Grid.Column="1"
                 Width="4"
                 HorizontalAlignment="Stretch"
-                Background="{x:Static SystemColors.ControlDarkBrush}"
+                Background="{StaticResource LineStrong}"
                 ResizeBehavior="PreviousAndNext" />
 
             <!--  购物车  -->
@@ -123,7 +124,7 @@
                 <Border
                     DockPanel.Dock="Bottom"
                     Padding="8"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,0,0">
                     <StackPanel>
                         <DockPanel>
@@ -135,7 +136,8 @@
                             <TextBlock
                                 x:Name="TotalText"
                                 VerticalAlignment="Center"
-                                FontSize="22"
+                                FontSize="24"
+                                Foreground="{StaticResource Danger}"
                                 Style="{StaticResource Amount}" />
                         </DockPanel>
                         <TextBlock
@@ -263,7 +265,7 @@
                                 <DataTemplate>
                                     <Border
                                         Padding="8,6"
-                                        BorderBrush="{x:Static SystemColors.ControlLightBrush}"
+                                        BorderBrush="{StaticResource Line}"
                                         BorderThickness="0,0,0,1">
                                         <Grid>
                                             <Grid.ColumnDefinitions>

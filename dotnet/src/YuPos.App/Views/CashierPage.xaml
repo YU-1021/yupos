@@ -23,7 +23,7 @@
         <Border
             Grid.Row="0"
             Padding="8"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderBrush="{StaticResource Line}"
             BorderThickness="0,0,0,1">
             <DockPanel>
                 <TextBlock
@@ -78,7 +78,7 @@
                     x:Name="TakeawayPanel"
                     DockPanel.Dock="Bottom"
                     Padding="8"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,1,0"
                     Visibility="Collapsed">
                     <StackPanel>
@@ -115,7 +115,7 @@
                 Grid.Column="1"
                 Width="4"
                 HorizontalAlignment="Stretch"
-                Background="{x:Static SystemColors.ControlDarkBrush}"
+                Background="{StaticResource LineStrong}"
                 ResizeBehavior="PreviousAndNext" />
 
             <!--  明细与收款  -->
@@ -125,7 +125,7 @@
                 <Border
                     DockPanel.Dock="Bottom"
                     Padding="8"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,0,0">
                     <StackPanel>
                         <DockPanel>
@@ -208,7 +208,7 @@
                     DockPanel.Dock="Top"
                     Margin="0,8,0,0"
                     Padding="8"
-                    BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                    BorderBrush="{StaticResource Line}"
                     BorderThickness="0,0,0,1">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -252,7 +252,7 @@
                                 <DataTemplate>
                                     <Border
                                         Padding="8,6"
-                                        BorderBrush="{x:Static SystemColors.ControlLightBrush}"
+                                        BorderBrush="{StaticResource Line}"
                                         BorderThickness="0,0,0,1">
                                         <Grid>
                                             <Grid.ColumnDefinitions>

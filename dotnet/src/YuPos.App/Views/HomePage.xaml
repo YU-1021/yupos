@@ -24,7 +24,7 @@
         <Border
             Grid.Row="0"
             Padding="8"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderBrush="{StaticResource Line}"
             BorderThickness="0,0,0,1">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
@@ -33,7 +33,7 @@
                         Height="16"
                         VerticalAlignment="Center"
                         Background="{StaticResource TableFree}"
-                        BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                        BorderBrush="{StaticResource Line}"
                         BorderThickness="1" />
                     <TextBlock Margin="6,0,16,0" VerticalAlignment="Center" Text="空闲" />
 
@@ -42,7 +42,7 @@
                         Height="16"
                         VerticalAlignment="Center"
                         Background="{StaticResource TableBusy}"
-                        BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+                        BorderBrush="{StaticResource Line}"
                         BorderThickness="1" />
                     <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Text="有人" />
                 </StackPanel>
@@ -65,7 +65,7 @@
         <Border
             Grid.Row="2"
             Padding="8"
-            BorderBrush="{x:Static SystemColors.ControlDarkBrush}"
+            BorderBrush="{StaticResource Line}"
             BorderThickness="0,1,0,0">
             <DockPanel>
                 <TextBlock
