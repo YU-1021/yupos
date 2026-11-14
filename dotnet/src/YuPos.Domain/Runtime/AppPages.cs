@@ -33,6 +33,7 @@ public static class AppPages
     public const string Menu = "menu";
     public const string TableAdmin = "tables";
     public const string Printers = "printers";
+    public const string PrintQueue = "print-queue";
     public const string Settings = "settings";
 
     /// <summary>
@@ -58,6 +59,7 @@ public static class AppPages
         new(Menu, "菜单管理", "☰", true),
         new(TableAdmin, "桌台管理", "▤", true),
         new(Printers, "打印机设置", "⎙", true),
+        new(PrintQueue, "打印队列", "⎘", true),
         new(Settings, "系统设置", "⚙", true),
 
         // 隐藏页：从主页带着上下文点进来

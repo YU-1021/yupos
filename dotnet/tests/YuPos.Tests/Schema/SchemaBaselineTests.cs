@@ -74,7 +74,15 @@ public class SchemaBaselineTests : IDisposable
         Assert.Equal(0, result.From);
         Assert.Equal(Migrations.LatestVersion, result.To);
         Assert.True(result.Changed);
-        Assert.Single(result.Applied); // 只有一份合并后的基线
+
+        // 空库要把**全部**迁移依次跑完（不是"只有一份基线"——
+        // v2 起结构改动以追加迁移的方式做，这条断言随之放宽）
+        Assert.Equal(Migrations.All.Count, result.Applied.Count);
+        // Applied 是"跑过哪些迁移"的可读记录（字符串），不是 Migration 对象；
+        // 用条数 + 版本号两道断言足够，不必去解析字符串
+        Assert.Contains(
+            result.Applied,
+            applied => applied.Contains(Migrations.All[^1].Name, StringComparison.Ordinal));
     }
 
     [Fact]

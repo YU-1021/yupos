@@ -38,21 +38,74 @@ namespace YuPos.Data.Sqlite;
 /// </summary>
 internal static class Migrations
 {
-    /// <summary>最新结构版本（v1 = 合并后的干净基线）</summary>
-    public const int LatestVersion = 1;
+    /// <summary>最新结构版本（v1 = 合并后的干净基线；v2 = print_ticket 允许 VOIDED）</summary>
+    public const int LatestVersion = 2;
 
     /// <summary>
     /// 全部迁移。
     /// </summary>
     /// <remarks>
     /// 只有一份基线：新库直接从它建起。
-    /// <b>将来改结构</b>时追加一个 <c>new(2, "…", M002…)</c>，
-    /// <b>不要</b>去改这份基线 —— 已经有库是按基线建好的，改了它们就与新库不一致了。
+    /// <b>将来改结构</b>时追加一个 <c>new(3, "…", M003…)</c>，
+    /// <b>不要</b>去改基线 —— 已经有库是按基线建好的，改了它们就与新库不一致了。
     /// </remarks>
     public static readonly IReadOnlyList<Migration> All =
     [
-        new(1, "baseline", Baseline)
+        new(1, "baseline", Baseline),
+        new(2, "print_ticket.status 允许 VOIDED（人工标记不再打）", M002TicketStatusVoided)
     ];
+
+    /// <summary>
+    /// v2：放宽 <c>print_ticket.status</c> 的 CHECK，加入 <c>VOIDED</c>。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么必须改结构</b>：v1 给 status 加了 <c>CHECK (status IN ('PENDING','SUCCESS','FAIL'))</c>，
+    /// 打印队列要表达"这张我不打了"就只能新加一个状态；不改 CHECK 会直接报
+    /// <c>CHECK constraint failed</c>（已经实测撞到）。
+    /// </para>
+    /// <para>
+    /// <b>SQLite 改不了已存在的 CHECK</b>，只能重建表：建新表 → 拷数据 → 删旧表 → 改名 → 重建索引。
+    /// 迁移在事务里跑，中途失败会整体退回，不会留下半个库。
+    /// 已确认<b>没有任何表引用 print_ticket</b>，所以 DROP 是安全的。
+    /// </para>
+    /// </remarks>
+    private const string M002TicketStatusVoided = """
+        CREATE TABLE print_ticket_v2 (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id     INTEGER NOT NULL REFERENCES "order"(id),
+            ticket_no    TEXT    NOT NULL UNIQUE,
+            ticket_type  TEXT    NOT NULL CHECK (ticket_type IN ('NORMAL', 'ADD', 'VOID')),
+            printer_id   INTEGER REFERENCES printer(id),
+            printer_name TEXT,
+            paper_cols   INTEGER,
+            item_count   INTEGER NOT NULL DEFAULT 0,
+            items_json   TEXT    NOT NULL DEFAULT '[]',
+            content      TEXT,
+            print_mode   TEXT    NOT NULL DEFAULT 'AUTO'
+                                 CHECK (print_mode IN ('AUTO', 'MANUAL', 'REPRINT')),
+            status       TEXT    NOT NULL DEFAULT 'PENDING'
+                                 CHECK (status IN ('PENDING', 'SUCCESS', 'FAIL', 'VOIDED')),
+            err_msg      TEXT,
+            operator_id  INTEGER REFERENCES operator(id),
+            created_at   TEXT    NOT NULL
+          );
+
+        INSERT INTO print_ticket_v2
+            (id, order_id, ticket_no, ticket_type, printer_id, printer_name, paper_cols,
+             item_count, items_json, content, print_mode, status, err_msg, operator_id, created_at)
+        SELECT
+             id, order_id, ticket_no, ticket_type, printer_id, printer_name, paper_cols,
+             item_count, items_json, content, print_mode, status, err_msg, operator_id, created_at
+        FROM print_ticket;
+
+        DROP TABLE print_ticket;
+
+        ALTER TABLE print_ticket_v2 RENAME TO print_ticket;
+
+        CREATE INDEX IF NOT EXISTS ix_ticket_order ON print_ticket(order_id, id);
+        CREATE INDEX IF NOT EXISTS ix_ticket_status ON print_ticket(status);
+        """;
 
     /// <summary>
     /// 完整结构基线（14 张表）。

@@ -286,6 +286,7 @@ public class LayoutHealthTests : IDisposable
                          ("桌台管理", Layout(new YuPos.App.Views.TableAdminPage(services), 1200, 800)),
                          ("菜单管理", Layout(new YuPos.App.Views.MenuAdminPage(services), 1200, 800)),
                          ("打印机设置", Layout(new YuPos.App.Views.PrinterSettingsPage(services), 1200, 800)),
+                ("打印队列", Layout(new YuPos.App.Views.PrintQueuePage(services), 1200, 800)),
                          ("系统设置", Layout(new YuPos.App.Views.SettingsPage(services), 1200, 800)),
                          ("自检面板", Layout(new YuPos.App.Views.DashboardPage(services), 1200, 800)),
                          ("登录", Layout(new YuPos.App.Views.LoginPage(services), 600, 500))

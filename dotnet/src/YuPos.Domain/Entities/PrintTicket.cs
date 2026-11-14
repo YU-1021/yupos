@@ -18,6 +18,36 @@ public static class TicketPrintMode
 }
 
 /// <summary>
+/// 工单状态。对应 <c>print_ticket.status</c>。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 原先这几个值是 <c>PrintService</c> 里的私有常量，打印队列页要做筛选/汇总时
+/// 只能硬编码字符串 —— 拼错一个字母就是"筛不出东西"，而且编译不报错。
+/// 提到 Domain 层公开，界面与服务共用同一份定义。
+/// </para>
+/// <para>
+/// <b>为什么要有 <see cref="Voided"/></b>：失败的单有两种结局 ——
+/// 补打成功（变 SUCCESS），或者店家决定"这张不打了"（纸已经被厨房手写单替代等）。
+/// 后者必须留痕但不再出现在待办里，所以是独立状态，<b>不是删除记录</b>。
+/// </para>
+/// </remarks>
+public static class TicketStatus
+{
+    /// <summary>已生成、还没出结果</summary>
+    public const string Pending = "PENDING";
+
+    /// <summary>已成功送出打印机</summary>
+    public const string Success = "SUCCESS";
+
+    /// <summary>打印失败（打印机离线、纸卡住等），等人工补打</summary>
+    public const string Fail = "FAIL";
+
+    /// <summary>人工标记"不再打"（保留记录，不再出现在待办）</summary>
+    public const string Voided = "VOIDED";
+}
+
+/// <summary>
 /// 厨房工单。对应表 <c>print_ticket</c>。
 /// </summary>
 /// <remarks>

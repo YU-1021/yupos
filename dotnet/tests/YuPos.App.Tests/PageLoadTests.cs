@@ -148,6 +148,7 @@ public class PageLoadTests : IDisposable
                 (AppPages.Orders, s => new YuPos.App.Views.OrdersPage(s)),
                 (AppPages.Menu, s => new YuPos.App.Views.MenuAdminPage(s)),
                 (AppPages.Printers, s => new YuPos.App.Views.PrinterSettingsPage(s)),
+            (AppPages.PrintQueue, s => new YuPos.App.Views.PrintQueuePage(s)),
                 (AppPages.Settings, s => new YuPos.App.Views.SettingsPage(s))
             };
 

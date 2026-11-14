@@ -48,6 +48,7 @@ public sealed class AppServices : IDisposable
         Session = new SessionService(Repositories, settings);
         Orders = new OrderService(Repositories);
         Printing = new PrintService(Repositories, Orders, Printer, settings);
+        PrintQueue = new PrintQueueService(Repositories, Printing);
     }
 
     /// <summary>应用设置（与旧版共用 app.config.json）</summary>
@@ -70,6 +71,9 @@ public sealed class AppServices : IDisposable
 
     /// <summary>打印编排（出单到厨房 / 顾客小票 / 出菜单 / 补打）</summary>
     public PrintService Printing { get; }
+
+    /// <summary>打印队列（查看与治理厨房工单：重打 / 作废 / 清理历史）</summary>
+    public PrintQueueService PrintQueue { get; }
 
     /// <summary>统一输出目录（诊断 / 备份 / 模拟小票）</summary>
     public string OutputDir { get; }

@@ -79,9 +79,10 @@ public sealed class PrintService
     private const string JobReceipt = "receipt";
     private const string JobKitchen = "kitchen";
 
-    private const string TicketStatusPending = "PENDING";
-    private const string TicketStatusSuccess = "SUCCESS";
-    private const string TicketStatusFail = "FAIL";
+    // 状态值统一定义在 Domain（打印队列页与服务共用，避免各写一份字符串）
+    private const string TicketStatusPending = TicketStatus.Pending;
+    private const string TicketStatusSuccess = TicketStatus.Success;
+    private const string TicketStatusFail = TicketStatus.Fail;
 
     private readonly Repositories _repos;
     private readonly OrderService _orders;

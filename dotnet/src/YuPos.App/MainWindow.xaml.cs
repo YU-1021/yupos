@@ -50,6 +50,7 @@ public partial class MainWindow : Window
         _pageFactories[AppPages.TableAdmin] = _ => new TableAdminPage(_services);
         _pageFactories[AppPages.Menu] = _ => new MenuAdminPage(_services);
         _pageFactories[AppPages.Printers] = _ => new PrinterSettingsPage(_services);
+        _pageFactories[AppPages.PrintQueue] = _ => new PrintQueuePage(_services);
         _pageFactories[AppPages.Settings] = _ => new SettingsPage(_services);
         _pageFactories[AppPages.Dashboard] = _ => new DashboardPage(_services);
 

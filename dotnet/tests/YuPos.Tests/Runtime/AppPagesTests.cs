@@ -7,11 +7,12 @@ public class AppPagesTests
 {
     /// <summary>页面数量钉住 —— 少一个就说明漏了页。</summary>
     [Fact]
-    public void 页面数量为九个()
+    public void 页面数量为十个()
     {
-        // 删掉了「订单详情」死页之后是 8 个导航页 + 1 个隐藏页（点菜明细）
-        Assert.Equal(9, AppPages.All.Count);
-        Assert.Equal(8, AppPages.NavItems.Count);
+        // 删掉「订单详情」死页、新增「打印队列」之后：
+        // 9 个导航页 + 1 个隐藏页（点菜明细）
+        Assert.Equal(10, AppPages.All.Count);
+        Assert.Equal(9, AppPages.NavItems.Count);
     }
 
     [Fact]
@@ -46,9 +47,9 @@ public class AppPagesTests
     }
 
     [Fact]
-    public void 导航项为八个()
+    public void 导航项为九个()
     {
-        Assert.Equal(8, AppPages.NavItems.Count);
+        Assert.Equal(9, AppPages.NavItems.Count);
     }
 
     /// <summary>点单页必须带着桌台/订单进去，所以不进导航。</summary>
@@ -93,6 +94,7 @@ public class AppPagesTests
                 AppPages.Menu,
                 AppPages.TableAdmin,
                 AppPages.Printers,
+                AppPages.PrintQueue,
                 AppPages.Settings
             ],
             keys);

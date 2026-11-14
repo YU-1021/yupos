@@ -1,6 +1,6 @@
 # 数据库结构
 
-> 结构版本：**v1**（`PRAGMA user_version`）
+> 结构版本：**v2**（`PRAGMA user_version`）
 > 基准快照：`dotnet/tests/fixtures/expected-schema.txt`
 > 定义位置：`dotnet/src/YuPos.Data/Sqlite/Migrations.cs`
 
@@ -14,7 +14,7 @@
 
 | 项目 | 重整前 | 重整后 |
 |---|---|---|
-| 迁移数量 | 6 个（v1~v6） | **1 个**（v1 基线） |
+| 迁移数量 | 6 个（v1~v6） | **2 个**（v1 基线 + v2 放宽 print_ticket.status） |
 | 累计方式 | 逐次 `ALTER TABLE` 加列 | 列直接写在 `CREATE TABLE` 里 |
 | 外键 | `print_ticket` / `print_log` / `pay_log` 没有外键 | 补齐 |
 | 索引 | 缺 `order_item.ref_item_id` | 补齐（共 23 个） |
@@ -107,7 +107,7 @@ $env:UPDATE_SCHEMA_BASELINE = "1"; dotnet test; Remove-Item Env:\UPDATE_SCHEMA_B
 | `pay_transaction.method` | CASH / WX_MICROPAY |
 | `print_ticket.ticket_type` | NORMAL / ADD / VOID |
 | `print_ticket.print_mode` | AUTO / MANUAL / REPRINT |
-| `print_ticket.status` | PENDING / SUCCESS / FAIL |
+| `print_ticket.status` | PENDING / SUCCESS / FAIL / **VOIDED**（v2 新增，人工标记"不再打"） |
 | `print_log.job_type` | receipt / kitchen / slip |
 | `print_log.status` | SUCCESS / FAIL |
 | `operator.role` | cashier / manager |
