@@ -116,7 +116,39 @@ CANCELLED→ （终态）
 **机器校验**（`UiHygieneTests`）：
 ① 色值只能写在 `Themes/AppTheme.xaml`；
 ② 所有 `{StaticResource}` 引用必须有定义（否则启动闪退）；
-③ 页面与主题都**不得出现 `ControlTemplate`**。
+③ 页面与主题都**不得出现 `ControlTemplate`**；
+④ 页面**不得直接引用 `SystemColors`**（改用 `Line` / `LineStrong` / `Canvas` / `Surface` 令牌）。
+
+### 4.2 第三方界面库：HandyControl 3.5.1（2026-11 引入）
+
+原决策是"不引入 UI 控件库，自己用令牌+样式表做"。实测下来那条路只能做到
+"稳但不贴收银台气质"：只用 Setter 改不出层级，改多了就回到自写模板 + 错位闪退。
+
+**改判定**：引入 `HandyControl 3.5.1`（MIT，零传递依赖，`net8.0` 资产在
+`net10.0-windows` 上正常使用）。分工是：
+
+| 谁 | 管什么 |
+|---|---|
+| HandyControl | 控件模板、悬停/聚焦/禁用态、滚动条、选择器下拉 |
+| `Themes/AppTheme.xaml` | 业务语义色（主/危险/成功/警示/桌台色）、面与线、文字样式、尺寸刻度 |
+
+三条配套约定，改动前先看：
+
+1. **不要给控件写隐式样式**（`<Style TargetType="Button">`）——隐式样式在同一类型上
+   只能生效一个，写一份就把库的模板整份盖掉，症状是"引了库，按钮还是灰块"。
+   例外只有 `DataGrid`：那份样式里是**行为**（`AutoGenerateColumns=False`、
+   `IsReadOnly`、`SelectionUnit=FullRow`），跟着库走会把只读报表变成数据录入器。
+2. **不要开 `.NET 10` 的 `ThemeMode`（Fluent）**：系统模板会与 HandyControl 互相覆盖，
+   同一控件一会儿一种外观。二者只能选一个，这里选 HandyControl。
+3. **引用库的画笔/样式用 `{DynamicResource}`**：库的画笔是换皮肤时会变的，
+   用 `StaticResource` 拿到的是一份快照，换皮后不跟着变。
+
+引入前已确认包内可用控件（查 `HandyControl.xml`）：**有** `Growl`、`MessageBox`、
+`NumericUpDown`、`ToggleBlock`、`InfoElement` 附加属性；**没有** `SideMenu`、
+`Card`、`Tag` —— 导航与卡片不要按这三个去设计。
+
+回退方式：打过的锚点是 tag `pre-ui-refactor`（= 引入前的 `csharp-rewrite` HEAD）。
+整轮回退 `git switch csharp-rewrite`；单步回退 `git revert <sha>`。
 
 ### 4.2 布局骨架
 

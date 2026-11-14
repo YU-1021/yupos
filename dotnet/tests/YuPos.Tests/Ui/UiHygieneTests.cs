@@ -13,12 +13,14 @@ namespace YuPos.Tests.Ui;
 /// 所以这里守的规则也随之改变。
 /// </para>
 ///
-/// <para>三条规则：</para>
+/// <para>四条规则：</para>
 /// <list type="number">
 ///   <item><b>色值只在主题文件里</b>：散落的色值迟早变得五颜六色；</item>
 ///   <item><b>引用的资源键必须存在</b>：引用不存在的键会在加载时抛异常（闪退）；</item>
-///   <item><b>页面不得自定义 ControlTemplate</b>：这是"错位"的根因，
-///     也是本轮明确要走的路线 —— 外观交给系统默认模板。</item>
+///   <item><b>页面不得自定义 ControlTemplate</b>：这是"错位"的根因；
+///     现在外观由 HandyControl 提供，更没有理由自己写模板；</item>
+///   <item><b>页面不得直接引用 SystemColors</b>：那是"界面跟着系统灰走"的入口，
+///     会让新主题在同一屏里出现两套色。</item>
 /// </list>
 /// </summary>
 public class UiHygieneTests
@@ -162,5 +164,44 @@ public class UiHygieneTests
             problems.Length == 0,
             $"主题里出现 ControlTemplate：{string.Join("、", problems)}。" +
             "若确实需要，请连本测试与「页面不得自定义控件模板」的说明一起更新 —— 不要悄悄放开。");
+    }
+
+    /// <summary>
+    /// 页面不得直接引用 <c>SystemColors</c>。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 这条是界面上"系统灰"的闸门。旧版散落了 44 处
+    /// <c>SystemColors.ControlDarkBrush</c> 之类，后果是：同一屏里
+    /// 一半是我们调过的主题色、一半是跟着 Windows 主题走的灰，
+    /// 深浅永远对不上；换了 Windows 主题（或对方开了深色模式）更是直接翻车。
+    /// </para>
+    /// <para>
+    /// 现在这些位置一律用令牌：<c>Line</c>（分割线/边框）、
+    /// <c>LineStrong</c>（可拖动的分隔条）、<c>Canvas</c>（页面底）、
+    /// <c>Surface</c> / <c>SurfaceAlt</c>（面）。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 页面不得直接引用系统色()
+    {
+        var problems = new List<string>();
+
+        foreach (var file in AppXamlFiles())
+        {
+            var text = StripXmlComments(File.ReadAllText(file));
+            var hits = Regex.Matches(text, @"SystemColors\.[A-Za-z]+").Count;
+
+            if (hits > 0)
+            {
+                problems.Add($"{Path.GetFileName(file)} 引用了 {hits} 处 SystemColors");
+            }
+        }
+
+        Assert.True(
+            problems.Count == 0,
+            "以下文件直接引用了 SystemColors —— 请改用 AppTheme.xaml 里的令牌" +
+            "（Line / LineStrong / Canvas / Surface / SurfaceAlt）：\n  " +
+            string.Join("\n  ", problems));
     }
 }

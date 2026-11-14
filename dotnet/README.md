@@ -74,6 +74,18 @@ Domain  ←  Data
    └────── App
 ```
 
+## 界面：HandyControl 3.5.1
+
+界面库用 **HandyControl 3.5.1**（MIT，零传递依赖）。分工与配套约定写在
+`../docs/csharp-rewrite-plan.md` 的 §4.2，这里只记最容易犯的三条：
+
+1. **别给控件写隐式样式**（`<Style TargetType="Button">`）——会把库的模板整份盖掉，
+   症状是"引了库，界面没变"。唯一例外是 `DataGrid`（里面是行为不是外观）。
+2. **别开 `.NET 10` 的 `ThemeMode`（Fluent）**：与 HandyControl 模板互相覆盖。
+3. **引用库的画笔/样式用 `{DynamicResource}`**，换皮肤才会跟着变。
+
+界面回退锚点：tag `pre-ui-refactor`（引入 HandyControl 之前的 `csharp-rewrite`）。
+
 ## 三条硬规矩
 
 1. **业务规则只允许出现在 `YuPos.Domain`**。
