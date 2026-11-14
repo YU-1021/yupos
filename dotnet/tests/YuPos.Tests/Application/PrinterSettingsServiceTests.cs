@@ -197,6 +197,85 @@ public class PrinterSettingsServiceTests : IDisposable
         Assert.Empty(_service.All());
     }
 
+    /// <summary>
+    /// **打过单的打印机不能删**，只能停用。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 这是线上报回来的崩溃：删一台打过单的打印机时抛
+    /// <c>SQLite Error 19: FOREIGN KEY constraint failed</c>，
+    /// 界面上弹出这么一句英文，收银员完全不知道该怎么办
+    /// （日志里同一个人连试了三次）。
+    /// </para>
+    /// <para>
+    /// 根因是 <c>print_ticket</c> / <c>print_log</c> 的外键指着它。
+    /// 处理方式与"卖过的菜只能停用不能删除"一致：<b>有历史的记录只停用、不抹掉</b>。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 打过单的打印机不能删除只能停用()
+    {
+        var kitchen = _service.Add("厨房机", PrinterUsage.Kitchen, 48);
+
+        // 工单要指向一张真实订单（print_ticket.order_id 是有外键的），
+        // 所以先开一张单 —— 顺手也说明"有打印工单"这个前提长什么样
+        var order = _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
+
+        _db.Repositories.PrintTickets.Insert(new PrintTicket
+        {
+            OrderId = order.Id,
+            TicketNo = "K20261114-0001",
+            TicketType = "NORMAL",
+            PrinterId = kitchen.Id,
+            PrinterName = kitchen.Name,
+            PaperCols = 48,
+            ItemCount = 1,
+            ItemsJson = "[]",
+            Status = "SUCCESS",
+            CreatedAt = "2026-11-14 19:00:00"
+        });
+
+        var ex = Assert.Throws<DomainValidationException>(() => _service.Delete(kitchen.Id));
+
+        // 断言的是**主守卫**的话（带张数），不是兜底 catch 的话：
+        // 兜底也能给出"停用"，但主守卫能说清"打过几张单"，排障更有用。
+        Assert.Contains("1 张单", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("停用", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("厨房机", ex.Message, StringComparison.Ordinal);
+
+        // 机器还在（没被删掉一半）
+        Assert.Single(_service.All());
+    }
+
+    /// <summary>没打过单的打印机可以正常删除 —— 别把"能删"也一起堵死。</summary>
+    [Fact]
+    public void 没打过单的打印机可以删除()
+    {
+        var kitchen = _service.Add("临时机", PrinterUsage.Kitchen, 48);
+
+        _service.Delete(kitchen.Id);
+
+        Assert.Empty(_service.All());
+    }
+
+    /// <summary>菜品上"指定出品口"指向它时，删除会把该字段置空而不是被外键挡住。</summary>
+    /// <remarks>
+    /// 指定出品口只是出单路由，没有历史价值；留着反而会让菜品指向不存在的机器。
+    /// </remarks>
+    [Fact]
+    public void 删除打印机时把菜品上的指定出品口置空()
+    {
+        var kitchen = _service.Add("厨房机", PrinterUsage.Kitchen, 48);
+        var dish = _db.Dish("小炒肉");
+
+        dish.KitchenPrinterId = kitchen.Id;
+        _db.Repositories.Dishes.Update(dish, dish.Id);
+
+        _service.Delete(kitchen.Id);
+
+        Assert.Null(_db.Repositories.Dishes.GetByKey(dish.Id)!.KitchenPrinterId);
+    }
+
     // ─────────────────────────── 测试页 ───────────────────────────
 
     /// <summary>

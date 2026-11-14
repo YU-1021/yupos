@@ -150,18 +150,69 @@ public sealed class PrinterSettingsService
     /// 删除打印机。
     /// </summary>
     /// <remarks>
-    /// 连带清掉它的分类绑定（否则分类会指向一台不存在的机器，
-    /// 出单时解析不到、又查不出为什么）。
-    /// 历史打印日志里的名字是快照，不受影响。
+    /// <para>
+    /// <b>打过单的打印机不能删</b>：<c>print_ticket</c> 与 <c>print_log</c> 的外键指着它。
+    /// 直接删会抛 <c>SQLite Error 19: FOREIGN KEY constraint failed</c> ——
+    /// 界面上弹的是一句英文报错，收银员看不懂（日志里同一个人连试了三次），
+    /// 而且历史单据的引用也会悬空。
+    /// 这与"卖过的菜只能停用不能删除"是同一个道理：<b>有历史的记录只停用、不抹掉</b>。
+    /// </para>
+    /// <para>
+    /// 菜品上"指定出品口"指向它的，删除前先置空 —— 那只是出单路由，没有历史价值，
+    /// 清掉之后菜品会退回按分类/默认厨房机出单。
+    /// </para>
     /// </remarks>
     public void Delete(long printerId)
     {
         var printer = Require(printerId);
 
+        var tickets = CountReferencing("print_ticket", printerId);
+        var logs = CountReferencing("print_log", printerId);
+
+        if (tickets + logs > 0)
+        {
+            throw new DomainValidationException(
+                $"「{printer.Name}」已经打过 {tickets} 张单（另有 {logs} 条打印日志），"
+                + "删掉会让这些历史记录指向不存在的机器。请改用「停用」。");
+        }
+
+        // 菜品上"指定出品口"的清空（没有历史价值，清掉不亏）
+        Execute("UPDATE dish SET kitchen_printer_id = NULL WHERE kitchen_printer_id = $id;", printerId);
+
         // 精确解绑（通用仓储的 Delete 只按 category_id 删，会把该分类的所有绑定一起删掉）
         _repos.CategoryPrinters.UnbindPrintersAll(printerId);
 
-        _repos.Printers.Delete(printerId);
+        try
+        {
+            _repos.Printers.Delete(printerId);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex)
+        {
+            // 兜一层：将来若又有新表引用 printer，也要给人一句能看懂的话，
+            // 而不是把 SQLite 的英文错误直接甩到界面上
+            throw new DomainValidationException(
+                $"「{printer.Name}」还被其它记录引用着，暂时删不掉。请改用「停用」。（{ex.Message}）");
+        }
+    }
+
+    /// <summary>数一数有多少条记录引用这台打印机</summary>
+    private long CountReferencing(string table, long printerId)
+    {
+        using var command = _repos.Connection.CreateCommand();
+        command.CommandText = $"SELECT COUNT(*) FROM {table} WHERE printer_id = $id;";
+        command.Parameters.AddWithValue("$id", printerId);
+
+        return System.Convert.ToInt64(
+            command.ExecuteScalar() ?? 0L,
+            System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private void Execute(string sql, long printerId)
+    {
+        using var command = _repos.Connection.CreateCommand();
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("$id", printerId);
+        command.ExecuteNonQuery();
     }
 
     // ─────────────────────────── 分类绑定 ───────────────────────────
