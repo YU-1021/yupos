@@ -493,8 +493,7 @@ public sealed class OrderService
         // 早先漏写它 → 第二次收款就撞唯一约束（SQLite Error 19），
         // 而且报错发生在收款路径上，属于"钱已收、流水写不进"的严重问题。
         // 这个缺陷是单元测试抓出来的。
-        var payNo = PayNumbers.Next(_now(), candidate =>
-            PayNoExists(candidate));
+        var payNo = NextPayNo();
 
         _repos.PayTransactions.Insert(new PayTransaction
         {
@@ -515,11 +514,24 @@ public sealed class OrderService
     }
 
     /// <summary>
+    /// 分配一个还没用过的本地支付流水号。
+    /// </summary>
+    /// <remarks>
+    /// 收款要在**调微信之前**先把"意图"落到 <c>pay_transaction</c>（状态 WAITING），
+    /// 所以流水号得先要到手 —— 那条意图行就是断电后唯一能救人的线索。
+    /// </remarks>
+    public string NextPayNo() => PayNumbers.Next(_now(), candidate => PayNoExists(candidate));
+
+    /// <summary>
     /// 微信付款码收款**已确认收到钱**之后结账。
     /// </summary>
     /// <param name="orderId">订单</param>
     /// <param name="wxTransactionId">微信支付订单号（成功时微信返回，对账要用）</param>
     /// <param name="operatorId">收款人</param>
+    /// <param name="payNo">
+    /// 调微信之前就写下的那条"收款意图"的流水号。传了它就把那一行**改成成功**，
+    /// 而不是再插一行 —— 否则一次收款会留下两条流水，对账永远对不上。
+    /// </param>
     /// <remarks>
     /// <para>
     /// <b>只有确认收到钱才允许调用它</b>（见 <c>PaymentService</c>：
@@ -531,7 +543,7 @@ public sealed class OrderService
     /// 顾客实际付的就是这个数（优惠要在下单之前用实收金额算好）。
     /// </para>
     /// </remarks>
-    public Order CheckoutWechat(long orderId, string? wxTransactionId, long operatorId)
+    public Order CheckoutWechat(long orderId, string? wxTransactionId, long operatorId, string? payNo = null)
     {
         var detail = RequireDetail(orderId);
 
@@ -547,25 +559,45 @@ public sealed class OrderService
 
         var order = MarkPaid(orderId, PaymentMethod.WxMicropay, detail.Order.TotalCent, operatorId, paidAt);
 
-        var payNo = PayNumbers.Next(_now(), candidate =>
-            PayNoExists(candidate));
+        // 写前意图存在就改成成功，不存在（老路径/测试直接调）才新插一行
+        var intent = payNo is null ? null : _repos.PayTransactions.GetByPayNo(payNo);
 
-        _repos.PayTransactions.Insert(new PayTransaction
+        if (intent is null)
         {
-            OrderId = orderId,
-            PayNo = payNo,
-            Method = PaymentMethod.WxMicropay,
-            TransactionId = wxTransactionId,
-            OutTradeNo = order.OrderNo,
-            TradeType = "MICROPAY",
-            TradeState = "SUCCESS",
-            AmountCent = detail.Order.TotalCent,
-            Status = PayStatus.Success,
-            OperatorId = operatorId,
-            ConfirmedBy = operatorId,
-            CreatedAt = paidAt,
-            FinishedAt = paidAt
-        });
+            _repos.PayTransactions.Insert(new PayTransaction
+            {
+                OrderId = orderId,
+                PayNo = payNo ?? NextPayNo(),
+                Method = PaymentMethod.WxMicropay,
+                TransactionId = wxTransactionId,
+                OutTradeNo = order.OrderNo,
+                TradeType = "MICROPAY",
+                TradeState = "SUCCESS",
+                AmountCent = detail.Order.TotalCent,
+                Status = PayStatus.Success,
+                OperatorId = operatorId,
+                ConfirmedBy = operatorId,
+                CreatedAt = paidAt,
+                FinishedAt = paidAt
+            });
+        }
+        else
+        {
+            intent.Status = PayStatus.Success;
+            intent.TransactionId = wxTransactionId;
+            intent.OutTradeNo = order.OrderNo;
+            intent.TradeType = "MICROPAY";
+            intent.TradeState = "SUCCESS";
+            intent.AmountCent = detail.Order.TotalCent;
+            intent.OperatorId = operatorId;
+            intent.ConfirmedBy = operatorId;
+            intent.ErrCode = null;
+            intent.ErrCodeDes = null;
+            intent.FinishedAt = paidAt;
+            intent.UpdatedAt = paidAt;
+
+            _repos.PayTransactions.Update(intent, intent.Id);
+        }
 
         transaction.Commit();
         return order;

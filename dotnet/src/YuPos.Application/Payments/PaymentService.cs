@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using YuPos.Application.Common;
 using YuPos.Data.Repositories;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
@@ -83,11 +85,21 @@ public enum CollectStatus
     Reversed,
 
     /// <summary>结果不明、撤不了，必须人工核对 —— 也可能其实已经收到钱了</summary>
-    ManualCheck
+    ManualCheck,
+
+    /// <summary>
+    /// 微信**已经收到钱**，但结账没写进库。
+    /// </summary>
+    /// <remarks>
+    /// 这一档必须单独存在：它既不是"收款失败"（钱已经在我们这边），
+    /// 也不是"成功"（账上没有这一单）。收银员看到它时<b>绝对不能重新收款</b>，
+    /// 否则同一个顾客被扣两次。
+    /// </remarks>
+    PaidNotSettled
 }
 
 /// <summary>
-/// 付款码收款编排：下单 → （状态不明）查单 → 撤销 → 再查。
+/// 付款码收款编排：写意图 → 下单 → （状态不明）查单 → 撤销 → 再查 → 落定 → 自校验。
 /// </summary>
 /// <remarks>
 /// <para>
@@ -102,13 +114,17 @@ public enum CollectStatus
 /// </list>
 ///
 /// <para>
-/// <b>两条铁律</b>：
+/// <b>三条铁律</b>：
 /// </para>
-/// <list type="bullet">
+/// <list type="number">
 ///   <item><b>只有明确的成功才结账</b>。任何"不确定"都不许把订单标记成已付款 ——
 ///     那等于白送一份菜。</item>
 ///   <item><b>撤销之后必须再查一次</b>。撤销请求发出后顾客正好付款成功的竞态是真实存在的，
 ///     撤完就当作没收到钱会漏收（钱在微信那边、货已经出了）。</item>
+///   <item><b>调微信之前先落"写前意图"</b>（2026-11-15 加）。在
+///     <c>pay_transaction</c> 里先写一行 <c>WAITING</c>，再发请求。
+///     断电/崩溃/拔网线都会留下这一行，重启后就能看见"有一笔钱不知道收没收到"。
+///     没有它的年代，那种情况库里干干净净，谁也不知道发生过什么。</item>
 /// </list>
 /// </remarks>
 public sealed class PaymentService
@@ -118,6 +134,7 @@ public sealed class PaymentService
     private readonly IMicropayChannel _channel;
     private readonly Func<DateTime> _now;
     private readonly Func<long, CancellationToken, Task> _delay;
+    private readonly CriticalSink? _sink;
 
     private const string ApiMicropay = "micropay";
     private const string ApiQuery = "orderquery";
@@ -128,13 +145,15 @@ public sealed class PaymentService
         Orders.OrderService orders,
         IMicropayChannel channel,
         Func<DateTime>? now = null,
-        Func<long, CancellationToken, Task>? delay = null)
+        Func<long, CancellationToken, Task>? delay = null,
+        CriticalSink? sink = null)
     {
         _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
         _orders = orders ?? throw new ArgumentNullException(nameof(orders));
         _channel = channel ?? throw new ArgumentNullException(nameof(channel));
         _now = now ?? (() => AppTime.Now);
         _delay = delay ?? ((ms, ct) => Task.Delay((int)ms, ct));
+        _sink = sink;
     }
 
     /// <summary>
@@ -146,7 +165,7 @@ public sealed class PaymentService
     /// <param name="progress">进度提示（给收银员看"正在查单…"）</param>
     /// <param name="cancellationToken">取消（收银员关掉页面时用）</param>
     /// <remarks>
-    /// 流程见类注释：下单 → 状态不明就查单（3 秒一次、最长 45 秒）→ 仍不明就撤销 → 撤销后再查一次。
+    /// 流程见类注释：写意图 → 下单 → 状态不明就查单（3 秒一次、最长 45 秒）→ 仍不明就撤销 → 撤销后再查一次。
     /// 只有**明确收到钱**才会结账。
     /// </remarks>
     public async Task<CollectResult> CollectAsync(
@@ -170,6 +189,11 @@ public sealed class PaymentService
             return new CollectResult(CollectStatus.Failed, codeMessage);
         }
 
+        // ── 第 0 步：写前意图 ──
+        // 这一行要在**发请求之前**落库。写不进去就别去要钱：
+        // 没有留痕的收款，出事后一分证据都没有。
+        var intent = BeginIntent(detail.Order, code, operatorId);
+
         var request = new MicropayRequest(
             detail.Order.OrderNo,
             detail.Order.TotalCent,
@@ -188,12 +212,17 @@ public sealed class PaymentService
 
         if (outcome.Kind == MicropayKind.Success)
         {
-            return Settle(detail.Order, call.Response.TransactionId, operatorId, "微信收款成功");
+            return Settle(detail.Order, intent, call.Response.TransactionId, operatorId, "微信收款成功");
         }
 
         if (outcome.Kind == MicropayKind.Fail)
         {
-            return new CollectResult(CollectStatus.Failed, outcome.Message);
+            return Finish(
+                intent,
+                CollectStatus.Failed,
+                outcome.Message,
+                PayStatus.Fail,
+                call.Response.ErrCode);
         }
 
         // ── 第 2 步：状态不明 → 查单（每 3 秒，最长 45 秒）──
@@ -216,19 +245,19 @@ public sealed class PaymentService
 
             if (queryOutcome.Kind == QueryKind.Success)
             {
-                return Settle(detail.Order, query.Response.TransactionId, operatorId, "微信收款成功（查单确认）");
+                return Settle(detail.Order, intent, query.Response.TransactionId, operatorId, "微信收款成功（查单确认）");
             }
 
             if (queryOutcome.Kind == QueryKind.Failed)
             {
-                return new CollectResult(CollectStatus.Failed, queryOutcome.Message);
+                return Finish(intent, CollectStatus.Failed, queryOutcome.Message, PayStatus.Fail, query.Response.ErrCode);
             }
 
             // 查单本身出错（系统错误/网络）→ 继续查，这正是官方要求的"再查"
         }
 
         // ── 第 3 步：等够了还不明确 → 撤销 ──
-        return await ReverseAndVerifyAsync(detail.Order, operatorId, startedAt, progress, cancellationToken)
+        return await ReverseAndVerifyAsync(detail.Order, intent, operatorId, startedAt, progress, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -237,6 +266,7 @@ public sealed class PaymentService
     /// </summary>
     private async Task<CollectResult> ReverseAndVerifyAsync(
         Order order,
+        PayTransaction intent,
         long operatorId,
         DateTime startedAt,
         Action<string>? progress,
@@ -246,11 +276,14 @@ public sealed class PaymentService
 
         if (MicropayPollPolicy.DecideOnTimeout(_channel.CanReverse) == TimeoutAction.ManualCheck)
         {
-            return new CollectResult(
+            return Finish(
+                intent,
                 CollectStatus.ManualCheck,
                 "没等到微信的支付结果，也没有商户证书可以自动撤销。"
                 + "请到微信商户后台确认这一单是否已付款，再决定是否重新收款",
-                NeedsManualCheck: true);
+                PayStatus.Timeout,
+                errCode: "NO_CERT_FOR_REVERSE",
+                needsManualCheck: true);
         }
 
         // 微信要求支付后至少 15 秒才允许撤销，提前调会被拒
@@ -280,20 +313,241 @@ public sealed class PaymentService
 
         if (QueryOutcomeOf(verify).Kind == QueryKind.Success)
         {
-            return Settle(order, verify.Response.TransactionId, operatorId, "微信收款成功（撤销前已付款）");
+            return Settle(order, intent, verify.Response.TransactionId, operatorId, "微信收款成功（撤销前已付款）");
         }
 
         return call.TransportError is null
-            ? new CollectResult(CollectStatus.Reversed, "微信侧没有收到这笔钱（已撤销），可以换一种收款方式或让顾客重试")
-            : new CollectResult(
+            ? Finish(
+                intent,
+                CollectStatus.Reversed,
+                "微信侧没有收到这笔钱（已撤销），可以换一种收款方式或让顾客重试",
+                PayStatus.Reversed,
+                call.Response.ErrCode)
+            : Finish(
+                intent,
                 CollectStatus.ManualCheck,
                 "撤销没拿到应答。请到微信商户后台确认这一单是否已付款",
-                NeedsManualCheck: true);
+                PayStatus.Timeout,
+                call.TransportError,
+                needsManualCheck: true);
     }
 
-    /// <summary>确认收到钱 → 结账并记流水</summary>
-    private CollectResult Settle(Order order, string? wxTransactionId, long operatorId, string message) =>
-        new(CollectStatus.Paid, $"{message}　{order.OrderNo}", _orders.CheckoutWechat(order.Id, wxTransactionId, operatorId));
+    // ─────────────────────────── 写前意图 ───────────────────────────
+
+    /// <summary>
+    /// 在调微信**之前**落一行 <c>WAITING</c> 的流水（"我们要过这笔钱了"）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 它的唯一用途是<b>事后救命</b>：收款过程中断电、崩溃、拔网线时，
+    /// 库里会留着这一行 <c>WAITING</c>。对账（<c>ReconciliationService</c>）
+    /// 把它列成"这笔钱结果不明，去微信后台核对" —— 而在此之前，
+    /// 这种情况什么痕迹都不会留下。
+    /// </para>
+    /// <para>
+    /// <b>写不进去就不去要钱</b>：宁可这一次没收到，也不要收了一笔查无对证的款。
+    /// </para>
+    /// </remarks>
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "意图行写不进去时必须中止收款，并把原因翻译成业务异常给收银员看；"
+                        + "这里接住所有异常正是为了保护「钱」这条路径。")]
+    private PayTransaction BeginIntent(Order order, string authCode, long operatorId)
+    {
+        var at = AppTime.ToDbText(_now());
+
+        var intent = new PayTransaction
+        {
+            OrderId = order.Id,
+            PayNo = _orders.NextPayNo(),
+            Method = PaymentMethod.WxMicropay,
+            AmountCent = order.TotalCent,
+            Status = PayStatus.Waiting,
+            OutTradeNo = order.OrderNo,
+            TradeType = "MICROPAY",
+            // 付款码只留后 4 位，绝不存全码
+            AuthCodeTail = authCode.Length <= 4 ? authCode : authCode[^4..],
+            OperatorId = operatorId,
+            CreatedAt = at,
+            UpdatedAt = at
+        };
+
+        try
+        {
+            intent.Id = _repos.PayTransactions.Insert(intent);
+            return intent;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _sink.Report(
+                Steps.PayWechat,
+                StepVerdict.Failed,
+                $"写不上收款记录，已中止（**没有**向微信发起扣款）：{ex.Message}",
+                order.Id,
+                order.OrderNo,
+                ex.GetType().Name,
+                _now);
+
+            throw new DomainStateException(
+                $"写不上收款记录，已中止（没有向微信发起扣款）：{ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 回写意图行的状态与原因。
+    /// </summary>
+    /// <remarks>
+    /// <b>回写失败只记日志、不改变结论</b>：结论来自微信的应答，
+    /// 而不是"我们有没有把日志写好"。为了日志把一次明确的失败报成成功，
+    /// 或者把一次成功报成失败（等于让收银员再收一次），都是更坏的结果。
+    /// </remarks>
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "回写流水失败不能让收款结论变形：宁可少一条状态，也不能让钱算错。")]
+    private void MarkIntent(
+        PayTransaction intent,
+        string payStatus,
+        string? errCode = null,
+        string? errCodeDes = null,
+        string? transactionId = null)
+    {
+        var at = AppTime.ToDbText(_now());
+
+        try
+        {
+            intent.Status = payStatus;
+
+            if (errCode is not null)
+            {
+                intent.ErrCode = errCode;
+            }
+
+            if (errCodeDes is not null)
+            {
+                intent.ErrCodeDes = errCodeDes;
+            }
+
+            if (transactionId is not null)
+            {
+                intent.TransactionId = transactionId;
+            }
+
+            if (payStatus is PayStatus.Success or PayStatus.Fail or PayStatus.Timeout or PayStatus.Reversed)
+            {
+                intent.FinishedAt = at;
+            }
+
+            intent.UpdatedAt = at;
+
+            _repos.PayTransactions.Update(intent, intent.Id);
+        }
+        catch
+        {
+            // 见方法注释
+        }
+    }
+
+    /// <summary>把一个"没收到钱"的结论落定：回写意图 → 上报 → 返回。</summary>
+    private CollectResult Finish(
+        PayTransaction intent,
+        CollectStatus status,
+        string message,
+        string payStatus,
+        string? errCode,
+        bool needsManualCheck = false)
+    {
+        MarkIntent(intent, payStatus, errCode);
+
+        _sink.Report(
+            Steps.PayWechat,
+            StepOf(status),
+            message,
+            intent.OrderId,
+            intent.OutTradeNo,
+            errCode,
+            _now);
+
+        return new CollectResult(status, message, NeedsManualCheck: needsManualCheck);
+    }
+
+    /// <summary>
+    /// 确认收到钱 → 结账 → **落库后再校验一遍**。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 原来这里直接 <c>_orders.CheckoutWechat(...)</c>，异常会冲出 <c>CollectAsync</c>：
+    /// 微信那边钱已经收了，界面却显示"收款失败" —— 收银员于是再收一次，
+    /// 顾客被扣两次。现在接住它，报成 <see cref="CollectStatus.PaidNotSettled"/>。
+    /// </para>
+    /// <para>
+    /// 结账成功之后还要 <see cref="SettleVerifier"/> 复查一遍订单与流水：
+    /// "写进去了"和"写对了"是两件事。
+    /// </para>
+    /// </remarks>
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "微信已收款时任何写库异常都必须转成「待人工核对」，绝不能让异常冒到界面变成「收款失败」。")]
+    private CollectResult Settle(
+        Order order,
+        PayTransaction intent,
+        string? wxTransactionId,
+        long operatorId,
+        string message)
+    {
+        Order paid;
+
+        try
+        {
+            paid = _orders.CheckoutWechat(order.Id, wxTransactionId, operatorId, intent.PayNo);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            MarkIntent(intent, PayStatus.Timeout, errCode: "SETTLE_FAILED", errCodeDes: ex.Message);
+
+            var text = "微信已经收到这笔钱，但结账没写进库（" + ex.Message + "）。"
+                + "**请不要再收一次** —— 到「自检面板」按提示处理，或到微信商户后台核对这一单。";
+
+            _sink.Report(Steps.PaySettle, StepVerdict.Unknown, text, order.Id, order.OrderNo, ex.GetType().Name, _now);
+
+            return new CollectResult(CollectStatus.PaidNotSettled, text, NeedsManualCheck: true);
+        }
+
+        var check = SettleVerifier.Verify(_repos, order.Id, intent.PayNo);
+
+        if (!check.Ok)
+        {
+            _sink.Report(
+                Steps.PaySettle,
+                StepVerdict.Unknown,
+                $"结账已提交，但账实核对没通过：{check.Message}。请到自检面板核对",
+                order.Id,
+                paid.OrderNo,
+                check.Message,
+                _now);
+
+            return new CollectResult(
+                CollectStatus.PaidNotSettled,
+                $"微信已收款，记账也已写入，但账实核对没通过（{check.Message}）。请到「自检面板」核对，不要重复收款",
+                paid,
+                NeedsManualCheck: true);
+        }
+
+        _sink.Report(Steps.PaySettle, StepVerdict.Ok, $"{message}　{paid.OrderNo}", order.Id, paid.OrderNo, null, _now);
+
+        return new CollectResult(CollectStatus.Paid, $"{message}　{paid.OrderNo}", paid);
+    }
+
+    private static StepVerdict StepOf(CollectStatus status) => status switch
+    {
+        CollectStatus.Paid => StepVerdict.Ok,
+        CollectStatus.Failed => StepVerdict.Failed,
+        CollectStatus.Reversed => StepVerdict.Failed,
+        CollectStatus.PaidNotSettled => StepVerdict.Unknown,
+        _ => StepVerdict.Unknown
+    };
 
     /// <summary>
     /// 用查单接口的字段判定状态。
@@ -338,7 +592,7 @@ public sealed class PaymentService
         return result;
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+    [SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
         Justification = "留痕失败不能影响收款判断：宁可少一条日志，也不能因为写日志让一笔款收不进来。")]

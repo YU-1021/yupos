@@ -93,7 +93,13 @@ public class PaymentServiceTests : IDisposable
 
         Assert.Equal(CollectStatus.Failed, result.Status);
         Assert.Equal(OrderStatus.Pending, _db.Orders.GetDetail(order.Id)!.Order.Status);
-        Assert.Empty(_db.Repositories.PayTransactions.All());
+
+        // 写前意图会留下一行（WAITING → FAIL），但**绝不能有成功流水**。
+        // 原来这里断言的是"一行都没有"——那是写前意图加进来之前的事实，
+        // 而现在"留着一行失败"才是对的：它能证明我们确实问过微信。
+        var tx = Assert.Single(_db.Repositories.PayTransactions.All());
+        Assert.Equal(PayStatus.Fail, tx.Status);
+        Assert.Equal(order.Id, tx.OrderId);
     }
 
     /// <summary>先"支付中"、查单后成功 —— 这是最常见的一条路。</summary>
@@ -135,7 +141,10 @@ public class PaymentServiceTests : IDisposable
 
         // 撤销之后**没收到钱**：订单必须还是待支付
         Assert.Equal(OrderStatus.Pending, _db.Orders.GetDetail(order.Id)!.Order.Status);
-        Assert.Empty(_db.Repositories.PayTransactions.All());
+
+        // 流水留在那里，但状态必须是"已撤销"，绝不能是成功
+        var tx = Assert.Single(_db.Repositories.PayTransactions.All());
+        Assert.Equal(PayStatus.Reversed, tx.Status);
     }
 
     /// <summary>
