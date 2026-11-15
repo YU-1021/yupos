@@ -153,9 +153,15 @@ public static class ReceiptTemplate
 
         // **优惠多少用小字夹在两行之间**（用户 2026-11-01 要求）：
         // 顾客一眼看到"应收多少、实收多少、让了多少"，不用自己算减法。
-        if (paidCent < totalCent)
+        // 优先用落库的 discount_cent（收款时就定下来了），没写才退回相减 ——
+        // 以后有别的减项时，这个数不会跟着含义漂移。
+        var discount = data.Order.DiscountCent > 0
+            ? data.Order.DiscountCent
+            : Math.Max(0, totalCent - paidCent);
+
+        if (discount > 0)
         {
-            lines.Add(TextLayout.DiscountLine(totalCent - paidCent, cols));
+            lines.Add(TextLayout.DiscountLine(discount, cols));
         }
 
         lines.Add(TextLayout.TwoCols("实收金额", Money.ToYuanWithSymbol(paidCent), cols));

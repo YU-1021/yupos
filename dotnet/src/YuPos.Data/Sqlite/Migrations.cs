@@ -39,7 +39,7 @@ namespace YuPos.Data.Sqlite;
 internal static class Migrations
 {
     /// <summary>最新结构版本（v1 基线 / v2 菜单解绑 / v3 配置搬文件 / v4 金额与数量约束）</summary>
-    public const int LatestVersion = 4;
+    public const int LatestVersion = 5;
 
     /// <summary>
     /// 全部迁移。
@@ -54,7 +54,8 @@ internal static class Migrations
         new(1, "baseline", Baseline),
         new(2, "order_item 解绑 dish 外键", M002OrderItemDishFkRemoved),
         new(3, "配置搬出数据库：重建 5 表去外键、删除 7 张配置表", M003ConfigOutOfDatabase),
-        new(4, "金额与数量非负 + dish_id 索引 + 历史支付方式", M004MoneyGuards)
+        new(4, "金额与数量非负 + dish_id 索引 + 历史支付方式", M004MoneyGuards),
+        new(5, "订单优惠金额 discount_cent", M005DiscountCent)
     ];
 
     /// <summary>
@@ -542,6 +543,76 @@ internal static class Migrations
         CREATE INDEX IF NOT EXISTS ix_tx_order ON pay_transaction(order_id);
         CREATE INDEX IF NOT EXISTS ix_tx_out_trade_no ON pay_transaction(out_trade_no);
         CREATE INDEX IF NOT EXISTS ix_tx_status ON pay_transaction(status);
+        """;
+
+    /// <summary>
+    /// v5：订单表加 <c>discount_cent</c>（优惠金额），把"实收填小就是优惠"这件隐式的事写明。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么值得加一列</b>：现在优惠只是"实收比应收少了多少"，没有字段、没有原因。
+    /// 店主月底想知道"这个月让了多少价"只能拿应收减实收自己算，
+    /// 而一旦以后有了别的减项（抹零、赠菜、平台补贴），这个差值就说不清是谁了。
+    /// </para>
+    /// <para>
+    /// <b>历史行怎么回填</b>：只有真正收过钱的单（PAID/MAKING/DONE）才可能让过价，
+    /// 取 <c>MAX(0, total_cent - paid_cent)</c>；待结与作废的单一律 0 ——
+    /// 它们 <c>paid_cent</c> 本来就是 0，直接相减会把"整单未付"算成"打了全折"。
+    /// </para>
+    /// <para>仍然是表重建（SQLite 加不了列约束），安全性同 v4：备份 → 外键关 → 事务内自检。</para>
+    /// </remarks>
+    private const string M005DiscountCent = """
+        PRAGMA defer_foreign_keys = ON;
+
+        CREATE TABLE "order_v5" (
+          id             INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_no       TEXT    NOT NULL UNIQUE,            -- 本地单号，同时作为微信 out_trade_no
+          table_no       TEXT,                               -- 桌名 / 牌号（空=打包带走）
+          people_count   INTEGER NOT NULL DEFAULT 0,
+          total_cent     INTEGER NOT NULL DEFAULT 0 CHECK (total_cent >= 0),   -- 应收
+          paid_cent      INTEGER NOT NULL DEFAULT 0 CHECK (paid_cent >= 0),    -- 实收
+          discount_cent  INTEGER NOT NULL DEFAULT 0 CHECK (discount_cent >= 0),-- 让价 = 应收 - 实收
+          status         TEXT    NOT NULL DEFAULT 'PENDING'
+                                 CHECK (status IN ('PENDING', 'PAID', 'MAKING', 'DONE', 'CANCELLED')),
+          pay_method     TEXT
+                                 CHECK (pay_method IS NULL
+                                        OR pay_method IN ('CASH', 'WX_MICROPAY', 'WX_STATIC_MANUAL')),
+          operator_id    INTEGER,                            -- 开单人（快照）
+          confirmed_by   INTEGER,                            -- 收款/作废的经手人（审计用）
+          remark         TEXT,
+          created_at     TEXT    NOT NULL,                   -- 开台时间
+          paid_at        TEXT,                               -- 结单时间
+          done_at        TEXT,
+          cancelled_at   TEXT,
+          cancel_reason  TEXT,
+          updated_at     TEXT
+        );
+
+        INSERT INTO "order_v5"
+            (id, order_no, table_no, people_count, total_cent, paid_cent, discount_cent, status,
+             pay_method, operator_id, confirmed_by, remark, created_at, paid_at, done_at,
+             cancelled_at, cancel_reason, updated_at)
+        SELECT
+             id, order_no, table_no, people_count, total_cent, paid_cent,
+             -- 只有真收过钱的单才可能让过价；未结/作废的 paid_cent 是 0，
+             -- 直接相减会把"整单未付"算成"打了全折"
+             CASE WHEN status IN ('PAID', 'MAKING', 'DONE')
+                  THEN MAX(0, total_cent - paid_cent)
+                  ELSE 0 END,
+             status,
+             pay_method, operator_id, confirmed_by, remark, created_at, paid_at, done_at,
+             cancelled_at, cancel_reason, updated_at
+        FROM "order";
+
+        DROP TABLE "order";
+
+        ALTER TABLE "order_v5" RENAME TO "order";
+
+        CREATE INDEX IF NOT EXISTS ix_order_created ON "order"(created_at);
+        CREATE INDEX IF NOT EXISTS ix_order_status ON "order"(status);
+        CREATE INDEX IF NOT EXISTS ix_order_table ON "order"(table_no);
+        CREATE INDEX IF NOT EXISTS ix_order_created_status ON "order"(created_at, status);
+        CREATE INDEX IF NOT EXISTS ix_order_status_created ON "order"(status, created_at);
         """;
 
     /// <summary>

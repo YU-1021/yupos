@@ -1,4 +1,4 @@
-schema-version=4
+schema-version=5
 tables=7
 table|order
   column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
@@ -7,17 +7,18 @@ table|order
   column|cid=3|name=people_count|type=INTEGER|notnull=1|default=0|pk=0
   column|cid=4|name=total_cent|type=INTEGER|notnull=1|default=0|pk=0
   column|cid=5|name=paid_cent|type=INTEGER|notnull=1|default=0|pk=0
-  column|cid=6|name=status|type=TEXT|notnull=1|default='PENDING'|pk=0
-  column|cid=7|name=pay_method|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=8|name=operator_id|type=INTEGER|notnull=0|default=NULL|pk=0
-  column|cid=9|name=confirmed_by|type=INTEGER|notnull=0|default=NULL|pk=0
-  column|cid=10|name=remark|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=11|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
-  column|cid=12|name=paid_at|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=13|name=done_at|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=14|name=cancelled_at|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=15|name=cancel_reason|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=16|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=6|name=discount_cent|type=INTEGER|notnull=1|default=0|pk=0
+  column|cid=7|name=status|type=TEXT|notnull=1|default='PENDING'|pk=0
+  column|cid=8|name=pay_method|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=9|name=operator_id|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=10|name=confirmed_by|type=INTEGER|notnull=0|default=NULL|pk=0
+  column|cid=11|name=remark|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=12|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=13|name=paid_at|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=14|name=done_at|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=15|name=cancelled_at|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=16|name=cancel_reason|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=17|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
   index|name=ix_order_created|unique=0|origin=c|partial=0|columns=0:created_at
   index|name=ix_order_created_status|unique=0|origin=c|partial=0|columns=0:created_at,1:status
   index|name=ix_order_status|unique=0|origin=c|partial=0|columns=0:status
@@ -154,7 +155,7 @@ ddl|index|ix_ticket_status|CREATE INDEX ix_ticket_status ON print_ticket(status)
 ddl|index|ix_tx_order|CREATE INDEX ix_tx_order ON pay_transaction(order_id)
 ddl|index|ix_tx_out_trade_no|CREATE INDEX ix_tx_out_trade_no ON pay_transaction(out_trade_no)
 ddl|index|ix_tx_status|CREATE INDEX ix_tx_status ON pay_transaction(status)
-ddl|table|order|CREATE TABLE "order" ( id INTEGER PRIMARY KEY AUTOINCREMENT, order_no TEXT NOT NULL UNIQUE, -- 本地单号，同时作为微信 out_trade_no table_no TEXT, -- 桌名 / 牌号（空=打包带走） people_count INTEGER NOT NULL DEFAULT 0, total_cent INTEGER NOT NULL DEFAULT 0 CHECK (total_cent >= 0), -- 应收（不许为负） paid_cent INTEGER NOT NULL DEFAULT 0 CHECK (paid_cent >= 0), -- 实收（不许为负） status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PAID', 'MAKING', 'DONE', 'CANCELLED')), -- WX_STATIC_MANUAL 是历史值（顾客扫店内静态码 + 收银员人工确认）： -- 只用于读，但**必须允许存在于库里**，否则重建本表时会因为一行历史数据整条失败 pay_method TEXT CHECK (pay_method IS NULL OR pay_method IN ('CASH', 'WX_MICROPAY', 'WX_STATIC_MANUAL')), operator_id INTEGER, -- 开单人（快照，人已搬进 app-config.json） confirmed_by INTEGER, -- 收款/作废的经手人（审计用） remark TEXT, created_at TEXT NOT NULL, -- 开台时间（小票上的"开台时间"） paid_at TEXT, -- 结单时间（小票上的"结单时间"） done_at TEXT, cancelled_at TEXT, cancel_reason TEXT, updated_at TEXT )
+ddl|table|order|CREATE TABLE "order" ( id INTEGER PRIMARY KEY AUTOINCREMENT, order_no TEXT NOT NULL UNIQUE, -- 本地单号，同时作为微信 out_trade_no table_no TEXT, -- 桌名 / 牌号（空=打包带走） people_count INTEGER NOT NULL DEFAULT 0, total_cent INTEGER NOT NULL DEFAULT 0 CHECK (total_cent >= 0), -- 应收 paid_cent INTEGER NOT NULL DEFAULT 0 CHECK (paid_cent >= 0), -- 实收 discount_cent INTEGER NOT NULL DEFAULT 0 CHECK (discount_cent >= 0),-- 让价 = 应收 - 实收 status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PAID', 'MAKING', 'DONE', 'CANCELLED')), pay_method TEXT CHECK (pay_method IS NULL OR pay_method IN ('CASH', 'WX_MICROPAY', 'WX_STATIC_MANUAL')), operator_id INTEGER, -- 开单人（快照） confirmed_by INTEGER, -- 收款/作废的经手人（审计用） remark TEXT, created_at TEXT NOT NULL, -- 开台时间 paid_at TEXT, -- 结单时间 done_at TEXT, cancelled_at TEXT, cancel_reason TEXT, updated_at TEXT )
 ddl|table|order_item|CREATE TABLE "order_item" ( id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES "order"(id) ON DELETE CASCADE, dish_id INTEGER, -- 只是历史引用（菜单在 menu.json） dish_name TEXT NOT NULL, -- 快照 category_id INTEGER, category_name TEXT, -- 快照 price_cent INTEGER NOT NULL CHECK (price_cent >= 0), qty INTEGER NOT NULL DEFAULT 1 CHECK (qty >= 0), amount_cent INTEGER NOT NULL CHECK (amount_cent >= 0), unit TEXT NOT NULL DEFAULT '份', remark TEXT, print_kitchen INTEGER NOT NULL DEFAULT 1 CHECK (print_kitchen IN (0, 1)), kitchen_printer_id INTEGER, printed_qty INTEGER NOT NULL DEFAULT 0, change_type TEXT NOT NULL DEFAULT 'NORMAL' CHECK (change_type IN ('NORMAL', 'ADD', 'VOID')), change_qty INTEGER NOT NULL DEFAULT 0 CHECK (change_qty >= 0), seq INTEGER NOT NULL DEFAULT 0, is_custom INTEGER NOT NULL DEFAULT 0 CHECK (is_custom IN (0, 1)), ref_item_id INTEGER REFERENCES order_item(id), change_printed INTEGER NOT NULL DEFAULT 0 CHECK (change_printed IN (0, 1)), changed_by INTEGER, -- 经手人（快照，人已搬进 app-config.json） changed_at TEXT, printed_ticket_id INTEGER, slip_printed INTEGER NOT NULL DEFAULT 0 CHECK (slip_printed IN (0, 1)), created_at TEXT NOT NULL )
 ddl|table|order_seq|CREATE TABLE order_seq ( biz_date TEXT PRIMARY KEY, seq INTEGER NOT NULL DEFAULT 0 )
 ddl|table|pay_log|CREATE TABLE pay_log ( id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id INTEGER REFERENCES pay_transaction(id), out_trade_no TEXT, api TEXT NOT NULL, -- micropay | orderquery | reverse | unifiedorder request_xml TEXT, response_xml TEXT, http_status INTEGER, cost_ms INTEGER, ok INTEGER CHECK (ok IS NULL OR ok IN (0, 1)), err_code TEXT, created_at TEXT NOT NULL )

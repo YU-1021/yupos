@@ -109,6 +109,9 @@ public partial class OrdersPage : UserControl
             // 算进去会出现"合计 180、已收 80"，差额看着像短款
             $"共 {result.Totals.OrderCount} 单　合计 {Money.ToYuanWithSymbol(result.Totals.TotalCent)}（不含作废）"
             + $"　已收 {Money.ToYuanWithSymbol(result.Totals.PaidCent)}"
+            + (result.Totals.DiscountCent > 0
+                ? $"　让价 {Money.ToYuanWithSymbol(result.Totals.DiscountCent)}"
+                : string.Empty)
             + $"　待结 {result.Totals.PendingCount}　作废 {result.Totals.CancelledCount}";
 
         PageText.Text = result.PageText;

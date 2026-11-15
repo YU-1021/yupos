@@ -65,6 +65,9 @@ public sealed class OrderRepository : SqliteRepository<Order>
              SELECT COUNT(*)                                                    AS order_count,
                     IFNULL(SUM(CASE WHEN status IN ('PAID','MAKING','DONE')
                                     THEN paid_cent ELSE 0 END), 0)                  AS paid_cent,
+                    -- **让价合计**：只有真收过钱的单才可能有让价
+                    IFNULL(SUM(CASE WHEN status IN ('PAID','MAKING','DONE')
+                                    THEN discount_cent ELSE 0 END), 0)              AS discount_cent,
                     -- **作废单不算应收**：它根本没发生过。
                     -- 原来这里 SUM(total_cent) 不过滤，于是"一张 100 元作废 + 一张 80 元已付"
                     -- 会显示"应收 180、实收 80"，差额看着像短款，其实只是自己作废掉的单。
@@ -83,7 +86,7 @@ public sealed class OrderRepository : SqliteRepository<Order>
         using var reader = command.ExecuteReader();
         if (!reader.Read())
         {
-            return new OrderTotals(0, 0, 0, 0, 0);
+            return new OrderTotals(0, 0, 0, 0, 0, 0);
         }
 
         return new OrderTotals(
@@ -91,7 +94,8 @@ public sealed class OrderRepository : SqliteRepository<Order>
             ReadInt64(reader, "paid_cent"),
             ReadInt64(reader, "total_cent"),
             ReadInt64(reader, "pending_count"),
-            ReadInt64(reader, "cancelled_count"));
+            ReadInt64(reader, "cancelled_count"),
+            ReadInt64(reader, "discount_cent"));
     }
 
     /// <summary>未结账的订单（收银台左侧列表用）</summary>
@@ -192,9 +196,11 @@ public sealed class OrderRepository : SqliteRepository<Order>
 /// <param name="TotalCent">订单金额合计（分）</param>
 /// <param name="PendingCount">待支付单数</param>
 /// <param name="CancelledCount">已作废单数</param>
+/// <param name="DiscountCent">让价合计（分），只算已收款的单</param>
 public readonly record struct OrderTotals(
     long OrderCount,
     long PaidCent,
     long TotalCent,
     long PendingCount,
-    long CancelledCount);
+    long CancelledCount,
+    long DiscountCent = 0);

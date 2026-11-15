@@ -46,6 +46,17 @@ public sealed class Order
     /// <summary>实收，单位「分」</summary>
     public long PaidCent { get; set; }
 
+    /// <summary>
+    /// 让价（优惠）金额，单位「分」。恒等于 <see cref="TotalCent"/> - <see cref="PaidCent"/>。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么单独存一列</b>：优惠一直只是"实收比应收少多少"这个差值，
+    /// 没有字段也没有原因。店主想知道"这个月让了多少"只能自己拿应收减实收；
+    /// 以后一旦有别的减项（抹零、赠菜、平台补贴），这个差值就说不清是谁了。
+    /// 落库时由收款路径算好写入，读的地方不必再猜。
+    /// </remarks>
+    public long DiscountCent { get; set; }
+
     /// <summary>状态，见 <see cref="OrderStatus"/></summary>
     public string Status { get; set; } = OrderStatus.Pending;
 

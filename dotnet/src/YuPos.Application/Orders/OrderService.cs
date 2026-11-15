@@ -554,7 +554,7 @@ public sealed class OrderService
             throw new DomainValidationException("订单金额为 0，无法结算");
         }
 
-        // 优惠：实收可以少于应收，但不能为 0 或负数，也不能多于应收。
+        // 优惠：实收可以少于应收（差额就是让价），但不能为 0 或负数，也不能多于应收。
         //
         // **多收的不是优惠，是找零**：顾客给 100 收 88 的单，实收该记 88
         // （多出来的 12 会找回去）。把 100 记成实收会把营业额抬高，对账时怎么都对不上 ——
@@ -754,6 +754,11 @@ public sealed class OrderService
         order.Status = OrderStatus.Paid;
         order.PayMethod = payMethod;
         order.PaidCent = amountCent;
+
+        // 让价 = 应收 - 实收。**由收款路径算好落库**，读的地方不再猜 ——
+        // 以后有别的减项（抹零、赠菜）时，这个数不会跟着含义漂移
+        order.DiscountCent = Math.Max(0, order.TotalCent - amountCent);
+
         order.PaidAt = paidAt;
         order.ConfirmedBy = operatorId;
         order.UpdatedAt = paidAt;

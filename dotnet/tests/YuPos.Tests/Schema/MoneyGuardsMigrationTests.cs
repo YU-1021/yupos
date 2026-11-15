@@ -74,10 +74,10 @@ public class MoneyGuardsMigrationTests : IDisposable
         var itemsBefore = Count(connection, "order_item");
         var paidBefore = Sum(connection, "\"order\"", "paid_cent");
 
-        // 升级到最新（v4）
+        // 升级到最新（v5：v4 加约束，v5 加 discount_cent）
         DatabaseMigrator.Migrate(connection);
 
-        Assert.Equal(4, DatabaseMigrator.GetSchemaVersion(connection));
+        Assert.Equal(Migrations.LatestVersion, DatabaseMigrator.GetSchemaVersion(connection));
         Assert.Equal(ordersBefore, Count(connection, "\"order\""));
         Assert.Equal(itemsBefore, Count(connection, "order_item"));
         Assert.Equal(paidBefore, Sum(connection, "\"order\"", "paid_cent"));
