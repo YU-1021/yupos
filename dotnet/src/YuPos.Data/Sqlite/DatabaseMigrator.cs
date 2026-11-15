@@ -86,9 +86,14 @@ public static class DatabaseMigrator
         // 有存量数据要升级时，先在线备份整库（SQLite backup API 会连 WAL 一起处理，
         // 直接拷 .db 文件在 WAL 模式下可能拷到"缺了最近事务"的半套数据）。
         // 备份失败就中止升级 —— 没有可回退的副本，不动现场数据。
-        if (from > 0 && from < targetVersion)
+        // **另外：库里只要有表就备份**，不只看 user_version —— 被别的工具建过、
+        // 或者 user_version 被清成 0 的库（from == 0 但有 dish/order 表），
+        // v3 一样会 DROP 掉那些表，一样需要退路。
+        string? backupPath = null;
+
+        if (from < targetVersion && (from > 0 || HasAnyTable(connection)))
         {
-            BackUpBeforeMigration(connection, from, targetVersion, log);
+            backupPath = BackUpBeforeMigration(connection, from, targetVersion, log);
         }
 
         // 迁移期间临时关掉外键检查：v3 要重建被 order 引用的子表并 DROP 父表，
@@ -130,6 +135,15 @@ public static class DatabaseMigrator
                     bump.ExecuteNonQuery();
                 }
 
+                // **外键自检必须在这个事务里、提交之前**。
+                // 放到 finally 里（提交之后）有两个恶性后果：
+                // ① 迁移 SQL 先失败时，finally 抛出的"外键违规"会**覆盖掉真正的原因**，
+                //    现场拿到的报错指向完全错误的方向；
+                // ② 版本号已经提交，检查却抛错 —— 库已是新版本、程序每次启动都在同一处炸，
+                //    门店打不开；而原来那句"已回退到迁移前的备份"根本没有对应代码，是句假话。
+                // 现在放在提交前：违规 → 事务回滚 → 库停在旧版本，重启照常能开。
+                AssertNoForeignKeyViolation(connection, from, migration.Version, backupPath);
+
                 transaction.Commit();
                 applied.Add($"{migration.Version}:{migration.Name}");
             }
@@ -138,11 +152,8 @@ public static class DatabaseMigrator
         {
             if (willMigrate)
             {
+                // finally 只负责把开关拨回来，不再做可能抛异常的检查
                 SetForeignKeys(connection, enabled: true);
-
-                // 关过检查就必须自己验一遍：迁移留下了悬空引用，这里立刻炸，
-                // 而不是等到几个月后某次查询才莫名其妙地少了几行
-                AssertNoForeignKeyViolation(connection, from, targetVersion);
             }
         }
 
@@ -166,8 +177,34 @@ public static class DatabaseMigrator
         command.ExecuteNonQuery();
     }
 
-    /// <summary>迁移后必须没有悬空引用 —— 检查被别人关掉时，这一条就是唯一的保障。</summary>
-    private static void AssertNoForeignKeyViolation(SqliteConnection connection, int from, int to)
+    /// <summary>
+    /// 库里有没有"用户表"（不看 <c>sqlite_</c> 开头的系统表）。
+    /// </summary>
+    /// <remarks>
+    /// 用来判断"这个库到底有没有东西可丢"：<c>user_version = 0</c> 但里面有表，
+    /// 说明这份库被别的工具建过（或被清过版本号），升级前一样要备份 ——
+    /// v3 会 DROP 掉那些表，没有副本就真的没了。
+    /// </remarks>
+    private static bool HasAnyTable(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1;";
+
+        return command.ExecuteScalar() is not null;
+    }
+
+    /// <summary>
+    /// 迁移事务内必须没有悬空引用 —— 外键检查被关掉时，这一条就是唯一的保障。
+    /// </summary>
+    /// <remarks>
+    /// 在 <b>Commit 之前</b> 调用：违规就抛，事务回滚，库停在旧版本（还能开张）。
+    /// </remarks>
+    private static void AssertNoForeignKeyViolation(
+        SqliteConnection connection,
+        int from,
+        int to,
+        string? backupPath)
     {
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA foreign_key_check;";
@@ -182,9 +219,16 @@ public static class DatabaseMigrator
         var table = reader.GetValue(0)?.ToString();
         var parent = reader.GetValue(2)?.ToString();
 
+        // 文案必须与事实一致：这次迁移**已经回滚**，库没有改动；
+        // 备份是万一还需要人工排查用的，不是"已自动恢复"。
+        var backupHint = string.IsNullOrWhiteSpace(backupPath)
+            ? "（这台机器上没有留下迁移前备份）"
+            : $"（迁移前的备份在 {backupPath}）";
+
         throw new InvalidOperationException(
             $"数据库升级（v{from} → v{to}）留下了外键违规：表 {table} 指向 {parent} 的行对不上。"
-            + "已回退到迁移前的备份（库文件旁 backup/pre-migrate-*/）。");
+            + "本次迁移已回滚，数据库结构没有改动，程序可以照常启动。"
+            + backupHint);
     }
 
     /// <summary>

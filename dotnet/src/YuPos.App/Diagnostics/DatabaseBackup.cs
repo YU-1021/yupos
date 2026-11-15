@@ -5,6 +5,7 @@
 
 using System.Globalization;
 using System.IO;
+using Microsoft.Data.Sqlite;
 
 namespace YuPos.App.Diagnostics;
 
@@ -15,10 +16,11 @@ namespace YuPos.App.Diagnostics;
 /// 而硬盘坏、系统重装、误删数据库都发生在没备份的那一天。
 /// 收银数据是这家店的账，丢了没法重建。</para>
 ///
-/// <para><b>三件套一起备</b>（<c>db</c> + <c>-wal</c> + <c>-shm</c>）：
-/// SQLite 开着 WAL 时，最近的改动可能在 <c>-wal</c> 里而<b>不在主库文件里</b>。
-/// 只备主文件会丢掉最后几笔单 —— 而那恰恰是你最想要的。
-/// 旧版就是这么备的，这里保持一致。</para>
+/// <para><b>一致性快照，不是拷文件</b>：
+/// 走 SQLite 的在线备份 API（<c>BackupDatabase</c>），拿到的是同一时刻的一致状态，
+/// 并且自动包含还在 <c>-wal</c> 里、尚未合并进主文件的最后几笔单。
+/// 早期版本直接 <c>File.Copy</c> 三件套 —— 主库与 WAL 不同时刻、主库可能撕裂、
+/// <c>-shm</c> 还会让恢复方按错误索引回放，结果是"备份看着有、真出事打不开"。</para>
 ///
 /// <para>
 /// 位置：<c>{输出目录}\backup\yupos-20261101-021530.db</c>，
@@ -88,10 +90,20 @@ public static class DatabaseBackup
             var stamp = now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             var target = Path.Combine(folder, $"yupos-{stamp}.db");
 
-            // 三件套一起备：只备主文件会丢掉还在 -wal 里的最后几笔单
-            CopyIfExists(databaseFile, target);
-            CopyIfExists(databaseFile + "-wal", target + "-wal");
-            CopyIfExists(databaseFile + "-shm", target + "-shm");
+            // **用 SQLite 的在线备份，不用 File.Copy**
+            // 活库直接拷三件套会出事：主库在 T1 拷、-wal 在 T2 拷，
+            // 两者不是同一时刻的状态；主库自身也可能拷到撕裂页；-shm 只是共享内存索引，
+            // 单独拷过去还会让恢复方按错误的 WAL 索引回放。
+            // 结果就是"备份看起来有，真出事打开是 malformed" ——
+            // 而这是这家店唯一的账目副本。
+            CopySnapshot(databaseFile, target);
+
+            if (!IsHealthy(target))
+            {
+                TryDelete(target);
+                AppLog.Warn($"备份校验没通过，已丢弃这份备份：{Path.GetFileName(target)}");
+                return null;
+            }
 
             Purge(folder, KeepCopies);
             AppLog.Info($"已备份数据库到 {target}");
@@ -102,6 +114,59 @@ public static class DatabaseBackup
         {
             AppLog.Error(ex, "备份数据库");
             return null;
+        }
+    }
+
+    /// <summary>
+    /// 用 SQLite 在线备份 API 做一个**一致快照**。
+    /// </summary>
+    /// <remarks>
+    /// 只读打开源库再 <c>BackupDatabase</c>：SQLite 会在页级加锁，
+    /// 拿到的是同一时刻的一致状态，且自动包含还在 WAL 里、尚未合并进主文件的最后几笔单。
+    /// 收银进程同时写着也没关系 —— 这正是它比 <c>File.Copy</c> 强的地方。
+    /// </remarks>
+    private static void CopySnapshot(string databaseFile, string target)
+    {
+        var sourceInfo = new SqliteConnectionStringBuilder
+        {
+            DataSource = databaseFile,
+            Mode = SqliteOpenMode.ReadOnly
+        };
+
+        var targetInfo = new SqliteConnectionStringBuilder { DataSource = target };
+
+        using var source = new SqliteConnection(sourceInfo.ToString());
+        source.Open();
+
+        using var destination = new SqliteConnection(targetInfo.ToString());
+        destination.Open();
+
+        source.BackupDatabase(destination);
+    }
+
+    /// <summary>备份文件能不能用：<c>PRAGMA integrity_check</c> 必须返回 ok</summary>
+    private static bool IsHealthy(string file)
+    {
+        try
+        {
+            var info = new SqliteConnectionStringBuilder
+            {
+                DataSource = file,
+                Mode = SqliteOpenMode.ReadOnly
+            };
+
+            using var connection = new SqliteConnection(info.ToString());
+            connection.Open();
+
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA integrity_check;";
+
+            return string.Equals(command.ExecuteScalar()?.ToString(), "ok", StringComparison.Ordinal);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(ex, "校验备份文件");
+            return false;
         }
     }
 
@@ -136,11 +201,15 @@ public static class DatabaseBackup
         }
     }
 
-    private static void CopyIfExists(string source, string target)
+    private static void TryDelete(string file)
     {
-        if (File.Exists(source))
+        try
         {
-            File.Copy(source, target, overwrite: true);
+            DeleteIfExists(file);
+        }
+        catch
+        {
+            // 删不掉就算了：留一份坏备份不影响收银，下次 Purge 会处理
         }
     }
 

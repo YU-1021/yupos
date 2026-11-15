@@ -87,6 +87,11 @@ public static class SettingsStore
         settings.App.Mode = String(app, "mode", settings.App.Mode);
         settings.App.OutputDir = String(app, "outputDir", settings.App.OutputDir);
 
+        // **登录口令哈希必须读回来**。原来读写两端都漏了这个键，
+        // 于是"设了口令 → 重启 → HasPassword 为 false → 免口令放行"，
+        // 入口保护整体归零，而设置页还回"已设置口令：下次启动需要输入口令"。
+        settings.App.LoginPasswordHash = String(app, "loginPasswordHash", settings.App.LoginPasswordHash);
+
         var receipt = Object(root, "receipt");
         settings.Receipt.Title = String(receipt, "title", settings.Receipt.Title);
         settings.Receipt.Footer = String(receipt, "footer", settings.Receipt.Footer);
@@ -100,6 +105,10 @@ public static class SettingsStore
         var printer = Object(root, "printer");
         settings.Printer.Simulate = Bool(printer, "simulate", settings.Printer.Simulate);
         settings.Printer.SimulateDir = String(printer, "simulateDir", settings.Printer.SimulateDir);
+
+        // 送达确认的两项同理：定义了却读不回来就是"哑开关"，改配置毫无作用
+        settings.Printer.VerifyDelivery = Bool(printer, "verifyDelivery", settings.Printer.VerifyDelivery);
+        settings.Printer.VerifyTimeoutMs = Int(printer, "verifyTimeoutMs", settings.Printer.VerifyTimeoutMs);
 
         var pay = Object(root, "pay");
         settings.Pay.AllowReverseFallback = Bool(pay, "allowReverseFallback", settings.Pay.AllowReverseFallback);
@@ -186,7 +195,10 @@ public static class SettingsStore
 
                 if (root?["settings"] is JsonObject settings)
                 {
-                    return Parse(settings.ToJsonString());
+                    // **必须 Normalize**：它会重算模式派生字段、并把核对不合理的值夹回区间
+                    // （例如 verifyTimeoutMs）。原来这条路径少了这一步，
+                    // 于是手改配置填个 999999 会原样生效 —— 每张小票卡 10 分钟。
+                    return Parse(settings.ToJsonString()).Normalize();
                 }
             }
             catch (JsonException)
@@ -246,6 +258,7 @@ public static class SettingsStore
         app["orderNoPrefix"] = settings.App.OrderNoPrefix;
         app["mode"] = settings.App.Mode;
         app["outputDir"] = settings.App.OutputDir;
+        app["loginPasswordHash"] = settings.App.LoginPasswordHash;
 
         var receipt = Ensure(root, "receipt");
         receipt["title"] = settings.Receipt.Title;
@@ -260,6 +273,8 @@ public static class SettingsStore
         var printer = Ensure(root, "printer");
         printer["simulate"] = settings.Printer.Simulate;
         printer["simulateDir"] = settings.Printer.SimulateDir;
+        printer["verifyDelivery"] = settings.Printer.VerifyDelivery;
+        printer["verifyTimeoutMs"] = settings.Printer.VerifyTimeoutMs;
 
         var pay = Ensure(root, "pay");
         pay["allowReverseFallback"] = settings.Pay.AllowReverseFallback;
