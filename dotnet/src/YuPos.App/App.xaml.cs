@@ -69,20 +69,6 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
-        // 调试开关：重建数据库（会先把现有库备份到统一输出目录）
-        if (e.Args.Any(a => string.Equals(a, "--reset-db", StringComparison.OrdinalIgnoreCase)))
-        {
-            ResetDatabase();
-            return;
-        }
-
-        // 调试开关：只清空订单，保留菜单/桌台/操作员
-        if (e.Args.Any(a => string.Equals(a, "--reset-orders", StringComparison.OrdinalIgnoreCase)))
-        {
-            ResetOrders();
-            return;
-        }
-
         var log = new List<string>();
 
         // **先挂日志与兜底，再干别的**：装配阶段也可能炸（数据库、配置、打印机），

@@ -18,6 +18,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 只为测试暴露少量内部成员（单实例锁名等），不为了测试把生产类型改成 public -->
+    <InternalsVisibleTo Include="YuPos.App.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\YuPos.Application\YuPos.Application.csproj" />
     <ProjectReference Include="..\YuPos.Domain\YuPos.Domain.csproj" />
     <ProjectReference Include="..\YuPos.Data\YuPos.Data.csproj" />

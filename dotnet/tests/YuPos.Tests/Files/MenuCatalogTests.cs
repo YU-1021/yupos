@@ -183,6 +183,32 @@ public class MenuCatalogTests : IDisposable
         Assert.NotNull(ConfigFiles.LatestBackup(catalog.Path));
     }
 
+    /// <summary>
+    /// **坏文件不会被复制成"最新备份"。**
+    /// </summary>
+    /// <remarks>
+    /// 备份的意义是"能用的上一版"，不是"上次的字节"。
+    /// 把一份解析不动的 menu.json 复制成 `.bak`，等于让
+    /// "主文件坏了就回退最近备份"这条路也一起坏掉 —— 两道保险同时失效。
+    /// 反向验证点：去掉 <c>MenuFile.Save</c> 的健康检查，本用例必红。
+    /// </remarks>
+    [Fact]
+    public void 坏文件不会被复制成备份()
+    {
+        var catalog = Load(exporter: () => Document(priceYuan: "28.00"));
+
+        // 手滑改坏主文件（解析不动）
+        File.WriteAllText(catalog.Path, "{ 手滑删了个逗号 ");
+
+        // 再触发一次保存：坏文件不该被留成 .bak
+        ChangePrice(catalog, "30.00");
+
+        Assert.Null(ConfigFiles.LatestBackup(catalog.Path));
+
+        // 主文件已经是好的新内容
+        Assert.Equal(3000, Cents(ReadFromDisk(catalog).Dishes[0].PriceYuan));
+    }
+
     // ─────────────────────────── 坏文件回退 ───────────────────────────
 
     [Fact]

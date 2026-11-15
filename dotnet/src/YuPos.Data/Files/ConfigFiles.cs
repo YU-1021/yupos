@@ -74,12 +74,31 @@ public static class ConfigFiles
     }
 
     /// <summary>
-    /// 原子写入：写 .tmp → 备份旧文件 → 替换。
+    /// 原子写入：写 .tmp（并落盘）→ 备份旧文件 → 替换。
     /// </summary>
     /// <param name="fullPath">目标文件</param>
     /// <param name="content">内容（UTF-8 无 BOM）</param>
     /// <param name="stamp">备份时间戳（由调用方给，便于测试固定时钟）</param>
-    public static void Write(string fullPath, string content, string stamp)
+    /// <param name="isHealthy">
+    /// 判断"旧文件值得备份吗"。为 null 时一律备份。
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么要 fsync</b>：原来只 <c>File.WriteAllText</c> 就 <c>File.Move</c>。
+    /// 断电时文件系统可能已经有目录项、内容却还在缓存里 —— 结果是"文件在、内容是空的"，
+    /// 而"回退最近备份"这条路刚才已经被这次替换跨过去了。
+    /// </para>
+    /// <para>
+    /// <b>为什么旧文件要先查一遍</b>：坏文件被复制成 <c>.bak</c> 之后，
+    /// 再遇到主文件损坏时"回退最近备份"就退回了一份同样坏的文件 ——
+    /// 备份的意义是"能用的上一版"，不是"上次的字节"。
+    /// </para>
+    /// </remarks>
+    public static void Write(
+        string fullPath,
+        string content,
+        string stamp,
+        Func<string, bool>? isHealthy = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fullPath);
         ArgumentNullException.ThrowIfNull(content);
@@ -89,10 +108,20 @@ public static class ConfigFiles
 
         var temp = fullPath + ".tmp";
 
-        // 无 BOM：记事本、VS Code、Notepad++ 都能正确识别中文
-        File.WriteAllText(temp, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        // 无 BOM：记事本、VS Code、Notepad++ 都能正确识别中文。
+        // Flush(true) 把内容真正写到盘上，而不是停在 OS 缓存里。
+        using (var stream = new FileStream(
+                   temp,
+                   FileMode.Create,
+                   FileAccess.Write,
+                   FileShare.None))
+        {
+            var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(content);
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush(flushToDisk: true);
+        }
 
-        if (File.Exists(fullPath))
+        if (File.Exists(fullPath) && IsWorthBackingUp(fullPath, isHealthy))
         {
             File.Copy(fullPath, $"{fullPath}.bak.{stamp}", overwrite: true);
             PruneBackups(fullPath);
@@ -100,6 +129,36 @@ public static class ConfigFiles
 
         // File.Move(overwrite) 在同盘上是原子的替换
         File.Move(temp, fullPath, overwrite: true);
+    }
+
+    /// <summary>
+    /// 旧文件值不值得留成备份。
+    /// </summary>
+    /// <remarks>
+    /// 读不出来（被占用、没权限）时**照样备份**：那可能是文件系统的问题，
+    /// 而不是文件本身坏了，扔掉这份字节才是真的丢数据。
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "备份前的健康检查：判断不了就按'值得备份'处理，不能让它挡住写入。")]
+    private static bool IsWorthBackingUp(string fullPath, Func<string, bool>? isHealthy)
+    {
+        if (isHealthy is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            var raw = File.ReadAllText(fullPath);
+
+            return isHealthy(raw);
+        }
+        catch
+        {
+            return true;
+        }
     }
 
     /// <summary>读取；文件不存在返回 null</summary>

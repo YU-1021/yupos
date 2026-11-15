@@ -342,8 +342,27 @@ public static class AppConfigFile
     }
 
     /// <summary>写入配置文件（原子写 + 留备份）</summary>
+    /// <remarks>
+    /// 备份前先确认旧文件**解析得动**：把一份坏文件复制成 <c>.bak</c>，
+    /// 等于让"主文件坏了就回退最近备份"这条路也一起坏掉。
+    /// </remarks>
     public static void Save(string directory, AppConfigDocument document, string stamp) =>
-        ConfigFiles.Write(PathIn(directory), Serialize(document), stamp);
+        ConfigFiles.Write(
+            PathIn(directory),
+            Serialize(document),
+            stamp,
+            isHealthy: raw =>
+            {
+                try
+                {
+                    Parse(raw);
+                    return true;
+                }
+                catch (DomainValidationException)
+                {
+                    return false;
+                }
+            });
 
     /// <summary>
     /// 读取配置文件；不存在时**从数据库导出一次**并落盘。

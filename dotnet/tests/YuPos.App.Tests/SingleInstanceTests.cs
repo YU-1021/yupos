@@ -36,6 +36,23 @@ public class SingleInstanceTests
         Assert.True(first.IsFirst);
     }
 
+    /// <summary>
+    /// 锁名必须带 <c>Global\</c> 前缀。
+    /// </summary>
+    /// <remarks>
+    /// 不带前缀的命名对象属于**当前登录会话**：快速用户切换或远程桌面下，
+    /// "另一个会话"看不到它 —— 两个人各开一个实例同时写同一份库，
+    /// 单号重复、界面各改各的，正是这把锁要防的事。
+    /// 反向验证点：把前缀删掉，本用例必红。
+    /// </remarks>
+    [Fact]
+    public void 锁名必须跨会话全局可见()
+    {
+        var name = SingleInstance.MutexNameFor(NewDbPath("a.db"));
+
+        Assert.StartsWith(@"Global\", name, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void 第二个实例拿不到锁()
     {

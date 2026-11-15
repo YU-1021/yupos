@@ -78,8 +78,18 @@ public sealed class SingleInstance : IDisposable
     /// <remarks>
     /// 用哈希而不是原始路径：锁名里不允许出现反斜杠（会当成命名空间分隔符），
     /// 而且路径里的店名会泄漏到系统对象名里。
+    /// <para>
+    /// <b>必须带 <c>Global\</c> 前缀</b>：不带前缀的命名对象属于**当前登录会话**，
+    /// 快速用户切换或远程桌面下"另一个会话"看不到它 —— 两个人各开一个实例，
+    /// 同时写同一份库（单号重复、两边各改各的，正是单实例锁要防的事）。
+    /// </para>
     /// </remarks>
-    private static string NameFor(string databaseFile)
+    private static string NameFor(string databaseFile) => MutexNameFor(databaseFile);
+
+    /// <summary>
+    /// 按数据库路径生成锁名（内部可见，便于用例断言它带 <c>Global\</c>）。
+    /// </summary>
+    internal static string MutexNameFor(string databaseFile)
     {
         var normalized = Path.GetFullPath(databaseFile).ToLowerInvariant();
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
@@ -87,7 +97,7 @@ public sealed class SingleInstance : IDisposable
         // 取前 8 字节够用了：锁名只要在"同一台机器的若干个库"之间不撞即可
         var tag = Convert.ToHexString(hash, 0, 8);
 
-        return $"yupos-single-{tag}";
+        return $"Global\\yupos-single-{tag}";
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
