@@ -408,6 +408,29 @@ public class OrderServiceTests : IDisposable
             () => _db.Orders.VoidItem(order.Id, voidRow.Id, qty: 1, _db.OperatorId));
     }
 
+    /// <summary>
+    /// 超退被拒绝时，消息里必须说清**还剩几份**。
+    /// </summary>
+    /// <remarks>
+    /// 只说"不能退"会让人反复试点数；说"最多只能退 1 份"才知道该怎么改。
+    /// 另外：这道菜只剩 1 份时点 2 份，正是"另一个人刚刚退掉一份"的现场 ——
+    /// <c>VoidItem</c> 在事务内用 <c>BEGIN IMMEDIATE</c> 复核剩余份数，
+    /// 拦住的第二条退账不会变成"退了但金额没动"的静默失败。
+    /// </remarks>
+    [Fact]
+    public void 超退时的提示要说清还剩几份()
+    {
+        var order = _db.Orders.CreateOrder(_db.CartWithStandardDish(qty: 2), _db.OperatorId);
+        var line = _db.Orders.GetDetail(order.Id)!.Lines.Lines[0];
+
+        _db.Orders.VoidItem(order.Id, line.Id, qty: 1, _db.OperatorId);
+
+        var ex = Assert.Throws<DomainValidationException>(
+            () => _db.Orders.VoidItem(order.Id, line.Id, qty: 2, _db.OperatorId));
+
+        Assert.Contains("最多只能退 1 份", ex.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void 重复退菜会超过上限()
     {

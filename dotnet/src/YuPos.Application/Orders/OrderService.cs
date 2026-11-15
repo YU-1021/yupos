@@ -323,7 +323,14 @@ public sealed class OrderService
         var now = _now();
         var changedAt = AppTime.ToDbText(now);
 
-        using var transaction = _connection.BeginTransaction();
+        // **immediate 事务**：退菜是"先看剩几份、再写一条退账"，两步之间必须没有空隙。
+        // 默认的 deferred 事务要到第一次写才拿锁，于是两个实例同时退同一份菜时
+        // 双方都能通过校验、各写一条 VOID：合计退 4 份而菜只有 2 份，
+        // 计算层用 Math.Max(0, …) 夹住 —— 第二个人的退账就静默消失了（账对得上，事实不对）。
+        using var transaction = _connection.BeginTransaction(deferred: false);
+
+        // 锁拿到之后再复核一次剩余份数：上面那次校验用的是事务外读到的快照
+        EnsureStillVoidable(orderId, itemId, voidQty, transaction);
 
         _repos.OrderItems.Insert(new OrderItem
         {
@@ -357,6 +364,61 @@ public sealed class OrderService
         transaction.Commit();
 
         return total;
+    }
+
+    /// <summary>
+    /// 事务内复核：这份菜现在还剩几份可退。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么还要查一遍</b>：<see cref="VoidItem"/> 开头那次校验读的是事务外的快照。
+    /// 两个实例同时退同一份菜（旧版单实例互斥名没有 <c>Global\</c>，
+    /// 快速用户切换或远程桌面就能开两个）时，双方都通过校验、各写一条 VOID ——
+    /// 合计退 4 份而菜只有 2 份，计算层的 <c>Math.Max(0, …)</c> 把差额夹成 0，
+    /// 第二个人那次退账就静默消失了：账对得上，事实不对。
+    /// </para>
+    /// <para>
+    /// 配合 <c>BeginTransaction(deferred: false)</c>（BEGIN IMMEDIATE）才真正有效：
+    /// 拿到写锁之后再读，读到的一定是最新已提交的状态。
+    /// </para>
+    /// </remarks>
+    private void EnsureStillVoidable(
+        long orderId,
+        long itemId,
+        long voidQty,
+        SqliteTransaction transaction)
+    {
+        using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT
+                -- 加菜行的 qty 故意留 0（有效数量只看 change_qty），所以基数要分情况取
+                CASE WHEN i.change_type = 'ADD' THEN i.change_qty ELSE i.qty END AS base,
+                IFNULL((SELECT SUM(v.change_qty) FROM order_item v
+                         WHERE v.ref_item_id = i.id AND v.change_type = 'VOID'), 0) AS voided
+              FROM order_item i
+             WHERE i.id = $id AND i.order_id = $orderId
+             LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$id", itemId);
+        command.Parameters.AddWithValue("$orderId", orderId);
+
+        using var reader = command.ExecuteReader();
+
+        if (!reader.Read())
+        {
+            throw new DomainNotFoundException("这行菜已经不在单里了（另一个人刚刚改过这张单？）");
+        }
+
+        var remaining = Math.Max(0, reader.GetInt64(0) - reader.GetInt64(1));
+
+        if (remaining < voidQty)
+        {
+            throw new DomainStateException(
+                remaining <= 0
+                    ? "这份菜刚刚已经被全部退掉了，请刷新后重试"
+                    : $"这份菜现在只剩 {remaining} 份可退（你点了 {voidQty} 份），请刷新后重试");
+        }
     }
 
     /// <summary>
