@@ -26,6 +26,18 @@ namespace YuPos.Data.Files;
 /// </remarks>
 public static class ConfigFiles
 {
+    /// <summary>
+    /// 目录覆盖：测试各自用临时目录，避免并行跑时互相串味。
+    /// 生产环境不设置，走"程序目录优先 + %APPDATA% 回退"。
+    /// </summary>
+    private static string? _override;
+
+    /// <summary>指定配置目录（传 null 恢复正常解析）</summary>
+    public static void UseDirectory(string? directory)
+    {
+        _override = directory;
+    }
+
     /// <summary>保留多少份历史备份</summary>
     public const int KeepBackups = 10;
 
