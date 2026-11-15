@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -236,15 +235,18 @@ public partial class OrderPage : UserControl
     {
         try
         {
-            var yuan = decimal.TryParse(
-                CustomPrice.Text,
-                NumberStyles.Number,
-                CultureInfo.InvariantCulture,
-                out var parsed)
-                ? parsed
-                : 0m;
+            // **金额解析只走 Money.TryParseYuan 这一套**。
+            // 原来这里是 decimal.TryParse 失败就当 0 元：输全角「１２」、带单位「12元」、
+            // 「1,5」这类（中文输入法与扫码枪误输入很常见）都会静默加一条 0 元菜 ——
+            // 白送一份菜，而且账面自洽，收款、对账都看不出来。
+            if (!Money.TryParseYuan(CustomPrice.Text, out var priceCent))
+            {
+                ShowMessage("临时菜品金额填写有误 —— 请填数字（例如 12 或 12.50），且必须大于 0");
+                CustomPrice.Focus();
+                return;
+            }
 
-            _cart.AddCustomDish(CustomName.Text, Money.FromYuan(yuan));
+            _cart.AddCustomDish(CustomName.Text, priceCent);
             OnCustomCancel(sender, e);
             RefreshCart();
         }

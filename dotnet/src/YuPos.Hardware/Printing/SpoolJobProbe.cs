@@ -38,13 +38,36 @@ public static class SpoolJobProbe
     /// <param name="jobStatus">作业状态位；不在队列里时传 0</param>
     /// <param name="waitedMs">已经等了多久</param>
     /// <param name="timeoutMs">最多等多久</param>
+    /// <param name="lookupFailed">
+    /// 这次查询**本身失败了**（权限不足 / 后台重启 / RPC 断）。
+    /// </param>
     /// <remarks>
+    /// <para>
     /// 判断顺序是有讲究的：<b>先认"已完成"</b>（有些驱动会保留已打印作业并把
     /// <c>PRINTED</c> 置上，这时作业还在队列里，但纸已经出来了）。
     /// 反过来先判"还在队列"就会把这种情况当成"没打出来"，白白让人补打一张。
+    /// </para>
+    /// <para>
+    /// <b>"查不到作业"不等于"作业打完了"</b>：这是本方法最容易写错的地方。
+    /// <c>GetJob</c> 也可能因为权限不足（ERROR_ACCESS_DENIED）、打印后台服务重启
+    /// （RPC 不可用）或者作业被别人从队列里删掉而失败 —— 这三种情况下纸都没出来，
+    /// 判成"已确认"就是把"没打"说成"打了"。所以这里把"查询失败"单独作为一档，
+    /// 等到超时仍查不动就返回 <see cref="SpoolDecision.Unverified"/>，绝不返回 Confirmed。
+    /// </para>
     /// </remarks>
-    public static SpoolDecision Judge(bool jobStillQueued, uint jobStatus, long waitedMs, long timeoutMs)
+    public static SpoolDecision Judge(
+        bool jobStillQueued,
+        uint jobStatus,
+        long waitedMs,
+        long timeoutMs,
+        bool lookupFailed = false)
     {
+        if (lookupFailed)
+        {
+            // 先重试几次：单次 RPC 抖动不该立刻判"未确认"
+            return waitedMs >= timeoutMs ? SpoolDecision.Unverified : SpoolDecision.KeepWaiting;
+        }
+
         if (jobStillQueued &&
             (jobStatus & (SpoolJobStatusBits.Printed | SpoolJobStatusBits.Complete)) != 0)
         {

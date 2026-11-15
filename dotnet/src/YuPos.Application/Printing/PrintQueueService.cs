@@ -323,22 +323,11 @@ public sealed class PrintQueueService
     /// 为什么这张不能重打；可以重打返回 null。
     /// </summary>
     /// <remarks>
-    /// 界面与服务共用这一条判断（服务在 <see cref="Reprint"/> 里还会再挡一次），
-    /// 免得"按钮灰了但快捷键还能绕过"。
+    /// 判断本身在 <see cref="TicketReprintPolicy"/>（服务层也在用同一份）：
+    /// 界面置灰只是提前提示，真正拦住越界的是服务层那一道。
     /// </remarks>
-    private static string? ReprintBlockedReason(PrintTicket ticket) => ticket.Status switch
-    {
-        TicketStatus.Success =>
-            "这张已经打成功了。重打会让后厨再做一份（重复出菜），所以不提供重打。",
-
-        TicketStatus.Pending =>
-            "这张还没有打印结果，可能正在打，先不要重打。",
-
-        TicketStatus.Voided =>
-            "这张已经标记为「不再打」。",
-
-        _ => null
-    };
+    private static string? ReprintBlockedReason(PrintTicket ticket) =>
+        TicketReprintPolicy.BlockedReason(ticket);
 
     private PrintQueueRow ToRow(PrintTicket ticket)
     {

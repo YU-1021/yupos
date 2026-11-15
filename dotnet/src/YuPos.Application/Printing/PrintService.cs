@@ -171,6 +171,11 @@ public sealed class PrintService
     private readonly Func<DateTime> _now;
     private readonly CriticalSink? _sink;
 
+    /// <summary>正在补打的工单（防双击 / 防两个入口同时打同一张）</summary>
+    private readonly Lock _reprintingGate = new();
+
+    private readonly HashSet<long> _reprinting = [];
+
     public PrintService(
         Repositories repositories,
         OrderService orders,
@@ -342,7 +347,15 @@ public sealed class PrintService
 
         void Merge(string kind, OrderLine line)
         {
-            var qty = Math.Max(1, line.EffectiveQty);
+            // 数量 ≤ 0 的行不该走到这里（计划层已过滤），真到了就跳过：
+            // 原来这里是 Math.Max(1, …)，会把"已退光"的行打成 ×1 —— 厨房多做一份
+            var qty = line.EffectiveQty;
+
+            if (qty <= 0)
+            {
+                return;
+            }
+
             var key = $"{kind}\u0000{line.DishName}";
 
             if (mergedAt.TryGetValue(key, out var at))
@@ -475,13 +488,56 @@ public sealed class PrintService
     /// 补打一张厨房工单。
     /// </summary>
     /// <remarks>
+    /// <para>
     /// <b>绝不改动业务数据</b>：只按工单里记的明细行重建那几张纸并投递，
     /// 不回写 <c>printed_qty</c> / <c>printed_ticket_id</c>，也不新建工单。
+    /// </para>
+    /// <para>
+    /// <b>这里自己也要挡一道</b>（<see cref="TicketReprintPolicy"/>）：
+    /// 首页"待补打"卡片是直接调本方法的，不经过 <c>PrintQueueService.Reprint</c>。
+    /// 只在队列页挡，等于"按钮灰了但另一条路照样能走" —— 双击一次就是后厨多做一份菜。
+    /// </para>
     /// </remarks>
+    /// <exception cref="DomainValidationException">这张单不该重打（已成功 / 正在打 / 已作废）</exception>
     public PrintOutcome ReprintTicket(long ticketId, long operatorId)
     {
         var ticket = _repos.PrintTickets.GetByKey(ticketId)
             ?? throw new DomainNotFoundException($"工单 {ticketId} 不存在");
+
+        var blocked = TicketReprintPolicy.BlockedReason(ticket);
+
+        if (blocked is not null)
+        {
+            throw new DomainValidationException(blocked);
+        }
+
+        // 同一张工单不许并发补打：投递要阻塞到确认（秒级），
+        // 这期间第二次点击已经在消息队列里了，结果就是连着打两张纸。
+        lock (_reprintingGate)
+        {
+            if (!_reprinting.Add(ticketId))
+            {
+                return PrintOutcome.Nothing(JobKitchen, "这张单正在补打中，请等结果出来");
+            }
+        }
+
+        try
+        {
+            return ReprintCore(ticket, operatorId);
+        }
+        finally
+        {
+            lock (_reprintingGate)
+            {
+                _reprinting.Remove(ticketId);
+            }
+        }
+    }
+
+    /// <summary>补打的实际动作（守卫与并发控制在外层）</summary>
+    private PrintOutcome ReprintCore(PrintTicket ticket, long operatorId)
+    {
+        var ticketId = ticket.Id;
 
         var detail = _orders.GetDetail(ticket.OrderId)
             ?? throw new DomainNotFoundException($"工单 {ticketId} 对应的订单不存在");

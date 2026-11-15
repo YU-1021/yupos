@@ -252,6 +252,10 @@ public partial class DashboardPage : UserControl
         }
 
         ReloadReprints();
+
+        // 补完之后顶栏红条要跟着变短 —— 只刷本页列表的话，
+        // 红条会一直挂着"厨房单未送达 3 张"，人要么白跑去厨房对数、要么学会无视红条
+        _services.Alerts.NotifyChanged();
     }
 
     private void OnReprintAll(object sender, RoutedEventArgs e)
@@ -281,6 +285,9 @@ public partial class DashboardPage : UserControl
 
         ShowMessage($"补打完成：成功 {ok} 张，仍未送达 {failed} 张", isError: failed > 0);
         ReloadReprints();
+
+        // 同上：红条要跟着变
+        _services.Alerts.NotifyChanged();
     }
 
     /// <summary>

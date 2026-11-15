@@ -91,6 +91,12 @@ public static class RawPrinter
     /// <summary>SetJob 的"删除作业"命令</summary>
     private const int JobControlDelete = 2;
 
+    /// <summary>ERROR_INVALID_PARAMETER：作业已不在队列里</summary>
+    private const int ErrorInvalidParameter = 87;
+
+    /// <summary>ERROR_INVALID_JOB：同上（部分驱动/后台版本用这个码）</summary>
+    private const int ErrorInvalidJob = 1784;
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct DocInfo
     {
@@ -347,8 +353,9 @@ public static class RawPrinter
 
         while (true)
         {
-            var (stillQueued, status) = ReadJob(handle, jobId);
-            var decision = SpoolJobProbe.Judge(stillQueued, status, waited, timeout);
+            var job = ReadJob(handle, jobId);
+            var decision = SpoolJobProbe.Judge(
+                job.StillQueued, job.Status, waited, timeout, job.LookupFailed);
 
             switch (decision)
             {
@@ -372,7 +379,7 @@ public static class RawPrinter
 
                 case SpoolDecision.Failed:
                 {
-                    SpoolJobProbe.HasFatalJobStatus(status, out var reason);
+                    SpoolJobProbe.HasFatalJobStatus(job.Status, out var reason);
 
                     // 卡在队列里的作业要删掉：留着会挡住后面所有的单
                     TryDeleteJob(handle, jobId);
@@ -388,7 +395,10 @@ public static class RawPrinter
                     return new PrintResult(
                         PrintDelivery.Spooled,
                         false,
-                        $"已提交，但 {timeout / 1000.0:0.#} 秒内没等到打印完成的确认 —— 请看一眼厨房有没有纸",
+                        job.LookupFailed
+                            // 查询本身失败：说清"查不动"，别让人以为是纸慢
+                            ? $"已提交，但查不动打印队列（{DescribeWin32Error(job.LastError)}）—— 请看一眼厨房有没有纸"
+                            : $"已提交，但 {timeout / 1000.0:0.#} 秒内没等到打印完成的确认 —— 请看一眼厨房有没有纸",
                         CostMs: Environment.TickCount64 - started);
             }
 
@@ -424,22 +434,31 @@ public static class RawPrinter
         }
     }
 
+    /// <summary>一次作业查询的结果。</summary>
+    /// <param name="StillQueued">还在队列里吗</param>
+    /// <param name="Status">JOB_INFO_1.Status</param>
+    /// <param name="LookupFailed">这次查询本身失败了（不是"作业结束了"）</param>
+    /// <param name="LastError">失败时的 Win32 错误码</param>
+    private readonly record struct JobProbe(bool StillQueued, uint Status, bool LookupFailed, int LastError);
+
     /// <summary>
     /// 读作业状态。
     /// </summary>
-    /// <returns>
-    /// <c>StillQueued</c> = 还在队列里（<c>false</c> 表示找不到这个作业 = 已经结束了）；
-    /// <c>Status</c> = JOB_INFO_1.Status。
-    /// </returns>
-    private static (bool StillQueued, uint Status) ReadJob(IntPtr handle, uint jobId)
+    /// <remarks>
+    /// <b>关键区分</b>：<c>GetJob</c> 失败有两种完全不同的含义 ——
+    /// "这个作业真的不在了"（87 / 1784，说明打完了）和
+    /// "这次查不动"（权限不足 / RPC 断 / 句柄失效）。
+    /// 原来两者都返回"不在队列里"，于是权限不足或打印后台重启时
+    /// 程序会报"已确认出纸"，而纸其实一张都没出来。
+    /// </remarks>
+    private static JobProbe ReadJob(IntPtr handle, uint jobId)
     {
         const int level = 1;
 
-        // 作业已经不在队列里时 GetJob 会失败（ERROR_INVALID_PARAMETER），
-        // 这正是"打完了"的正常信号 —— 不能当异常抛出
         if (!GetJob(handle, jobId, level, IntPtr.Zero, 0, out var needed) || needed <= 0)
         {
-            return (false, 0);
+            var error = Marshal.GetLastWin32Error();
+            return JobMissingOrFailed(error);
         }
 
         var buffer = Marshal.AllocHGlobal(needed);
@@ -447,17 +466,30 @@ public static class RawPrinter
         {
             if (!GetJob(handle, jobId, level, buffer, needed, out _))
             {
-                return (false, 0);
+                var error = Marshal.GetLastWin32Error();
+                return JobMissingOrFailed(error);
             }
 
             var info = Marshal.PtrToStructure<JobInfo1>(buffer);
-            return (true, info.Status);
+            return new JobProbe(true, info.Status, false, 0);
         }
         finally
         {
             Marshal.FreeHGlobal(buffer);
         }
     }
+
+    /// <summary>把 GetJob 的失败码翻译成"作业结束了"或"这次没查动"</summary>
+    private static JobProbe JobMissingOrFailed(int error) => error switch
+    {
+        // 作业确实不在队列里：这才是"打完了"的正常信号
+        ErrorInvalidParameter => new JobProbe(false, 0, false, error),
+        ErrorInvalidJob => new JobProbe(false, 0, false, error),
+
+        // 其余（拒绝访问 / 句柄失效 / RPC 断 / 0）一律是"查不动"，
+        // 绝不能当成"打完了"
+        _ => new JobProbe(false, 0, true, error)
+    };
 
     /// <summary>把一个卡死的作业从队列里删掉（失败就算了，不影响结论）</summary>
     private static void TryDeleteJob(IntPtr handle, uint jobId)

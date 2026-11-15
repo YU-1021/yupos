@@ -18,6 +18,8 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <!--  说明文字单独一行：原来它和汇总/批量按钮挤在同一行，把按钮压住了一半  -->
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -76,17 +78,22 @@
                 FontWeight="Bold" />
         </DockPanel>
 
+        <!--
+            说明文字：**说事实，不说反话**。
+            原来这里写"只在本次运行期间保留，重启后清空"，而工单实际存在库里（重启还在），
+            于是收银员打烊时想"反正明天就没了"，把待补打的单放下不管。
+        -->
         <TextBlock
-            Grid.Row="1"
+            Grid.Row="2"
             Margin="0,0,0,10"
             Foreground="{StaticResource Muted}"
             TextWrapping="Wrap"
-            Text="这些记录只在本次运行期间保留，重启后清空 —— 没补打的请当场补掉。" />
+            Text="打失败和「已提交未确认」的记录会一直保留，直到你补打或标记「不再打」——重开程序也还在。" />
 
         <!--  ══ 列表 ══  -->
         <DataGrid
             x:Name="QueueGrid"
-            Grid.Row="2"
+            Grid.Row="3"
             SelectionChanged="OnSelectionChanged">
             <DataGrid.Columns>
                 
@@ -103,7 +110,7 @@
 
         <!--  ══ 详情与操作 ══  -->
         <Border
-            Grid.Row="3"
+            Grid.Row="4"
             Margin="0,8,0,0"
             Padding="10"
             BorderBrush="{StaticResource Line}"

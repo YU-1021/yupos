@@ -159,7 +159,7 @@ public class ItemChangeRulesTests
         var ex = Assert.Throws<DomainValidationException>(
             () => ItemChangeRules.ValidateCustomItem("老板特调", -1, 1));
 
-        Assert.Contains("金额不正确", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("金额必须大于 0", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -171,10 +171,27 @@ public class ItemChangeRulesTests
         Assert.Contains("数量必须是正整数", ex.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// **0 元临时菜必须拒收**。
+    /// </summary>
+    /// <remarks>
+    /// 这条原来是反向断言的（"金额可以为零"），于是界面把"解析失败"兜成 0 元时
+    /// 一路畅通：明细里就是"炒饭 0.00"，收款、账实自校验、对账全都看不出异常 ——
+    /// 白送一份菜且毫无痕迹。要送菜请用"实收填小"表达，别用 0 元菜。
+    /// </remarks>
     [Fact]
-    public void 临时菜品合法时不抛异常_金额可以为零()
+    public void 临时菜品金额为零必须拒绝()
     {
-        ItemChangeRules.ValidateCustomItem("老板特调", 0, 1);
+        var ex = Assert.Throws<DomainValidationException>(
+            () => ItemChangeRules.ValidateCustomItem("赠送小菜", 0, 1));
+
+        Assert.Contains("金额必须大于 0", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 临时菜品合法时不抛异常()
+    {
+        ItemChangeRules.ValidateCustomItem("老板特调", 100, 1);
     }
 
     [Theory]

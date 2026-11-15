@@ -198,14 +198,19 @@ public class DraftCartTests
         Assert.Throws<DomainValidationException>(() => cart.AddCustomDish("特调", 100, qty: 0));
     }
 
+    /// <summary>
+    /// 0 元临时菜必须被拒 —— 它原来是"合法"的，于是输入解析失败兜 0 时
+    /// 会静默白送一份菜，而且账面完全正常（明细就是 0.00）。
+    /// </summary>
     [Fact]
-    public void 临时菜品金额可以为零()
+    public void 临时菜品金额为零必须拒绝()
     {
         var cart = new DraftCart();
-        cart.AddCustomDish("赠送小菜", 0);
 
-        Assert.Equal(0, cart.TotalCent);
-        Assert.Single(cart.Lines);
+        var ex = Assert.Throws<DomainValidationException>(() => cart.AddCustomDish("赠送小菜", 0));
+
+        Assert.Contains("金额必须大于 0", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(cart.Lines);
     }
 
     [Fact]
@@ -340,13 +345,23 @@ public class DraftCartTests
         Assert.Contains("至少选择", ex.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// 合计为 0 的购物车不能开单。
+    /// </summary>
+    /// <remarks>
+    /// 0 元临时菜现在会被拒（见 <see cref="临时菜品金额为零必须拒绝"/>），
+    /// 所以"合计 0"的唯一来源就是空车 —— 这条断言因此并到了空车守卫上，
+    /// 保留它是为了守住"金额必须大于 0"这道业务底线。
+    /// </remarks>
     [Fact]
     public void 金额为零的购物车不能开单()
     {
         var cart = new DraftCart();
-        cart.AddCustomDish("赠送小菜", 0);
 
-        Assert.Throws<DomainValidationException>(() => cart.EnsureValidForCheckout());
+        Assert.Equal(0, cart.TotalCent);
+
+        var ex = Assert.Throws<DomainValidationException>(() => cart.EnsureValidForCheckout());
+        Assert.Contains("至少选择", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -124,6 +124,63 @@ public class SpoolJobProbeTests
         Assert.False(SpoolJobProbe.HasFatalJobStatus(0, out _));
     }
 
+    // ───────────────────── "查不动"不等于"打完了" ─────────────────────
+
+    /// <summary>
+    /// <b>查询失败绝不能判成"已确认出纸"</b>。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>GetJob</c> 失败有两种含义：作业真的不在了（打完了），或者
+    /// "这次查不动"（权限不足 / 打印后台重启 / 句柄失效）。原来两者都返回
+    /// "不在队列里"，于是纸没出来时程序也报"已确认出纸" ——
+    /// 这正是本系统要消灭的那个 bug 的镜像版本。
+    /// </para>
+    /// <para>
+    /// 反向验证点：把 <c>lookupFailed</c> 分支删掉，本组三条全红。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 查不动时先重试而不是判定()
+    {
+        var decision = SpoolJobProbe.Judge(
+            jobStillQueued: false,
+            jobStatus: 0,
+            waitedMs: 300,
+            timeoutMs: 2000,
+            lookupFailed: true);
+
+        Assert.Equal(SpoolDecision.KeepWaiting, decision);
+    }
+
+    [Fact]
+    public void 一直查不动只能报未确认()
+    {
+        var decision = SpoolJobProbe.Judge(
+            jobStillQueued: false,
+            jobStatus: 0,
+            waitedMs: 2000,
+            timeoutMs: 2000,
+            lookupFailed: true);
+
+        Assert.Equal(SpoolDecision.Unverified, decision);
+        Assert.NotEqual(SpoolDecision.Confirmed, decision);
+    }
+
+    [Fact]
+    public void 查不动即使超时也不许判成功()
+    {
+        // 超时很久 + 查不动：仍然只能是"未确认"
+        var decision = SpoolJobProbe.Judge(
+            jobStillQueued: false,
+            jobStatus: SpoolJobStatusBits.Printing,
+            waitedMs: 9000,
+            timeoutMs: 2000,
+            lookupFailed: true);
+
+        Assert.Equal(SpoolDecision.Unverified, decision);
+    }
+
     // ─────────────────────────── 打印机状态 ───────────────────────────
 
     [Fact]

@@ -98,9 +98,11 @@ public static class ItemChangeRules
             throw new DomainValidationException("临时菜品需要填写名称");
         }
 
-        if (priceCent < 0)
+        // **0 元菜一律拒收**：白送一份菜在账上完全看不出异常（明细里就是"炒饭 0.00"），
+        // 收款、自校验、对账都不会报。真要优惠请用"实收填小"表达，别用 0 元菜。
+        if (priceCent <= 0)
         {
-            throw new DomainValidationException("临时菜品金额不正确");
+            throw new DomainValidationException("临时菜品金额必须大于 0");
         }
 
         if (qty <= 0)

@@ -546,6 +546,13 @@ public class PrintServiceTests : IDisposable
         var beforeTicketId = before.Item.PrintedTicketId;
         var ticketCountBefore = _db.Repositories.PrintTickets.All().Count;
 
+        // 补打只对"没打出来"的单有意义：先把工单标成失败
+        // （真实现场是打印机离线导致的；成功后会被规则拦住 —— 重打等于让厨房再做一份）
+        var ticket = _db.Repositories.PrintTickets.GetByKey(first.TicketIds[0])!;
+        ticket.Status = "FAIL";
+        ticket.ErrMsg = "测试：模拟打印机离线";
+        _db.Repositories.PrintTickets.Update(ticket, ticket.Id);
+
         var outcome = service.ReprintTicket(first.TicketIds[0], _db.OperatorId);
 
         Assert.True(outcome.Ok);

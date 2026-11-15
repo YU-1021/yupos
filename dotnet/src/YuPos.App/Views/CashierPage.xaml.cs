@@ -157,6 +157,13 @@ public partial class CashierPage : UserControl
         }
 
         HideMessage();
+
+        // **换单必须清掉实收框**：上一张单填过的数（比如给优惠输的 80）
+        // 会留在框里顶到这一张单上（应收 200 却按 80 收），而且确认框会把它
+        // 说成"优惠 120 元"——账面完全合法，钱却少收了。
+        PaidBox.Clear();
+        UpdateDiscountHint();
+
         RefreshSelection();
     }
 
@@ -165,6 +172,11 @@ public partial class CashierPage : UserControl
         _selected = null;
         _lineSet = null;
         _lines.Clear();
+
+        // 没选单时实收框也不该留着数：否则先输数字再选单，提示是空的但收款照旧按那个数
+        PaidBox.Clear();
+        UpdateDiscountHint();
+
         RefreshSelection();
     }
 
@@ -185,6 +197,9 @@ public partial class CashierPage : UserControl
 
         EmptySelectionText.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
         LineList.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+
+        // 选中态一变，"让了多少"必须跟着当前这张单重算
+        UpdateDiscountHint();
     }
 
     private void OnRefresh(object sender, RoutedEventArgs e) => ReloadPending();
@@ -251,8 +266,12 @@ public partial class CashierPage : UserControl
         var pay = paidCent ?? _selected.TotalCent;
         var discount = _selected.TotalCent - pay;
 
-        var amountText = Money.ToYuanWithSymbol(pay)
-            + (discount > 0 ? $"（应收 {Money.ToYuanWithSymbol(_selected.TotalCent)}，优惠 {Money.ToYuanWithSymbol(discount)}）" : string.Empty);
+        // 三项分行写清楚：收银员在按下确定前能一眼核对"应收 / 实收 / 让价"，
+        // 而不是从一句"优惠 ￥120.00"里去反推自己刚才输错了哪一位
+        var amountText = discount > 0
+            ? $"{Money.ToYuanWithSymbol(pay)}\n\n应收 {Money.ToYuanWithSymbol(_selected.TotalCent)}"
+                + $"　实收 {Money.ToYuanWithSymbol(pay)}　让价 {Money.ToYuanWithSymbol(discount)}"
+            : Money.ToYuanWithSymbol(pay);
 
         // 默认按钮钉死 Cancel：这是收钱的动作，误按回车不能等于确认收款
         if (MessageBox.Show(
@@ -290,10 +309,20 @@ public partial class CashierPage : UserControl
     /// 实收金额一变就重算"让了多少"，让收银员随时看得见差价。
     /// </summary>
     /// <remarks>
+    /// <para>
     /// 只做提示、不做拦截：填错了要等到点收款才报错，
     /// 因为在输入过程中不断弹错误会很烦（还没输完就说不对）。
+    /// </para>
+    /// <para>
+    /// <b>换单时也要重算</b>（见 <see cref="RefreshSelection"/>）：
+    /// 这段逻辑原来只挂在"实收框变了"事件上，于是换一张单之后提示还留着
+    /// 上一张单的"优惠 ￥xx"，而收款用的是框里的旧数字 —— 两者一起把人骗过去。
+    /// </para>
     /// </remarks>
-    private void OnPaidChanged(object sender, TextChangedEventArgs e)
+    private void OnPaidChanged(object sender, TextChangedEventArgs e) => UpdateDiscountHint();
+
+    /// <summary>按"当前选中的单 + 实收框"重算差价提示（无参版本，供换单时调用）</summary>
+    private void UpdateDiscountHint()
     {
         if (_selected is null)
         {

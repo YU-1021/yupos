@@ -19,6 +19,18 @@ public static class Money
     /// <summary>1 元 = 100 分</summary>
     public const long CentsPerYuan = 100;
 
+    /// <summary>
+    /// 单笔金额上限（元）。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么要有上限</b>：没有上限时，`decimal` 解析成功的任意长数字都能进
+    /// <see cref="FromYuan"/>，而 `decimal → long` 会抛 <c>OverflowException</c> ——
+    /// 那不是 <c>DomainException</c>，界面接不住，会穿到全局兜底把整页重建
+    /// （购物车和已选单一起丢）。扫码枪误扫一段长数字就能触发。
+    /// 九万九对一套大排档的单据绰绰有余，超过就是输错或数据坏了。
+    /// </remarks>
+    public const decimal MaxYuan = 99999m;
+
     /// <summary>分 → 元文本，固定两位小数（如 <c>12800</c> → <c>"128.00"</c>）</summary>
     /// <remarks>
     /// 必须固定区域性：中文/其它区域下小数分隔符可能不是 '.'，
@@ -31,8 +43,37 @@ public static class Money
     public static string ToYuanWithSymbol(long cents) => $"￥{ToYuanText(cents)}";
 
     /// <summary>元 → 分。用于解析用户输入（保留给界面与导入场景）</summary>
-    public static long FromYuan(decimal yuan) =>
-        (long)Math.Round(yuan * CentsPerYuan, MidpointRounding.AwayFromZero);
+    /// <exception cref="DomainValidationException">超出 ±<see cref="MaxYuan"/> 元（宁可报错，也不悄悄改钱）</exception>
+    public static long FromYuan(decimal yuan)
+    {
+        if (!TryFromYuan(yuan, out var cents))
+        {
+            throw new DomainValidationException(
+                $"金额 {yuan} 超出范围（最多 {MaxYuan} 元）");
+        }
+
+        return cents;
+    }
+
+    /// <summary>
+    /// 元 → 分，**不抛异常**的版本。
+    /// </summary>
+    /// <remarks>
+    /// 供"用户输入"路径使用：范围不对就返回 false，由调用方给提示。
+    /// 绝不在这里夹取或四舍五入到某个"看起来合理"的数 —— 钱不能靠猜。
+    /// </remarks>
+    public static bool TryFromYuan(decimal yuan, out long cents)
+    {
+        cents = 0;
+
+        if (yuan < -MaxYuan || yuan > MaxYuan)
+        {
+            return false;
+        }
+
+        cents = (long)Math.Round(yuan * CentsPerYuan, MidpointRounding.AwayFromZero);
+        return true;
+    }
 
     /// <summary>
     /// 解析用户输入的金额文本（如 <c>"88"</c> / <c>"88.5"</c> / <c>"88.50"</c>）→ 分。
@@ -79,7 +120,7 @@ public static class Money
             return false;
         }
 
-        cents = FromYuan(yuan);
-        return true;
+        // 范围统一在这里判：超出就返回 false，绝不进 FromYuan 抛 OverflowException
+        return TryFromYuan(yuan, out cents);
     }
 }

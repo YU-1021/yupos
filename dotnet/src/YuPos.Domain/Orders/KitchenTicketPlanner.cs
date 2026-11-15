@@ -77,7 +77,10 @@ public static class KitchenTicketPlanner
 
             if (line.IsNormal)
             {
-                if (line.PrintedQty < line.Item.Qty)
+                // **退光的原始行不出单**：EffectiveQty = 0 意味着这一行已经被全部退掉，
+                // 账上是 0 元。原来这里只看 PrintedQty（加菜行有 EffectiveQty 判断，原始行没有），
+                // 结果"点 2 份 → 全退 → 出单"会打出一张「×1」的首菜单，厨房多做一份。
+                if (line.PrintedQty < line.Item.Qty && line.EffectiveQty > 0)
                 {
                     normal.Add(line);
                 }

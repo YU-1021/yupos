@@ -642,36 +642,16 @@ public sealed class MenuService
     /// 把"元"文本转成分。界面输入用。
     /// </summary>
     /// <remarks>
-    /// 接受 <c>28</c> / <c>28.5</c> / <c>28.50</c>；
-    /// 拒绝空、负数、超过两位小数（避免"28.567"这种悄悄被四舍五入的钱）。
+    /// <para>
+    /// 接受 <c>28</c> / <c>28.5</c> / <c>28.50</c>；拒绝空、负数、超过两位小数、
+    /// 超出上限（避免"28.567"这种悄悄被四舍五入的钱，以及长数字把 <c>decimal→long</c> 撑爆）。
+    /// </para>
+    /// <para>
+    /// <b>这里只做转发</b>：金额解析的真相源是 <see cref="Money.TryParseYuan"/>。
+    /// 原来这两个方法各写一份（一份折叠全角、一份不折叠、上限还不同），
+    /// 同一个输入在菜单页与收银页会有不同结果 —— 这类"两套规则"是审计里最常见的坑。
+    /// </para>
     /// </remarks>
-    public static bool TryParseYuan(string? text, out long cents)
-    {
-        cents = 0;
-
-        var trimmed = (text ?? string.Empty).Trim();
-        if (trimmed.Length == 0)
-        {
-            return false;
-        }
-
-        if (!decimal.TryParse(trimmed, System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var yuan))
-        {
-            return false;
-        }
-
-        if (yuan < 0 || yuan > 99999)
-        {
-            return false;
-        }
-
-        // 超过两位小数直接拒绝：宁可让用户改，也不要悄悄改他的钱
-        if (decimal.Round(yuan, 2) != yuan)
-        {
-            return false;
-        }
-
-        cents = Money.FromYuan(yuan);
-        return true;
-    }
+    public static bool TryParseYuan(string? text, out long cents) =>
+        Money.TryParseYuan(text, out cents);
 }
