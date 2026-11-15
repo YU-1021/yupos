@@ -1,5 +1,6 @@
 using System.Text.Json;
 using YuPos.Domain;
+using YuPos.Domain.Entities;
 using YuPos.Domain.Runtime;
 using Repos = YuPos.Data.Repositories.Repositories;
 
@@ -56,30 +57,103 @@ public static class AppConfigFile
     /// <summary>指定目录下的配置文件路径</summary>
     public static string PathIn(string directory) => ConfigFiles.Combine(directory, FileName);
 
-    /// <summary>从数据库导出（库里那份现在是权威源）</summary>
+    /// <summary>
+    /// 全新安装的默认配置：一个「收银员」+ 大厅 12 桌 + 房间 4 间。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么默认值放在文件层而不是数据库种子</b>：v3 之后 <c>dining_table</c> /
+    /// <c>operator</c> 两张表就没了 —— 空库是"用不了"的状态（没桌台无从开台、
+    /// 没操作员登录不进去），所以这些默认值必须由配置文件自己给出来。
+    /// </remarks>
+    public static AppConfigDocument DefaultDocument()
+    {
+        var tables = new List<TableRow>();
+        var id = 1L;
+
+        for (var i = 1; i <= 12; i++)
+        {
+            tables.Add(new TableRow(
+                id++,
+                i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                TableArea.Hall,
+                i,
+                true));
+        }
+
+        for (var i = 1; i <= 4; i++)
+        {
+            tables.Add(new TableRow(id++, $"包间{i}", RoomArea, i, true));
+        }
+
+        var operators = new List<OperatorRow>
+        {
+            new(1, Sqlite.DatabaseSeeder.DefaultOperatorName, null, OperatorRole.Cashier, true)
+        };
+
+        return new AppConfigDocument(
+            AppConfigDocument.CurrentFormat,
+            new AppSettings(),
+            tables,
+            operators,
+            []);
+    }
+
+    /// <summary>房间区（"房间"是这个程序里叫了很多年的名字，别在这里改成"包间"）</summary>
+    private const string RoomArea = "房间";
+
+    /// <summary>
+    /// 从数据库导出（搬存量用）。
+    /// </summary>
+    /// <remarks>
+    /// <b>表已经不存在时返回默认值，而不是抛错</b>：v3 迁移把 <c>dining_table</c> /
+    /// <c>operator</c> / <c>printer</c> 删掉之后，"全新安装"的库里根本没有这三张表 ——
+    /// 那时候要靠 <see cref="DefaultDocument"/> 起步。
+    /// 先查 <c>sqlite_master</c> 而不是 try/catch，是为了让"表没了"与"查询出错"不混为一谈。
+    /// </remarks>
     public static AppConfigDocument FromDatabase(Repos repositories, AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(repositories);
         ArgumentNullException.ThrowIfNull(settings);
 
-        var tables = repositories.DiningTables.All()
-            .OrderBy(t => t.SortNo)
-            .ThenBy(t => t.Id)
-            .Select(t => new TableRow(t.Id, t.Name, t.Area, t.SortNo, t.IsEnabled))
-            .ToList();
+        var fallback = DefaultDocument();
 
-        var operators = repositories.Operators.All()
-            .OrderBy(o => o.Id)
-            .Select(o => new OperatorRow(o.Id, o.Name, o.PwdHash, o.Role, o.IsEnabled))
-            .ToList();
+        IReadOnlyList<TableRow> tables = fallback.Tables;
+        IReadOnlyList<OperatorRow> operators = fallback.Operators;
+        IReadOnlyList<PrinterRow> printers = [];
 
-        var printers = repositories.Printers.All()
-            .OrderBy(p => p.Id)
-            .Select(p => new PrinterRow(
-                p.Id, p.Name, p.Usage, p.PaperCols, p.CutMode, p.IsDefault, p.IsEnabled))
-            .ToList();
+        if (TableExists(repositories, "dining_table"))
+        {
+            tables = [.. repositories.DiningTables.All()
+                .OrderBy(t => t.SortNo)
+                .ThenBy(t => t.Id)
+                .Select(t => new TableRow(t.Id, t.Name, t.Area, t.SortNo, t.IsEnabled))];
+        }
+
+        if (TableExists(repositories, "operator"))
+        {
+            operators = [.. repositories.Operators.All()
+                .OrderBy(o => o.Id)
+                .Select(o => new OperatorRow(o.Id, o.Name, o.PwdHash, o.Role, o.IsEnabled))];
+        }
+
+        if (TableExists(repositories, "printer"))
+        {
+            printers = [.. repositories.Printers.All()
+                .OrderBy(p => p.Id)
+                .Select(p => new PrinterRow(
+                    p.Id, p.Name, p.Usage, p.PaperCols, p.CutMode, p.IsDefault, p.IsEnabled))];
+        }
 
         return new AppConfigDocument(AppConfigDocument.CurrentFormat, settings, tables, operators, printers);
+    }
+
+    private static bool TableExists(Repos repositories, string table)
+    {
+        using var command = repositories.Connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1;";
+        command.Parameters.AddWithValue("$name", table);
+
+        return command.ExecuteScalar() is not null;
     }
 
     /// <summary>序列化成文件内容</summary>
@@ -89,11 +163,15 @@ public static class AppConfigFile
     /// <summary>
     /// 解析并校验。
     /// </summary>
+    /// <param name="json">文件内容</param>
+    /// <param name="path">文件路径，只用于把报错指到具体文件上（可空）</param>
     /// <exception cref="DomainValidationException">
-    /// 格式版本不认识、桌台/操作员/打印机重名、缺名称 —— 一律拒绝，现有配置不动。
+    /// 格式版本不认识、桌台/操作员/打印机重名或重号、缺名称 —— 一律拒绝，现有配置不动。
     /// </exception>
-    public static AppConfigDocument Parse(string json)
+    public static AppConfigDocument Parse(string json, string? path = null)
     {
+        var where = string.IsNullOrWhiteSpace(path) ? string.Empty : $"（文件：{path}）";
+
         AppConfigDocument? document;
 
         try
@@ -102,28 +180,33 @@ public static class AppConfigFile
         }
         catch (JsonException ex)
         {
-            throw new DomainValidationException($"配置文件不是合法的 JSON：{ex.Message}");
+            throw new DomainValidationException($"配置文件不是合法的 JSON{where}：{ex.Message}");
         }
 
         if (document is null)
         {
-            throw new DomainValidationException("配置文件是空的");
+            throw new DomainValidationException($"配置文件是空的{where}");
         }
 
         if (document.Format > AppConfigDocument.CurrentFormat)
         {
             throw new DomainValidationException(
-                $"配置文件格式版本 {document.Format} 高于本程序支持的 {AppConfigDocument.CurrentFormat}，请升级程序");
+                $"配置文件格式版本 {document.Format} 高于本程序支持的 {AppConfigDocument.CurrentFormat}，请升级程序{where}");
         }
 
         if (document.Settings is null)
         {
-            throw new DomainValidationException("配置文件缺少 settings（店内设置）");
+            throw new DomainValidationException($"配置文件缺少 settings（店内设置）{where}");
         }
 
-        RequireUnique(document.Tables.Select(t => t.Name), "桌台");
-        RequireUnique(document.Operators.Select(o => o.Name), "操作员");
-        RequireUnique(document.Printers.Select(p => p.Name), "打印机");
+        RequireUnique(document.Tables.Select(t => t.Name), "桌台", where);
+        RequireUnique(document.Operators.Select(o => o.Name), "操作员", where);
+        RequireUnique(document.Printers.Select(p => p.Name), "打印机", where);
+
+        // 撞号会让单据挂到错的桌/人上，比"必须手改"严重得多
+        RequireUniqueIds(document.Tables.Select(t => t.Id), "桌台", where);
+        RequireUniqueIds(document.Operators.Select(o => o.Id), "操作员", where);
+        RequireUniqueIds(document.Printers.Select(p => p.Id), "打印机", where);
 
         return document;
     }
@@ -156,14 +239,14 @@ public static class AppConfigFile
         return Parse(raw);
     }
 
-    private static void RequireUnique(IEnumerable<string> names, string what)
+    private static void RequireUnique(IEnumerable<string> names, string what, string where)
     {
         var list = names.ToList();
 
         var blank = list.Count(string.IsNullOrWhiteSpace);
         if (blank > 0)
         {
-            throw new DomainValidationException($"配置文件里有 {blank} 个{what}没填名称");
+            throw new DomainValidationException($"配置文件里有 {blank} 个{what}没填名称{where}");
         }
 
         var duplicates = list
@@ -176,7 +259,22 @@ public static class AppConfigFile
         {
             // 重名会让打印机选择、桌台占用、操作员登录都分不清是谁
             throw new DomainValidationException(
-                $"配置文件里有重复的{what}：{string.Join("、", duplicates)}");
+                $"配置文件里有重复的{what}：{string.Join("、", duplicates)}{where}");
+        }
+    }
+
+    private static void RequireUniqueIds(IEnumerable<long> ids, string what, string where)
+    {
+        var duplicates = ids
+            .GroupBy(id => id)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key)
+            .ToList();
+
+        if (duplicates.Count > 0)
+        {
+            throw new DomainValidationException(
+                $"配置文件里{what} id 重复：{string.Join("、", duplicates)}{where}");
         }
     }
 }
