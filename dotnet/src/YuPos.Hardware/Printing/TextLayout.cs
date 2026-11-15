@@ -1,3 +1,4 @@
+using System.Text;
 using YuPos.Domain;
 
 namespace YuPos.Hardware.Printing;
@@ -27,13 +28,24 @@ public static class TextLayout
         }
 
         var total = 0;
-        foreach (var ch in text)
+        foreach (var rune in text.EnumerateRunes())
         {
-            total += Width(ch);
+            total += RuneWidth(rune);
         }
 
         return total;
     }
+
+    /// <summary>
+    /// 一个 rune 的显示宽度。
+    /// </summary>
+    /// <remarks>
+    /// <b>代理对按 2 列算</b>（emoji、部分生僻字）：它们在实际纸面上占两个汉字宽。
+    /// 原来逐 <c>char</c> 累加会把一个 emoji 算成 2 个 1 列 = 2 列 ——
+    /// 数值上碰巧也是 2，但截断/折行时会把它从中间切开，打出来是半个字符。
+    /// </remarks>
+    private static int RuneWidth(Rune rune) =>
+        rune.IsBmp ? Width((char)rune.Value) : 2;
 
     /// <summary>
     /// 该字符是否占两列。
@@ -61,20 +73,24 @@ public static class TextLayout
         }
 
         var used = 0;
-        var end = 0;
-        foreach (var ch in text)
+        var builder = new System.Text.StringBuilder(text.Length);
+
+        // **按 rune 走而不是按 char**：emoji 这类代理对占两个 char，
+        // 逐 char 处理会把它们拆成两半（打出来是"烫烫烫"或者半个方块）
+        foreach (var rune in text.EnumerateRunes())
         {
-            var w = Width(ch);
+            var w = RuneWidth(rune);
             if (used + w > maxWidth)
             {
                 break;
             }
 
             used += w;
-            end += ch.ToString().Length;
+            builder.Append(rune.ToString());
         }
 
-        return end >= text.Length ? text : text[..end];
+        var result = builder.ToString();
+        return result.Length >= text.Length ? text : result;
     }
 
     /// <summary>左对齐并用空格补到指定宽度</summary>
@@ -112,25 +128,26 @@ public static class TextLayout
             return value;
         }
 
-        // 从右往左累加，直到放不下（保证不会切半个汉字）
-        var taken = new List<char>();
+        // 从右往左累加，直到放不下（保证不会切半个汉字，也不会切半个 emoji）
+        var taken = new List<Rune>();
         var used = 0;
 
-        for (var i = value.Length - 1; i >= 0; i--)
+        foreach (var rune in value.EnumerateRunes().Reverse())
         {
-            var chWidth = IsWide(value[i]) ? 2 : 1;
+            var chWidth = RuneWidth(rune);
 
             if (used + chWidth > width)
             {
                 break;
             }
 
-            taken.Add(value[i]);
+            taken.Add(rune);
             used += chWidth;
         }
 
         taken.Reverse();
-        return new string([.. taken]);
+
+        return string.Concat(taken.Select(r => r.ToString()));
     }
 
     /// <summary>居中并用空格补齐（左侧少一个空格时靠左，与旧版一致）</summary>
@@ -261,15 +278,15 @@ public static class TextLayout
         var builder = new System.Text.StringBuilder();
         var used = 0;
 
-        foreach (var ch in text)
+        foreach (var rune in text.EnumerateRunes())
         {
-            var w = Width(ch);
+            var w = RuneWidth(rune);
             if (used + w > budget)
             {
                 break;
             }
 
-            builder.Append(ch);
+            builder.Append(rune.ToString());
             used += w;
         }
 
@@ -301,9 +318,9 @@ public static class TextLayout
         var current = new System.Text.StringBuilder();
         var used = 0;
 
-        foreach (var ch in text.Trim())
+        foreach (var rune in text.Trim().EnumerateRunes())
         {
-            if (ch == '\n')
+            if (rune.Value == '\n')
             {
                 lines.Add(current.ToString().TrimEnd());
                 current.Clear();
@@ -311,12 +328,12 @@ public static class TextLayout
                 continue;
             }
 
-            if (ch == '\r')
+            if (rune.Value == '\r')
             {
                 continue;
             }
 
-            var w = Width(ch);
+            var w = RuneWidth(rune);
 
             // 一行满了就断（半角字符放不进剩余列时也断，不允许溢出纸宽）
             if (used > 0 && used + w > limit)
@@ -326,7 +343,7 @@ public static class TextLayout
                 used = 0;
             }
 
-            current.Append(ch);
+            current.Append(rune.ToString());
             used += w;
         }
 

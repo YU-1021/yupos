@@ -147,6 +147,44 @@ public class PrintLayoutGuardTests
         Assert.Contains("小炒肉", off, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// **emoji / 代理对不会被切成半个字符。**
+    /// </summary>
+    /// <remarks>
+    /// 代理对占两个 <c>char</c>。逐 char 截断会从中间切开，打出来是半个方块或乱码；
+    /// 厨房单上"备注被切成乱码"比少打几个字更让人无从判断。
+    /// 反向验证点：把 <c>Truncate</c> 改回逐 char 累加，本用例必红。
+    /// </remarks>
+    [Fact]
+    public void 截断不会把emoji切成半个()
+    {
+        const string text = "😀😀😀";
+
+        // 每个 emoji 占 2 列，共 6 列
+        Assert.Equal(6, TextLayout.Width(text));
+
+        var cut = TextLayout.Truncate(text, 4);
+
+        // 只留得下两个完整 emoji
+        Assert.Equal("😀😀", cut);
+        Assert.Equal(4, TextLayout.Width(cut));
+
+        // 结果必须是合法 UTF-16：两个 emoji = 4 个 char（两个完整代理对），
+        // 不能是 3 个 char 那种"切了一半"的残串
+        Assert.Equal(4, cut.Length);
+        Assert.Equal(cut, System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(cut)));
+    }
+
+    /// <summary>右对齐列从左侧截断时，同样不许切半个 emoji。</summary>
+    [Fact]
+    public void 左截断也不会切半个emoji()
+    {
+        var cut = TextLayout.TruncateLeft("😀😀小炒肉", 4);
+
+        Assert.Equal("炒肉", cut);
+        Assert.Equal(4, TextLayout.Width(cut));
+    }
+
     private static int Count(byte[] haystack, byte[] needle)
     {
         var hits = 0;
