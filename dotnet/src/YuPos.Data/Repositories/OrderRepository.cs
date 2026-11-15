@@ -65,7 +65,11 @@ public sealed class OrderRepository : SqliteRepository<Order>
              SELECT COUNT(*)                                                    AS order_count,
                     IFNULL(SUM(CASE WHEN status IN ('PAID','MAKING','DONE')
                                     THEN paid_cent ELSE 0 END), 0)                  AS paid_cent,
-                    IFNULL(SUM(total_cent), 0)                                  AS total_cent,
+                    -- **作废单不算应收**：它根本没发生过。
+                    -- 原来这里 SUM(total_cent) 不过滤，于是"一张 100 元作废 + 一张 80 元已付"
+                    -- 会显示"应收 180、实收 80"，差额看着像短款，其实只是自己作废掉的单。
+                    IFNULL(SUM(CASE WHEN status <> 'CANCELLED'
+                                    THEN total_cent ELSE 0 END), 0)                 AS total_cent,
                     IFNULL(SUM(CASE WHEN status = 'PENDING'   THEN 1 ELSE 0 END), 0) AS pending_count,
                     IFNULL(SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END), 0) AS cancelled_count
              FROM "order"

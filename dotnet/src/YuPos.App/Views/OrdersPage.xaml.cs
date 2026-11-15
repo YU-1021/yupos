@@ -92,7 +92,9 @@ public partial class OrdersPage : UserControl
         }
 
         SummaryText.Text =
-            $"共 {result.Totals.OrderCount} 单　合计 {Money.ToYuanWithSymbol(result.Totals.TotalCent)}"
+            // 「合计」不含作废单：作废的那张根本没发生过，
+            // 算进去会出现"合计 180、已收 80"，差额看着像短款
+            $"共 {result.Totals.OrderCount} 单　合计 {Money.ToYuanWithSymbol(result.Totals.TotalCent)}（不含作废）"
             + $"　已收 {Money.ToYuanWithSymbol(result.Totals.PaidCent)}"
             + $"　待结 {result.Totals.PendingCount}　作废 {result.Totals.CancelledCount}";
 

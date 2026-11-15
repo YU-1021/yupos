@@ -202,9 +202,16 @@ public class RepositoryRoundTripTests : IDisposable
         Assert.Equal(20, paidOnly.OrderCount);
         Assert.Equal(0, paidOnly.PendingCount);
 
-        // 汇总的口径与逐行累加一致（这是"能不能拿去做对账"的关键）
+        // 汇总的口径与逐行累加一致（这是"能不能拿去做对账"的关键）。
+        // **作废单不算应收**：它根本没发生过 —— 算进去会显示"应收 180、实收 80"，
+        // 差额看着像短款，其实只是自己作废掉的单。
         var all = repos.Orders.List("2026-10-31", "2026-10-31", limit: 100, offset: 0);
-        Assert.Equal(all.Sum(o => o.TotalCent), totals.TotalCent);
+        var live = all.Where(o => o.Status != OrderStatus.Cancelled).ToList();
+        Assert.Equal(live.Sum(o => o.TotalCent), totals.TotalCent);
+
+        // 作废的两张（1000+23、1000+24）不进应收合计
+        Assert.Equal(2, all.Count(o => o.Status == OrderStatus.Cancelled));
+        Assert.NotEqual(all.Sum(o => o.TotalCent), totals.TotalCent);
     }
 
     [Fact]
