@@ -71,7 +71,12 @@ public partial class MainWindow : Window
 
         _services.Session.Changed += OnSessionChanged;
 
+        // 关键步骤一出事（出单没出来、收款结果不明）红条要当场出现，
+        // 不用等人去点"刷新" —— 这正是"发现了发现不了"的那一环
+        _services.Alerts.Changed += OnAlertsChanged;
+
         RefreshChrome();
+        RefreshAlerts();
         ShowDefaultPage();
     }
 
@@ -103,7 +108,49 @@ public partial class MainWindow : Window
         }
 
         RefreshChrome();
+
+        // 切页也刷一次：从自检面板补打完回来，红条要跟着变
+        RefreshAlerts();
     }
+
+    // ─────────────────────── 告警条 ───────────────────────
+
+    /// <summary>
+    /// 刷新顶栏红条。
+    /// </summary>
+    /// <remarks>
+    /// 每次都现算（库 + 内存工单队列），不做缓存：
+    /// 补打完一张、作废一张之后，红条必须能自己变短，否则就变成"永远挂着"的假警报。
+    /// </remarks>
+    private void RefreshAlerts()
+    {
+        var snapshot = _services.Alerts.Snapshot();
+
+        AlertText.Text = snapshot.Headline;
+        AlertBar.Visibility = snapshot.HasAny ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 告警中心说"变了"。
+    /// </summary>
+    /// <remarks>
+    /// <b>必须切回界面线程</b>：收款轮询与打印投递可能在工作线程上报，
+    /// 直接改控件会抛"调用线程无法访问此对象"。
+    /// </remarks>
+    private void OnAlertsChanged()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(RefreshAlerts);
+            return;
+        }
+
+        RefreshAlerts();
+    }
+
+    /// <summary>点红条 → 去自检面板看详情</summary>
+    private void OnAlertClick(object sender, System.Windows.Input.MouseButtonEventArgs e) =>
+        Navigate(AppPages.Dashboard);
 
     private void ShowDefaultPage() => Navigate(AppPages.DefaultPage);
 
@@ -230,6 +277,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _services.Session.Changed -= OnSessionChanged;
+        _services.Alerts.Changed -= OnAlertsChanged;
         _loginPage.SignedIn -= OnSignedIn;
         base.OnClosed(e);
     }

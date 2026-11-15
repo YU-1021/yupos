@@ -32,6 +32,12 @@ public partial class DashboardPage : UserControl
     /// <summary>待补打的厨房工单（列表直接绑它）</summary>
     private readonly System.Collections.ObjectModel.ObservableCollection<YuPos.Application.Printing.FailedPrintJob> _reprints = [];
 
+    /// <summary>对账发现的问题（列表直接绑它）</summary>
+    private readonly System.Collections.ObjectModel.ObservableCollection<ReconcileRow> _reconcile = [];
+
+    /// <summary>本次运行内没成功的关键步骤（列表直接绑它）</summary>
+    private readonly System.Collections.ObjectModel.ObservableCollection<StepRow> _steps = [];
+
     public DashboardPage(AppServices services)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
@@ -72,7 +78,12 @@ public partial class DashboardPage : UserControl
 
         ReloadLog();
         ReloadBackup();
+        ReloadReconciliation();
+        ReloadSteps();
         ReloadReprints();
+
+        // 补打/作废之后顶栏红条要跟着变短
+        _services.Alerts.NotifyChanged();
 
         var applied = DatabaseMigrator.GetSchemaVersion(_services.Connection);
         FooterText.Text = $"数据库结构 v{applied}　当前版本 {typeof(App).Assembly.GetName().Version}";
@@ -104,6 +115,100 @@ public partial class DashboardPage : UserControl
         LogList.ItemsSource = errors;
         LogEmptyText.Visibility = errors.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    /// <summary>
+    /// 刷新「收款对账」。
+    /// </summary>
+    /// <remarks>
+    /// <b>只提醒、不动手</b>：钱的事程序不许自己猜着改（见
+    /// <c>ReconciliationService</c> 的类注释）。这里把三类问题的
+    /// "是什么 + 该怎么办"两句话摆出来，剩下的由店主决定。
+    /// </remarks>
+    private void ReloadReconciliation()
+    {
+        IReadOnlyList<YuPos.Application.Payments.ReconciliationProblem> problems;
+
+        try
+        {
+            problems = _services.Reconciliation.Problems();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            // 对账查不动不该让整页崩：写清原因，别的区块照常显示
+            _reconcile.Clear();
+            ReconcileList.ItemsSource = _reconcile;
+            ReconcileEmptyText.Visibility = Visibility.Collapsed;
+            ReconcileText.Text = $"对账查不出来：{ex.Message}";
+            ReconcileText.Foreground = (Brush)FindResource("Danger");
+            return;
+        }
+
+        _reconcile.Clear();
+
+        foreach (var p in problems)
+        {
+            _reconcile.Add(new ReconcileRow(
+                $"{KindText(p.Kind)}　{p.OrderNo}　{p.TableText}",
+                p.Message,
+                p.Action));
+        }
+
+        ReconcileList.ItemsSource = _reconcile;
+
+        var snapshot = _services.Alerts.Snapshot();
+
+        ReconcileText.Text = snapshot.HasAny
+            ? snapshot.Headline
+            : "一切正常：没有收款待核对、没有账实不符、没有过夜挂单。";
+
+        ReconcileText.Foreground = (Brush)FindResource(snapshot.HasMoneyIssue ? "Danger" : snapshot.HasAny ? "Warn" : "Ok");
+        ReconcileEmptyText.Visibility = problems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string KindText(YuPos.Application.Payments.ReconciliationKind kind) => kind switch
+    {
+        YuPos.Application.Payments.ReconciliationKind.PaymentUnknown => "收款待核对",
+        YuPos.Application.Payments.ReconciliationKind.PaymentMismatch => "账实不符",
+        YuPos.Application.Payments.ReconciliationKind.OpenOrder => "挂单过夜",
+        _ => "对账"
+    };
+
+    /// <summary>
+    /// 刷新「关键步骤」：只列没成功的。
+    /// </summary>
+    /// <remarks>
+    /// 成功的那几百条会把真正要看的三条淹掉 —— 自检面板的用途是"排障"，
+    /// 不是"流水账"。成功与否的分界就是 <c>StepVerdict.Ok</c>。
+    /// </remarks>
+    private void ReloadSteps()
+    {
+        var events = _services.Alerts.Snapshot().RecentEvents
+            .Where(e => e.Verdict != YuPos.Application.Common.StepVerdict.Ok)
+            .ToArray();
+
+        _steps.Clear();
+
+        foreach (var e in events)
+        {
+            _steps.Add(new StepRow(
+                $"{StepText(e.Step)}　{e.Verdict}　{e.At:HH:mm:ss}　{(string.IsNullOrWhiteSpace(e.OrderNo) ? string.Empty : e.OrderNo)}",
+                string.IsNullOrWhiteSpace(e.Detail) ? e.Message : $"{e.Message}（{e.Detail}）"));
+        }
+
+        StepList.ItemsSource = _steps;
+        StepEmptyText.Visibility = events.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string StepText(string step) => step switch
+    {
+        YuPos.Application.Common.Steps.PrintKitchen => "出单到厨房",
+        YuPos.Application.Common.Steps.PrintReceipt => "打消费小票",
+        YuPos.Application.Common.Steps.PrintReprint => "补打厨房单",
+        YuPos.Application.Common.Steps.PayCash => "现金收款",
+        YuPos.Application.Common.Steps.PayWechat => "微信收款",
+        YuPos.Application.Common.Steps.PaySettle => "结账记账",
+        _ => step
+    };
 
     /// <summary>
     /// 刷新「待补打」列表。
@@ -336,4 +441,21 @@ public partial class DashboardPage : UserControl
     }
 
     private void HideMessage() => MessageText.Visibility = Visibility.Collapsed;
+
+    /// <summary>
+    /// 对账列表的一行。
+    /// </summary>
+    /// <remarks>
+    /// 不直接绑 <c>ReconciliationProblem</c>：模板里要"标题 + 说明 + 该怎么办"三段，
+    /// 而记录本身的字段名是给代码看的。多一层薄包装，模板写起来不易绑错。
+    /// </remarks>
+    /// <param name="TitleText">"收款待核对　Y20261115001　3号桌"</param>
+    /// <param name="Message">问题是什么</param>
+    /// <param name="Action">该怎么办</param>
+    public sealed record ReconcileRow(string TitleText, string Message, string Action);
+
+    /// <summary>关键步骤列表的一行</summary>
+    /// <param name="TitleText">步骤 / 结论 / 时间 / 单号</param>
+    /// <param name="Message">说明（含排障细节）</param>
+    public sealed record StepRow(string TitleText, string Message);
 }

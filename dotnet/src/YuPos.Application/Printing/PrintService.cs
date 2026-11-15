@@ -105,6 +105,7 @@ public sealed record PrintOutcome(
 /// <param name="PrinterName">当时投给哪台打印机</param>
 /// <param name="Error">失败原因（给排障用，例如"打印机名不存在"）</param>
 /// <param name="CreatedAt">什么时候出的这张单</param>
+/// <param name="Status">工单状态（FAIL 肯定没出来；UNCONFIRMED 提交了但没确认）</param>
 public sealed record FailedPrintJob(
     long TicketId,
     string TicketNo,
@@ -114,7 +115,19 @@ public sealed record FailedPrintJob(
     long ItemCount,
     string PrinterName,
     string Error,
-    string CreatedAt);
+    string CreatedAt,
+    string Status = TicketStatus.Fail)
+{
+    // ↓ 界面直接绑这三个：模板里写绑定表达式容易漏字段，
+    //   之前这里绑的是不存在的 TitleText / DetailText，列表于是显示一片空白。
+    public string TitleText => $"{TicketNo}　{TableText}　{ItemCount} 张　{StatusText}";
+
+    public string DetailText => $"{PrinterName}　{OrderNo}　{CreatedAt}";
+
+    public string ErrorText => Error;
+
+    public string StatusText => Status == TicketStatus.Unconfirmed ? "已提交未确认" : "未送达";
+}
 
 /// <summary>
 /// 打印编排：渲染单据 → 投递 → 记工单与日志。
@@ -615,7 +628,8 @@ public sealed class PrintService
                     t.ItemCount,
                     t.PrinterName ?? string.Empty,
                     t.ErrMsg ?? string.Empty,
-                    t.CreatedAt))
+                    t.CreatedAt,
+                    t.Status))
         ];
     }
 

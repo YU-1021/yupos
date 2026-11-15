@@ -2,6 +2,7 @@ using System.IO;
 using Microsoft.Data.Sqlite;
 using YuPos.Application.Menu;
 using YuPos.Application.Orders;
+using YuPos.Application.Payments;
 using YuPos.Application.Printing;
 using YuPos.Application.Settings;
 using YuPos.Application.Tables;
@@ -77,7 +78,24 @@ public sealed class AppServices : IDisposable
         Session = new SessionService(Config, settings);
         SettingsAdmin = new SettingsService(Repositories, Config);
         Orders = new OrderService(Repositories);
-        Printing = new PrintService(Repositories, Orders, Printer, settings, Menu, Config);
+
+        // 对账与告警：先建它们，再把告警中心接成打印/收款的关键步骤上报口。
+        // 顺序在这里很重要 —— 上报口必须在服务构造时就位，否则第一批失败没人知道。
+        Reconciliation = new ReconciliationService(Repositories);
+
+        Alerts = new AlertCenter(
+            Reconciliation,
+            () => Printing is null ? [] : Printing.PendingReprints());
+
+        Printing = new PrintService(
+            Repositories,
+            Orders,
+            Printer,
+            settings,
+            Menu,
+            Config,
+            sink: Alerts.Raise);
+
         PrintQueue = new PrintQueueService(Repositories, Printing);
     }
 
@@ -122,6 +140,12 @@ public sealed class AppServices : IDisposable
 
     /// <summary>打印队列（查看与治理厨房工单：重打 / 作废 / 清理历史）</summary>
     public PrintQueueService PrintQueue { get; }
+
+    /// <summary>对账（收款结果不明 / 账实不符 / 挂单过夜）</summary>
+    public ReconciliationService Reconciliation { get; }
+
+    /// <summary>告警中心：把关键步骤的失败攒到顶栏红条上</summary>
+    public AlertCenter Alerts { get; }
 
     /// <summary>统一输出目录（诊断 / 备份 / 模拟小票）</summary>
     public string OutputDir { get; }

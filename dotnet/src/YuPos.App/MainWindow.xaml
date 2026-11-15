@@ -73,6 +73,30 @@
             </DockPanel>
         </Border>
 
+        <!--
+            ══ 告警条 ══
+
+            没出事时完全隐藏（Visibility=Collapsed），一旦有关键步骤失败或对账有问题
+            就出现，而且**不会自己消失** —— 用户的原话是"打印失败了，但程序已经显示
+            打印完而无法发现"。红条一直挂着，直到人把事情处理掉。
+
+            点它跳到自检面板（那里有详情与处置按钮）。
+        -->
+        <Border
+            x:Name="AlertBar"
+            DockPanel.Dock="Top"
+            Padding="14,8"
+            Background="{StaticResource Danger}"
+            Cursor="Hand"
+            MouseLeftButtonUp="OnAlertClick"
+            Visibility="Collapsed">
+            <TextBlock
+                x:Name="AlertText"
+                FontWeight="Bold"
+                Foreground="White"
+                TextWrapping="Wrap" />
+        </Border>
+
         <!--  ══ 主体 ══  -->
         <Grid>
             <Grid.ColumnDefinitions>
