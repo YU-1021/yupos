@@ -22,6 +22,9 @@ public class SqliteRepository<T>
     private readonly string _keyColumn;
     private readonly string _quotedTable;
 
+    /// <summary>创建这条连接/仓储的线程（见 <see cref="AssertSameThread"/>）</summary>
+    private readonly int _ownerThreadId = Environment.CurrentManagedThreadId;
+
     /// <param name="connection">已打开的连接（仓储不负责开关连接）</param>
     /// <param name="table">表名。SQL 保留字（如 <c>order</c>）会自动加引号</param>
     /// <param name="keyColumn">主键列（单列主键；复合主键表请用专用方法）</param>
@@ -33,14 +36,51 @@ public class SqliteRepository<T>
         _quotedTable = Quote(table);
     }
 
-    protected SqliteConnection Connection => _connection;
+    /// <summary>
+    /// 断言"现在用的还是创建时那条连接所属的线程"。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 全应用共用一个 <see cref="SqliteConnection"/>，而它<b>不是线程安全的</b>。
+    /// 目前所有数据库访问都发生在 UI 线程上，所以一直没事 ——
+    /// 但这是<b>隐含前提</b>，注释里却写着"后台线程（支付轮询、打印队列）也会用仓储"。
+    /// 一旦真的引入后台线程，症状会是"连接忙 / 已关闭"甚至数据错乱，
+    /// 而 <c>busy_timeout</c> 完全帮不上（它只处理跨连接的锁竞争）。
+    /// </para>
+    /// <para>
+    /// 这里把它变成**当场异常**：谁第一个跨线程用，谁就先炸，并说明原因。
+    /// 成本可忽略（一次 int 比较），换来的是"不会静默错乱"。
+    /// </para>
+    /// </remarks>
+    private void AssertSameThread()
+    {
+        if (Environment.CurrentManagedThreadId == _ownerThreadId)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"{typeof(T).Name} 仓储被跨线程使用（创建于线程 {_ownerThreadId}，"
+            + $"现在在 {Environment.CurrentManagedThreadId}）。"
+            + "整个程序共用一条 SQLite 连接，它只允许在创建它的线程上使用。"
+            + "要在后台线程访问数据库，请另开连接，而不是共用这一条。");
+    }
+
+    protected SqliteConnection Connection
+    {
+        get
+        {
+            AssertSameThread();
+            return _connection;
+        }
+    }
 
     protected string Table => _table;
 
     /// <summary>按主键取值；不存在返回 null</summary>
     public T? GetByKey(object key)
     {
-        using var command = _connection.CreateCommand();
+        AssertSameThread(); using var command = _connection.CreateCommand();
         command.CommandText = $"SELECT * FROM {_quotedTable} WHERE {Quote(_keyColumn)} = $key LIMIT 1;";
         command.Parameters.AddWithValue("$key", Normalize(key));
 
@@ -51,7 +91,7 @@ public class SqliteRepository<T>
     /// <summary>全部行，按主键排序（保证结果稳定，便于比对与测试）</summary>
     public IReadOnlyList<T> All(int? limit = null)
     {
-        using var command = _connection.CreateCommand();
+        AssertSameThread(); using var command = _connection.CreateCommand();
         command.CommandText =
             $"SELECT * FROM {_quotedTable} ORDER BY {Quote(_keyColumn)}" +
             (limit is > 0 ? " LIMIT $limit;" : ";");
@@ -65,7 +105,7 @@ public class SqliteRepository<T>
 
     public long Count()
     {
-        using var command = _connection.CreateCommand();
+        AssertSameThread(); using var command = _connection.CreateCommand();
         command.CommandText = $"SELECT COUNT(*) FROM {_quotedTable};";
         return System.Convert.ToInt64(command.ExecuteScalar() ?? 0L, CultureInfo.InvariantCulture);
     }
@@ -88,7 +128,7 @@ public class SqliteRepository<T>
         var columns = string.Join(", ", properties.Select(p => Quote(ColumnConvention.ToColumn(p.Name))));
         var parameters = string.Join(", ", properties.Select((_, i) => $"$p{i}"));
 
-        using var command = _connection.CreateCommand();
+        AssertSameThread(); using var command = _connection.CreateCommand();
         command.CommandText =
             $"INSERT INTO {_quotedTable} ({columns}) VALUES ({parameters}); SELECT last_insert_rowid();";
 
@@ -125,7 +165,7 @@ public class SqliteRepository<T>
             ", ",
             properties.Select((p, i) => $"{Quote(ColumnConvention.ToColumn(p.Name))} = $p{i}"));
 
-        using var command = _connection.CreateCommand();
+        AssertSameThread(); using var command = _connection.CreateCommand();
         command.CommandText = $"UPDATE {_quotedTable} SET {assignments} WHERE {Quote(_keyColumn)} = $key;";
 
         for (var i = 0; i < properties.Length; i++)
@@ -139,7 +179,7 @@ public class SqliteRepository<T>
 
     public int Delete(object key)
     {
-        using var command = _connection.CreateCommand();
+        AssertSameThread(); using var command = _connection.CreateCommand();
         command.CommandText = $"DELETE FROM {_quotedTable} WHERE {Quote(_keyColumn)} = $key;";
         command.Parameters.AddWithValue("$key", Normalize(key));
         return command.ExecuteNonQuery();
@@ -148,7 +188,7 @@ public class SqliteRepository<T>
     /// <summary>执行一条查询并把所有行映射成实体（供子类扩展专用查询）</summary>
     protected IReadOnlyList<T> Query(string sql, params (string Name, object? Value)[] parameters)
     {
-        using var command = _connection.CreateCommand();
+        AssertSameThread(); using var command = _connection.CreateCommand();
         command.CommandText = sql;
         foreach (var (name, value) in parameters)
         {
@@ -161,7 +201,7 @@ public class SqliteRepository<T>
     /// <summary>执行一条只返回单值的查询（供子类扩展专用统计）</summary>
     protected object? Scalar(string sql, params (string Name, object? Value)[] parameters)
     {
-        using var command = _connection.CreateCommand();
+        AssertSameThread(); using var command = _connection.CreateCommand();
         command.CommandText = sql;
         foreach (var (name, value) in parameters)
         {

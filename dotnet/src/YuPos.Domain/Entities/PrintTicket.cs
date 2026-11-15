@@ -111,4 +111,13 @@ public sealed class PrintTicket
     public long? OperatorId { get; set; }
 
     public string CreatedAt { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 浅拷贝一份。
+    /// </summary>
+    /// <remarks>
+    /// 内存仓库把它交给调用方时用：仓库的锁只保护列表结构，不保护实体字段，
+    /// 直接交出活引用会让"改状态"与"正在遍历的快照"互相看见中间态。
+    /// </remarks>
+    public PrintTicket Clone() => (PrintTicket)MemberwiseClone();
 }

@@ -64,7 +64,10 @@ public sealed class PrintTicketStore
 
         lock (_gate)
         {
-            return _items.FirstOrDefault(t => t.Id == id);
+            // **返回副本**：仓库的锁只保护列表结构，不保护实体字段。
+            // 直接把活引用交出去，`Void`/`UpdateTicketStatus` 改状态时，
+            // 别处正在遍历的那份快照会看到"改了一半"的状态。
+            return _items.FirstOrDefault(t => t.Id == id)?.Clone();
         }
     }
 
@@ -73,7 +76,7 @@ public sealed class PrintTicketStore
     {
         lock (_gate)
         {
-            var copy = _items.ToList();
+            var copy = _items.Select(t => t.Clone()).ToList();
 
             return limit is int n && n > 0 ? [.. copy.TakeLast(n)] : copy;
         }

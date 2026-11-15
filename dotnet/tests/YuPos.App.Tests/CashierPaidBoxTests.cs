@@ -32,10 +32,12 @@ public class CashierPaidBoxTests : IDisposable
     [Fact]
     public void 换到另一张单时实收框必须清空()
     {
-        using var services = _host.CreateServicesForTest();
-
         PageLoadTests.RunSta(() =>
         {
+            // **服务必须在同一个 STA 线程里创建**：整个程序共用一条 SQLite 连接，
+            // 仓储会断言"跨线程使用"（那正是我们要的守卫）
+            using var services = _host.CreateServicesForTest();
+
             var first = CreateOrder(services, "1");
             var second = CreateOrder(services, "2");
 
@@ -59,10 +61,10 @@ public class CashierPaidBoxTests : IDisposable
     [Fact]
     public void 还没选单就输入的数字不会被带到选中单上()
     {
-        using var services = _host.CreateServicesForTest();
-
         PageLoadTests.RunSta(() =>
         {
+            using var services = _host.CreateServicesForTest();
+
             var order = CreateOrder(services, "3");
 
             var page = new CashierPage(services);
