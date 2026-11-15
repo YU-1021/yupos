@@ -1,8 +1,40 @@
 # 数据库结构
 
-> 结构版本：**v3**（`PRAGMA user_version`）
+> 结构版本：**v4**（`PRAGMA user_version`）
 > 基准快照：`dotnet/tests/fixtures/expected-schema.txt`
 > 定义位置：`dotnet/src/YuPos.Data/Sqlite/Migrations.cs`
+
+---
+
+## v4 迁移（2026-11-15）：金额与数量"不许为负"写进库
+
+**起因**：`total_cent` / `paid_cent` / `price_cent` / `amount_cent` / `qty` / `change_qty`
+这六列原来**一个约束都没有**。任何一处计算 bug、任何一次手工改库，负数金额都会一路进日报与对账 ——
+而这种错"看起来都能读，就是不对"，事后极难追。
+
+**做了什么**（重建三张表，SQLite 加不了 CHECK）：
+
+| 表 | 新约束 |
+|---|---|
+| `order` | `total_cent >= 0`、`paid_cent >= 0`；`pay_method` 的 CHECK 补上历史值 `WX_STATIC_MANUAL` |
+| `order_item` | `price_cent >= 0`、`qty >= 0`、`amount_cent >= 0`、`change_qty >= 0` |
+| `pay_transaction` | `amount_cent >= 0`；`method` 的 CHECK 补上 `WX_STATIC_MANUAL` |
+
+另外新增一个索引：`ix_item_dish ON order_item(dish_id)`。
+v2 摘掉 `dish` 外键之后，连 SQLite 自动建的那条索引也没了 ——
+"这道菜卖过多少"（`CountByDish`）每一次都在全表扫。
+
+**为什么补历史值而不是归一化**：`WX_STATIC_MANUAL`（顾客扫店内静态码 + 收银员人工确认）
+在域里明确标注"历史值，只用于读"。v3 的 CHECK 不许存它，于是**任何重建 `order` 表的迁移
+都会因为一行历史数据整条失败**（本迁移就是）。归一化成 `CASH` 会篡改历史账目的支付方式，那是对账依据。
+
+**安全性**：迁移前有在线一致备份；迁移期间外键关闭（`DROP TABLE "order"` 会触发
+`order_item` 的 CASCADE 清空明细，v3 踩过）；外键自检在每个迁移事务内、提交之前跑，
+违规就回滚，库停在 v3 仍能开张。
+
+**已知覆盖盲区**：结构基准快照读的是 `PRAGMA table_info`，**看不到 CHECK 约束**。
+所以"有人顺手改了 CHECK"这类改动不会让基线报红 —— 目前靠
+`MoneyGuardsMigrationTests` 的正负用例守着；把 `sqlite_master.sql` 纳入基线是后续工作。
 
 ---
 

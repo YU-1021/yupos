@@ -38,8 +38,8 @@ namespace YuPos.Data.Sqlite;
 /// </summary>
 internal static class Migrations
 {
-    /// <summary>最新结构版本（v1 基线 / v2 菜单解绑 / v3 配置搬文件）</summary>
-    public const int LatestVersion = 3;
+    /// <summary>最新结构版本（v1 基线 / v2 菜单解绑 / v3 配置搬文件 / v4 金额与数量约束）</summary>
+    public const int LatestVersion = 4;
 
     /// <summary>
     /// 全部迁移。
@@ -53,7 +53,8 @@ internal static class Migrations
     [
         new(1, "baseline", Baseline),
         new(2, "order_item 解绑 dish 外键", M002OrderItemDishFkRemoved),
-        new(3, "配置搬出数据库：重建 5 表去外键、删除 7 张配置表", M003ConfigOutOfDatabase)
+        new(3, "配置搬出数据库：重建 5 表去外键、删除 7 张配置表", M003ConfigOutOfDatabase),
+        new(4, "金额与数量非负 + dish_id 索引 + 历史支付方式", M004MoneyGuards)
     ];
 
     /// <summary>
@@ -366,6 +367,181 @@ internal static class Migrations
         DROP TABLE IF EXISTS operator;
         DROP TABLE IF EXISTS printer;
         DROP TABLE IF EXISTS setting;
+        """;
+
+    /// <summary>
+    /// v4：给金额与数量加"不许为负"的库级约束、补一条落库索引、认下历史支付方式。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么值得重建三张表</b>：`total_cent` / `paid_cent` / `price_cent` /
+    /// `amount_cent` / `qty` / `change_qty` 原来<b>一个约束都没有</b>。
+    /// 任何一处计算 bug、任何一次手工改库，都会把负数金额一路带进日报与对账，
+    /// 而这种错"看起来都能读，就是不对"，事后极难追。SQLite 加不了 CHECK，
+    /// 只能重建表 —— 趁订单还在千级做，成本最低。
+    /// </para>
+    /// <para>
+    /// <b>为什么补 `WX_STATIC_MANUAL` 而不是把它归一化成 `CASH`</b>：
+    /// 域里 <c>Order.cs</c> 明确标注它是"历史值，只用于读"，而 v3 的 CHECK 不许存 ——
+    /// 于是将来任何重建 <c>order</c> 表的迁移（本条就是）都会因为一行历史数据整条失败。
+    /// 归一化会<b>篡改历史账目的支付方式</b>，那是对账依据，不能动；所以补进 CHECK。
+    /// </para>
+    /// <para>
+    /// <b>为什么这次重建是安全的</b>：① 迁移前已有在线一致备份（见
+    /// <see cref="DatabaseMigrator.BackUpBeforeMigration"/>）；
+    /// ② 迁移期间外键是关的（<c>order_item → order</c> 是 ON DELETE CASCADE，
+    /// 不关就会被 <c>DROP TABLE "order"</c> 连坐清空 —— v3 踩过这个坑）；
+    /// ③ 外键自检在每个迁移事务内、<b>提交之前</b>跑，违规就回滚，库停在 v3 还能开张。
+    /// </para>
+    /// </remarks>
+    private const string M004MoneyGuards = """
+        PRAGMA defer_foreign_keys = ON;
+
+        -- ══════════ 1. "order"：应收/实收非负 + 历史支付方式 ══════════
+
+        CREATE TABLE "order_v4" (
+          id            INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_no      TEXT    NOT NULL UNIQUE,            -- 本地单号，同时作为微信 out_trade_no
+          table_no      TEXT,                               -- 桌名 / 牌号（空=打包带走）
+          people_count  INTEGER NOT NULL DEFAULT 0,
+          total_cent    INTEGER NOT NULL DEFAULT 0 CHECK (total_cent >= 0),   -- 应收（不许为负）
+          paid_cent     INTEGER NOT NULL DEFAULT 0 CHECK (paid_cent >= 0),    -- 实收（不许为负）
+          status        TEXT    NOT NULL DEFAULT 'PENDING'
+                                CHECK (status IN ('PENDING', 'PAID', 'MAKING', 'DONE', 'CANCELLED')),
+          -- WX_STATIC_MANUAL 是历史值（顾客扫店内静态码 + 收银员人工确认）：
+          -- 只用于读，但**必须允许存在于库里**，否则重建本表时会因为一行历史数据整条失败
+          pay_method    TEXT
+                                CHECK (pay_method IS NULL
+                                       OR pay_method IN ('CASH', 'WX_MICROPAY', 'WX_STATIC_MANUAL')),
+          operator_id   INTEGER,                            -- 开单人（快照，人已搬进 app-config.json）
+          confirmed_by  INTEGER,                            -- 收款/作废的经手人（审计用）
+          remark        TEXT,
+          created_at    TEXT    NOT NULL,                   -- 开台时间（小票上的"开台时间"）
+          paid_at       TEXT,                               -- 结单时间（小票上的"结单时间"）
+          done_at       TEXT,
+          cancelled_at  TEXT,
+          cancel_reason TEXT,
+          updated_at    TEXT
+        );
+
+        INSERT INTO "order_v4"
+            (id, order_no, table_no, people_count, total_cent, paid_cent, status, pay_method,
+             operator_id, confirmed_by, remark, created_at, paid_at, done_at, cancelled_at,
+             cancel_reason, updated_at)
+        SELECT
+             id, order_no, table_no, people_count, total_cent, paid_cent, status, pay_method,
+             operator_id, confirmed_by, remark, created_at, paid_at, done_at, cancelled_at,
+             cancel_reason, updated_at
+        FROM "order";
+
+        DROP TABLE "order";
+
+        ALTER TABLE "order_v4" RENAME TO "order";
+
+        CREATE INDEX IF NOT EXISTS ix_order_created ON "order"(created_at);
+        CREATE INDEX IF NOT EXISTS ix_order_status ON "order"(status);
+        CREATE INDEX IF NOT EXISTS ix_order_table ON "order"(table_no);
+        CREATE INDEX IF NOT EXISTS ix_order_created_status ON "order"(created_at, status);
+        CREATE INDEX IF NOT EXISTS ix_order_status_created ON "order"(status, created_at);
+
+        -- ══════════ 2. order_item：单价/数量/金额非负 + dish_id 索引 ══════════
+
+        CREATE TABLE order_item_v4 (
+          id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id           INTEGER NOT NULL REFERENCES "order"(id) ON DELETE CASCADE,
+          dish_id            INTEGER,                       -- 只是历史引用（菜单在 menu.json）
+          dish_name          TEXT    NOT NULL,              -- 快照
+          category_id        INTEGER,
+          category_name      TEXT,                          -- 快照
+          price_cent         INTEGER NOT NULL CHECK (price_cent >= 0),
+          qty                INTEGER NOT NULL DEFAULT 1 CHECK (qty >= 0),
+          amount_cent        INTEGER NOT NULL CHECK (amount_cent >= 0),
+          unit               TEXT    NOT NULL DEFAULT '份',
+          remark             TEXT,
+          print_kitchen      INTEGER NOT NULL DEFAULT 1 CHECK (print_kitchen IN (0, 1)),
+          kitchen_printer_id INTEGER,
+          printed_qty        INTEGER NOT NULL DEFAULT 0,
+          change_type        TEXT    NOT NULL DEFAULT 'NORMAL'
+                                     CHECK (change_type IN ('NORMAL', 'ADD', 'VOID')),
+          change_qty         INTEGER NOT NULL DEFAULT 0 CHECK (change_qty >= 0),
+          seq                INTEGER NOT NULL DEFAULT 0,
+          is_custom          INTEGER NOT NULL DEFAULT 0 CHECK (is_custom IN (0, 1)),
+          ref_item_id        INTEGER REFERENCES order_item(id),
+          change_printed     INTEGER NOT NULL DEFAULT 0 CHECK (change_printed IN (0, 1)),
+          changed_by         INTEGER,                       -- 经手人（快照，人已搬进 app-config.json）
+          changed_at         TEXT,
+          printed_ticket_id  INTEGER,
+          slip_printed       INTEGER NOT NULL DEFAULT 0 CHECK (slip_printed IN (0, 1)),
+          created_at         TEXT    NOT NULL
+        );
+
+        INSERT INTO order_item_v4
+            (id, order_id, dish_id, dish_name, category_id, category_name, price_cent,
+             qty, amount_cent, unit, remark, print_kitchen, kitchen_printer_id, printed_qty,
+             change_type, change_qty, seq, is_custom, ref_item_id, change_printed, changed_by,
+             changed_at, printed_ticket_id, slip_printed, created_at)
+        SELECT
+             id, order_id, dish_id, dish_name, category_id, category_name, price_cent,
+             qty, amount_cent, unit, remark, print_kitchen, kitchen_printer_id, printed_qty,
+             change_type, change_qty, seq, is_custom, ref_item_id, change_printed, changed_by,
+             changed_at, printed_ticket_id, slip_printed, created_at
+        FROM order_item;
+
+        DROP TABLE order_item;
+
+        ALTER TABLE order_item_v4 RENAME TO order_item;
+
+        CREATE INDEX IF NOT EXISTS ix_item_order ON order_item(order_id);
+        CREATE INDEX IF NOT EXISTS ix_item_change_type ON order_item(order_id, change_type);
+        CREATE INDEX IF NOT EXISTS ix_item_ref ON order_item(ref_item_id);
+
+        -- v2 摘掉 dish 外键后，连 SQLite 自动建的那条索引也没了：
+        -- "这道菜卖过多少"（CountByDish）每一次都在全表扫
+        CREATE INDEX IF NOT EXISTS ix_item_dish ON order_item(dish_id);
+
+        -- ══════════ 3. pay_transaction：金额非负 + 历史支付方式 ══════════
+
+        CREATE TABLE pay_transaction_v4 (
+          id             INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id       INTEGER NOT NULL REFERENCES "order"(id),
+          pay_no         TEXT    NOT NULL UNIQUE,
+          method         TEXT    NOT NULL
+                                 CHECK (method IN ('CASH', 'WX_MICROPAY', 'WX_STATIC_MANUAL')),
+          amount_cent    INTEGER NOT NULL CHECK (amount_cent >= 0),
+          status         TEXT    NOT NULL DEFAULT 'INIT'
+                                 CHECK (status IN ('INIT', 'WAITING', 'SUCCESS', 'FAIL', 'TIMEOUT', 'REVERSED')),
+          out_trade_no   TEXT,
+          transaction_id TEXT,
+          trade_type     TEXT,
+          code_url       TEXT,
+          trade_state    TEXT,
+          err_code       TEXT,
+          err_code_des   TEXT,
+          auth_code_tail TEXT,
+          operator_id    INTEGER,                           -- 快照
+          confirmed_by   INTEGER,                           -- 快照
+          created_at     TEXT    NOT NULL,
+          finished_at    TEXT,
+          updated_at     TEXT
+        );
+
+        INSERT INTO pay_transaction_v4
+            (id, order_id, pay_no, method, amount_cent, status, out_trade_no, transaction_id,
+             trade_type, code_url, trade_state, err_code, err_code_des, auth_code_tail,
+             operator_id, confirmed_by, created_at, finished_at, updated_at)
+        SELECT
+             id, order_id, pay_no, method, amount_cent, status, out_trade_no, transaction_id,
+             trade_type, code_url, trade_state, err_code, err_code_des, auth_code_tail,
+             operator_id, confirmed_by, created_at, finished_at, updated_at
+        FROM pay_transaction;
+
+        DROP TABLE pay_transaction;
+
+        ALTER TABLE pay_transaction_v4 RENAME TO pay_transaction;
+
+        CREATE INDEX IF NOT EXISTS ix_tx_order ON pay_transaction(order_id);
+        CREATE INDEX IF NOT EXISTS ix_tx_out_trade_no ON pay_transaction(out_trade_no);
+        CREATE INDEX IF NOT EXISTS ix_tx_status ON pay_transaction(status);
         """;
 
     /// <summary>

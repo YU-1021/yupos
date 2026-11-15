@@ -43,7 +43,8 @@ public class ConfigOutOfDatabaseTests : IDisposable
 
         DatabaseMigrator.Migrate(connection);
 
-        Assert.Equal(3, DatabaseMigrator.GetSchemaVersion(connection));
+        // 升到最新版本（v4 只加约束与索引，表数不变）
+        Assert.Equal(Migrations.LatestVersion, DatabaseMigrator.GetSchemaVersion(connection));
 
         // 只剩 7 张表
         Assert.Equal(7, CountSource(connection, "table"));

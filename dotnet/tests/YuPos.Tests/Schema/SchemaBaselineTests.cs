@@ -157,7 +157,9 @@ public class SchemaBaselineTests : IDisposable
         await using var connection = MigrateFresh();
 
         Assert.Equal(7, CountObjects(connection, "table"));
-        Assert.Equal(17, CountObjects(connection, "index"));
+
+        // 18 = v1~v3 的 17 条 + v4 的 ix_item_dish（dish_id 在 v2 摘掉外键后没了自动索引）
+        Assert.Equal(18, CountObjects(connection, "index"));
     }
 
     /// <summary>v3 之后配置表必须真的不在了（否则就是"两张嘴说同一件事"）。</summary>
