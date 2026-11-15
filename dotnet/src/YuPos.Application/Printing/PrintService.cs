@@ -590,7 +590,10 @@ public sealed class PrintService
             slips.Add(new KitchenSlip(kind, table, l.DishName, qty, l.Unit, l.Remark));
         }
 
-        var printer = _printers.Kitchen();
+        // **补打要投回原来那台机器**：工单里记了 PrinterId。
+        // 原来固定用"当前默认厨房机"，于是换过默认机（烧烤档 ↔ 热菜档）之后，
+        // 补打的纸会出现在另一个出口 —— 而那里可能没人看。
+        var printer = OriginalPrinter(ticket) ?? _printers.Kitchen();
         var cols = (int)(ticket.PaperCols ?? KitchenColumns(printer));
 
         var files = new List<string>();
@@ -658,6 +661,12 @@ public sealed class PrintService
 
         return new PrintOutcome(JobKitchen, verdict, message, [ticketId], files);
     }
+
+    /// <summary>工单当时记的打印机（停用了也照样能用来补打）；找不到返回 null</summary>
+    private Printer? OriginalPrinter(PrintTicket ticket) =>
+        ticket.PrinterId is { } id
+            ? _printers.All().FirstOrDefault(p => p.Id == id)
+            : null;
 
     /// <summary>
     /// 待补打的厨房工单（打失败、或已提交但没确认，还没补过的）。
@@ -763,19 +772,42 @@ public sealed class PrintService
     }
 
     /// <summary>
-    /// 工单号：<c>K</c> + yyyyMMdd + 当天 4 位序号。
+    /// 工单号：<c>K</c> + yyyyMMdd + 当天序号。
     /// </summary>
     /// <remarks>
-    /// 工单号只是给人回查用的，不是账目凭据；真正的凭据是单号 <c>order_no</c>。
+    /// <para>
+    /// 序号的来源是"当天已有号的最大值 + 1"，**不是"当天条数 + 1"**。
+    /// 用条数的后果：清理掉几条成功记录、或进程重启（工单是内存队列）之后，
+    /// 编号会退回去与已经打出去的工单重号 —— 而工单号正是人回查"这张纸打过没有"的依据。
+    /// </para>
+    /// <para>工单号只是给人回查用的，不是账目凭据；真正的凭据是单号 <c>order_no</c>。</para>
     /// </remarks>
     private string NextTicketNo()
     {
         var date = AppTime.ToCompactDate(_now());
         var prefix = $"K{date}";
-        var count = _repos.PrintTickets.All()
-            .Count(t => t.TicketNo.StartsWith(prefix, StringComparison.Ordinal));
 
-        return $"{prefix}{(count + 1).ToString("D4", System.Globalization.CultureInfo.InvariantCulture)}";
+        var max = 0;
+
+        foreach (var ticket in _repos.PrintTickets.All())
+        {
+            if (!ticket.TicketNo.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (int.TryParse(
+                    ticket.TicketNo[prefix.Length..],
+                    System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var seq) &&
+                seq > max)
+            {
+                max = seq;
+            }
+        }
+
+        return $"{prefix}{(max + 1).ToString("D4", System.Globalization.CultureInfo.InvariantCulture)}";
     }
 
     /// <summary>

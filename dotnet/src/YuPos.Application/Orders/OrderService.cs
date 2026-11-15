@@ -269,6 +269,9 @@ public sealed class OrderService
                 OrderId = orderId,
                 DishId = line.DishId,
                 DishName = line.DishName,
+                // **分类 id 必须带上**：出单时按"分类 → 出品口"找机器，只存分类名的话
+                // 加菜单会全部落到默认厨房机（烧烤单打进热菜口，厨师看不到那张纸）。
+                CategoryId = line.Dish?.CategoryId,
                 CategoryName = line.CategoryName,
                 PriceCent = line.PriceCent,
                 // 加菜行的 qty 与 amount 留 0：有效数量只看 change_qty，
@@ -327,6 +330,8 @@ public sealed class OrderService
             OrderId = orderId,
             DishId = line.Item.DishId,
             DishName = line.DishName,
+            // 退菜行继承原行的分类：退菜单同样要进对的出品口
+            CategoryId = line.Item.CategoryId,
             CategoryName = line.CategoryName,
             PriceCent = line.PriceCent,
             Qty = 0,

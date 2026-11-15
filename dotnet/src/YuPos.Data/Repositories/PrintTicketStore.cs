@@ -44,15 +44,28 @@ public sealed class PrintTicketStore
 
             _items.Add(entity);
 
-            // 超上限：丢最旧的（列表按插入顺序，头部就是最旧的）
+            // 超上限时淘汰最旧的 —— **但绝不淘汰还没了结的**（待打印/失败/未确认）。
+            // 那些是"少了哪张纸"的唯一凭据，被成功记录挤掉就等于把它悄悄扔了。
             while (_items.Count > Capacity)
             {
-                _items.RemoveAt(0);
+                var victim = _items.FindIndex(IsSettled);
+
+                if (victim < 0)
+                {
+                    // 全都是待办：宁可超一点也不能丢待办
+                    break;
+                }
+
+                _items.RemoveAt(victim);
             }
 
             return entity.Id;
         }
     }
+
+    /// <summary>这张单是不是"已经了结、可以清掉"的（成功或人工标记不再打）</summary>
+    private static bool IsSettled(PrintTicket ticket) =>
+        ticket.Status is TicketStatus.Success or TicketStatus.Voided;
 
     /// <summary>按 id 取；不存在返回 null。</summary>
     public PrintTicket? GetByKey(object key)
