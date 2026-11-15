@@ -31,13 +31,14 @@ public static class PayNumbers
     private const int MaxAttempts = 8;
 
     /// <summary>生成一个当天内不重复的流水号</summary>
-    /// <param name="bizDate">营业日</param>
+    /// <param name="bizDate">营业日（切点之前的凌晨算前一天，见 <see cref="BizCalendar"/>）</param>
     /// <param name="exists">检查某流水号是否已存在（由调用方给出，便于走仓储）</param>
-    public static string Next(DateTime bizDate, Func<string, bool> exists)
+    /// <param name="cutHour">营业日切点小时；0~23 之外回落默认值</param>
+    public static string Next(DateTime bizDate, Func<string, bool> exists, int cutHour = BizCalendar.DefaultCutHour)
     {
         ArgumentNullException.ThrowIfNull(exists);
 
-        var prefix = $"P{AppTime.ToCompactDate(bizDate)}";
+        var prefix = $"P{BizCalendar.ToCompactDate(bizDate, cutHour)}";
 
         for (var attempt = 0; attempt < MaxAttempts; attempt++)
         {

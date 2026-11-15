@@ -77,7 +77,8 @@ public sealed class AppServices : IDisposable
 
         Session = new SessionService(Config, settings);
         SettingsAdmin = new SettingsService(Repositories, Config);
-        Orders = new OrderService(Repositories);
+        // 营业日切点走委托：设置改了立刻生效，不用重启
+        Orders = new OrderService(Repositories, bizDayCutHour: () => Settings.App.BizDayCutHour);
 
         // 对账与告警：先建它们，再把告警中心接成打印/收款的关键步骤上报口。
         // 顺序在这里很重要 —— 上报口必须在服务构造时就位，否则第一批失败没人知道。

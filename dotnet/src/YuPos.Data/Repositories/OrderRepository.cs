@@ -111,6 +111,20 @@ public sealed class OrderRepository : SqliteRepository<Order>
                 ("$table", tableNo),
                 ("$limit", limit));
 
+    /// <summary>
+    /// 补上时间部分：<b>已经是完整时间戳的原样放过</b>。
+    /// </summary>
+    /// <remarks>
+    /// 营业日区间是 <c>[当天 05:00, 次日 04:59:59]</c>（见 <c>BizCalendar</c>），
+    /// 调用方会把完整时间戳传进来。无脑再拼一个 " 00:00:00" 会得到
+    /// <c>"2026-10-01 05:00:00 00:00:00"</c>，一条都查不到 —— 而界面显示"这天没有单"，
+    /// 收银员会以为账丢了。
+    /// </remarks>
+    private static string WithTime(string dateOrTimestamp, string timeOfDay) =>
+        dateOrTimestamp.Contains(' ', StringComparison.Ordinal)
+            ? dateOrTimestamp
+            : $"{dateOrTimestamp} {timeOfDay}";
+
     /// <summary>按单号取订单（单号唯一，且同时是微信 out_trade_no）</summary>
     public Order? GetByOrderNo(string orderNo)
     {
@@ -138,13 +152,13 @@ public sealed class OrderRepository : SqliteRepository<Order>
         if (!string.IsNullOrWhiteSpace(dateFrom))
         {
             clauses.Add("created_at >= $from");
-            parameters.Add(("$from", $"{dateFrom} 00:00:00"));
+            parameters.Add(("$from", WithTime(dateFrom, "00:00:00")));
         }
 
         if (!string.IsNullOrWhiteSpace(dateTo))
         {
             clauses.Add("created_at <= $to");
-            parameters.Add(("$to", $"{dateTo} 23:59:59"));
+            parameters.Add(("$to", WithTime(dateTo, "23:59:59")));
         }
 
         if (!string.IsNullOrWhiteSpace(status) &&

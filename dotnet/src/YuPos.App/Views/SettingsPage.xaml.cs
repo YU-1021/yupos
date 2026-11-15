@@ -51,6 +51,8 @@ public partial class SettingsPage : UserControl
         ShopPhoneBox.Text = _config.App.ShopPhone;
         MachineNoBox.Text = _config.App.MachineNo;
         OrderNoPrefixBox.Text = _config.App.OrderNoPrefix;
+        CutHourBox.Text = _config.App.BizDayCutHour.ToString(
+            System.Globalization.CultureInfo.InvariantCulture);
         OutputDirBox.Text = _config.App.OutputDir;
 
         // 模式：配置里是空的（未指定）时按"是否在模拟"来显示，避免默认就进生产
@@ -205,6 +207,15 @@ public partial class SettingsPage : UserControl
                 : OrderNoPrefixBox.Text.Trim();
             _config.App.OutputDir = OutputDirBox.Text.Trim();
             _config.App.Mode = ProdRadio.IsChecked == true ? AppMode.Prod : AppMode.Dev;
+
+            // 营业日切点：必须是 0~23 的整数，越界当场说清楚而不是默默回落
+            if (!int.TryParse(CutHourBox.Text.Trim(), out var cutHour) || cutHour is < 0 or > 23)
+            {
+                throw new DomainValidationException(
+                    "营业日切点要填 0~23 的整数（大排档一般填 5：凌晨 5 点前算前一天）");
+            }
+
+            _config.App.BizDayCutHour = cutHour;
 
             // 留空就用默认值（模板里也有一道兜底，两处一致）
             _config.Receipt.Title = string.IsNullOrWhiteSpace(ReceiptTitleBox.Text)

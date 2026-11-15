@@ -37,6 +37,16 @@ public sealed class AppSettings
 
         public string MachineNo { get; set; } = "01";
 
+        /// <summary>
+        /// 营业日切点（小时）：这个点**之前**的单算前一天。
+        /// </summary>
+        /// <remarks>
+        /// 默认 5 点：大排档的夜宵做到一两点，按自然日分会把 01:30 那桌算进"第二天"，
+        /// 凌晨结账看到的营业额只有一桌；单号也会在 0 点突然从 0001 重来。
+        /// 见 <see cref="BizCalendar"/>。改这里不用改代码。
+        /// </remarks>
+        public int BizDayCutHour { get; set; } = BizCalendar.DefaultCutHour;
+
         /// <summary>单号前缀，实际单号 = 前缀 + yyyyMMdd + 4 位流水</summary>
         public string OrderNoPrefix { get; set; } = "Y";
 

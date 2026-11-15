@@ -59,7 +59,8 @@ public class OrderQueryTests : IDisposable
     [Fact]
     public void 区间首尾两端都包含()
     {
-        var first = Open(new DateTime(2026, 10, 1, 0, 0, 1));
+        // 营业日从 05:00 开始（见 BizCalendar）：首端要用 05:00 而不是 00:00
+        var first = Open(new DateTime(2026, 10, 1, 5, 0, 0));
         var middle = Open(new DateTime(2026, 10, 15, 12, 0, 0));
         var last = Open(new DateTime(2026, 10, 31, 23, 59, 59));
 
@@ -69,6 +70,47 @@ public class OrderQueryTests : IDisposable
         Assert.Contains(result.Rows, o => o.Id == first.Id);
         Assert.Contains(result.Rows, o => o.Id == middle.Id);
         Assert.Contains(result.Rows, o => o.Id == last.Id);
+    }
+
+    /// <summary>
+    /// **凌晨 5 点前的单算前一天**（营业日口径）。
+    /// </summary>
+    /// <remarks>
+    /// 大排档的夜宵做到一两点。按自然日分，01:30 那一桌会被算进"第二天"——
+    /// 凌晨结账时看到的营业额只有那一桌；单号也会在 0 点突然从 0001 重来。
+    /// 反向验证点：把 <c>OrderService.Query</c> 的区间改回按 "yyyy-MM-dd" 拼，
+    /// 下面"凌晨单在 09-30 里查得到"这条必红。
+    /// </remarks>
+    [Fact]
+    public void 凌晨五点的单算前一天()
+    {
+        var night = Open(new DateTime(2026, 10, 1, 1, 30, 0));   // 10-01 凌晨 1:30
+        var morning = Open(new DateTime(2026, 10, 1, 5, 0, 0));  // 10-01 早 5:00
+
+        // 10-01 凌晨那单属于 09-30 这个营业日
+        var prev = _db.Orders.Query(new OrderQuery(new DateOnly(2026, 9, 30), new DateOnly(2026, 9, 30)));
+        Assert.Contains(prev.Rows, o => o.Id == night.Id);
+        Assert.DoesNotContain(prev.Rows, o => o.Id == morning.Id);
+
+        // 10-01 这个营业日从 05:00 起，只有 morning
+        var today = _db.Orders.Query(new OrderQuery(new DateOnly(2026, 10, 1), new DateOnly(2026, 10, 1)));
+        Assert.Contains(today.Rows, o => o.Id == morning.Id);
+        Assert.DoesNotContain(today.Rows, o => o.Id == night.Id);
+    }
+
+    /// <summary>单号里的日期也用营业日：凌晨开的单跟"当天晚饭那批"同一日期段。</summary>
+    [Fact]
+    public void 凌晨开的单号用前一天的日期()
+    {
+        _db.Now = new DateTime(2026, 10, 1, 1, 30, 0);
+
+        var cart = _db.CartWithStandardDish();
+        cart.SetTable("6");
+        cart.SetPeopleCount(2);
+
+        var order = _db.Orders.CreateOrder(cart, _db.OperatorId);
+
+        Assert.Contains("20260930", order.OrderNo, StringComparison.Ordinal);
     }
 
     [Fact]

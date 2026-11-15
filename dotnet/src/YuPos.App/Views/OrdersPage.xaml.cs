@@ -6,6 +6,7 @@ using YuPos.Application.Orders;
 using YuPos.Domain.Orders;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
+using YuPos.Domain.Runtime;
 
 namespace YuPos.App.Views;
 
@@ -44,7 +45,7 @@ public partial class OrdersPage : UserControl
         StatusBox.ItemsSource = StatusOptions;
         StatusBox.SelectedIndex = 0;
 
-        SetRange(DateOnly.FromDateTime(DateTime.Today), DateOnly.FromDateTime(DateTime.Today));
+        SetRange(BizDay(), BizDay());
         Reload();
     }
 
@@ -58,6 +59,18 @@ public partial class OrdersPage : UserControl
     ];
 
     // ─────────────────────── 查询 ───────────────────────
+
+    /// <summary>
+    /// 当前营业日（凌晨切点之前算前一天）。
+    /// </summary>
+    /// <remarks>
+    /// 用营业日而不是自然日：凌晨 1 点查"今天"时，看到的应该是还没打烊的这一场，
+    /// 而不是"新的一天只有一桌"。
+    /// </remarks>
+    private DateOnly BizDay() =>
+        DateOnly.FromDateTime(BizCalendar.BizDayStart(
+            DateTime.Now,
+            _services.Settings.App.BizDayCutHour));
 
     private OrderQuery BuildQuery() => new(
         DateOnly.FromDateTime(FromPicker.SelectedDate ?? DateTime.Today),
@@ -132,7 +145,7 @@ public partial class OrdersPage : UserControl
 
     private void OnReset(object sender, RoutedEventArgs e)
     {
-        SetRange(DateOnly.FromDateTime(DateTime.Today), DateOnly.FromDateTime(DateTime.Today));
+        SetRange(BizDay(), BizDay());
         StatusBox.SelectedIndex = 0;
         KeywordBox.Text = string.Empty;
         OnSearch(sender, e);
@@ -144,7 +157,7 @@ public partial class OrdersPage : UserControl
     /// </summary>
     private void OnToday(object sender, RoutedEventArgs e)
     {
-        var today = DateOnly.FromDateTime(DateTime.Today);
+        var today = BizDay();
 
         var (from, to) = ((sender as Button)?.Tag as string) switch
         {

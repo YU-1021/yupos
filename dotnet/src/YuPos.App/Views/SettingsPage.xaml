@@ -37,6 +37,19 @@
                         <TextBlock Margin="0,8,0,4" Text="单号前缀" />
                         <TextBox x:Name="OrderNoPrefixBox" Width="100" HorizontalAlignment="Left" />
 
+                        <TextBlock Margin="0,8,0,4" Text="营业日切点（几点算新的一天，0~23）" />
+                        <StackPanel Orientation="Horizontal">
+                            <TextBox
+                                x:Name="CutHourBox"
+                                Width="60"
+                                ToolTip="大排档一般填 5：凌晨 5 点之前开的单算前一天，单号和日报都按这个分" />
+                            <TextBlock
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource Muted}"
+                                Text="点之前算前一天（默认 5）" />
+                        </StackPanel>
+
                         <Separator Margin="0,16,0,8" />
 
                         <TextBlock Style="{StaticResource SectionTitle}" Text="运行模式" />

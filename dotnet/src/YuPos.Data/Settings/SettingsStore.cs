@@ -87,6 +87,11 @@ public static class SettingsStore
         settings.App.Mode = String(app, "mode", settings.App.Mode);
         settings.App.OutputDir = String(app, "outputDir", settings.App.OutputDir);
 
+        // 营业日切点：越界值在读取处就收敛（0~23 之外回落默认），
+        // 不然一个手抖写成的 25 会让"凌晨的单算哪天"变成另一套口径
+        settings.App.BizDayCutHour = BizCalendar.NormalizeCutHour(
+            Int(app, "bizDayCutHour", settings.App.BizDayCutHour));
+
         // **登录口令哈希必须读回来**。原来读写两端都漏了这个键，
         // 于是"设了口令 → 重启 → HasPassword 为 false → 免口令放行"，
         // 入口保护整体归零，而设置页还回"已设置口令：下次启动需要输入口令"。
@@ -258,6 +263,7 @@ public static class SettingsStore
         app["orderNoPrefix"] = settings.App.OrderNoPrefix;
         app["mode"] = settings.App.Mode;
         app["outputDir"] = settings.App.OutputDir;
+        app["bizDayCutHour"] = settings.App.BizDayCutHour;
         app["loginPasswordHash"] = settings.App.LoginPasswordHash;
 
         var receipt = Ensure(root, "receipt");

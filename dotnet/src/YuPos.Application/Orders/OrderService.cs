@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 using YuPos.Data.Repositories;
 using YuPos.Domain;
@@ -51,11 +50,20 @@ public sealed class OrderService
     private readonly SqliteConnection _connection;
     private readonly Func<DateTime> _now;
 
-    public OrderService(Repositories repositories, Func<DateTime>? now = null)
+    private readonly Func<int> _cutHour;
+
+    public OrderService(
+        Repositories repositories,
+        Func<DateTime>? now = null,
+        Func<int>? bizDayCutHour = null)
     {
         _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
         _connection = repositories.Connection;
         _now = now ?? (() => AppTime.Now);
+
+        // **用委托而不是 int 快照**：切点是设置项，改了之后要立刻生效，
+        // 不能让"开机时读到的值"决定这一天的单号与汇总
+        _cutHour = bizDayCutHour ?? (() => BizCalendar.DefaultCutHour);
     }
 
     // ─────────────────────────── 开单 ───────────────────────────
@@ -116,7 +124,9 @@ public sealed class OrderService
     /// </remarks>
     private string NextOrderNo(string prefix, DateTime now)
     {
-        var bizDate = AppTime.ToBizDate(now);
+        var cutHour = CutHour;
+
+        var bizDate = BizCalendar.ToBizDate(now, cutHour);
         var existing = _repos.OrderSeqs.GetByKey(bizDate);
         var next = (existing?.Seq ?? 0) + 1;
 
@@ -130,8 +140,13 @@ public sealed class OrderService
             _repos.OrderSeqs.Update(row, bizDate);
         }
 
-        return OrderNumber.Build(AppTime.ToCompactDate(now), (int)next, prefix);
+        // 单号里的日期也是营业日：凌晨 1 点开的单跟"当天晚饭那批"同一个日期段，
+        // 否则同一个营业日的单号会出现两种日期前缀
+        return OrderNumber.Build(BizCalendar.ToCompactDate(now, cutHour), (int)next, prefix);
     }
+
+    /// <summary>营业日切点（凌晨几点算前一天），来自设置</summary>
+    private int CutHour => BizCalendar.NormalizeCutHour(_cutHour());
 
     // ─────────────────────────── 查询 ───────────────────────────
 
@@ -188,8 +203,12 @@ public sealed class OrderService
         var fromDate = query.From <= query.To ? query.From : query.To;
         var toDate = query.From <= query.To ? query.To : query.From;
 
-        var from = fromDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var to = toDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        // **营业日区间**：一个营业日 = [当天 05:00, 次日 04:59:59]。
+        // 直接按 "yyyy-MM-dd" 拼会把凌晨那几单漏掉（它们属于前一天），
+        // 于是"查昨天"查不到凌晨 1 点那一桌 —— 收银员会以为账丢了。
+        var (from, _) = BizCalendar.QueryRangeText(fromDate.ToDateTime(TimeOnly.MinValue), CutHour);
+        var (_, to) = BizCalendar.QueryRangeText(toDate.ToDateTime(TimeOnly.MinValue), CutHour);
+
         var status = NormalizeStatus(query.Status);
 
         var totals = _repos.Orders.Totals(from, to, status, query.Keyword);
@@ -592,8 +611,7 @@ public sealed class OrderService
     /// 收款要在**调微信之前**先把"意图"落到 <c>pay_transaction</c>（状态 WAITING），
     /// 所以流水号得先要到手 —— 那条意图行就是断电后唯一能救人的线索。
     /// </remarks>
-    public string NextPayNo() => PayNumbers.Next(_now(), candidate => PayNoExists(candidate));
-
+    public string NextPayNo() => PayNumbers.Next(_now(), candidate => PayNoExists(candidate), CutHour);
     /// <summary>
     /// 微信付款码收款**已确认收到钱**之后结账。
     /// </summary>
