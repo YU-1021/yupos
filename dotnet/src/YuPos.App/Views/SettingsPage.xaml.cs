@@ -70,7 +70,10 @@ public partial class SettingsPage : UserControl
         WxEnabledCheck.IsChecked = _config.Pay.WxPay.Enabled;
         WxMchIdBox.Text = _config.Pay.WxPay.MchId;
         WxAppIdBox.Text = _config.Pay.WxPay.AppId;
-        WxApiKeyBox.Password = _config.Pay.WxPay.ApiKey;
+        // **不回填完整密钥**：密钥一旦显示在界面上，就可能被截图、被路过的人看见；
+        // 这里只给"配置过没有 + 尾号"，要改就整条重输（留空表示不改）
+        WxApiKeyBox.Password = string.Empty;
+        WxApiKeyBox.ToolTip = DescribeApiKeyState(_config.Pay.WxPay.ApiKey);
         WxSignTypeBox.Text = _config.Pay.WxPay.SignType;
         WxCertFileBox.Text = _config.Pay.WxPay.CertFile;
         WxKeyFileBox.Text = _config.Pay.WxPay.KeyFile;
@@ -218,7 +221,12 @@ public partial class SettingsPage : UserControl
             _config.Pay.WxPay.Enabled = WxEnabledCheck.IsChecked == true;
             _config.Pay.WxPay.MchId = WxMchIdBox.Text.Trim();
             _config.Pay.WxPay.AppId = WxAppIdBox.Text.Trim();
-            _config.Pay.WxPay.ApiKey = WxApiKeyBox.Password;
+
+            // 留空 = 不改原有密钥（界面上本来也不回填，避免"看起来是空的其实有"）
+            if (!string.IsNullOrWhiteSpace(WxApiKeyBox.Password))
+            {
+                _config.Pay.WxPay.ApiKey = WxApiKeyBox.Password;
+            }
             _config.Pay.WxPay.SignType = WxSignTypeBox.Text;
             _config.Pay.WxPay.CertFile = WxCertFileBox.Text.Trim();
             _config.Pay.WxPay.KeyFile = WxKeyFileBox.Text.Trim();
@@ -290,6 +298,25 @@ public partial class SettingsPage : UserControl
         {
             ShowPasswordMessage(ex.Message, isError: true);
         }
+    }
+
+    /// <summary>
+    /// 微信支付密钥当前状态的说明（不回显明文）。
+    /// </summary>
+    /// <remarks>
+    /// 密钥一旦显示在界面上就可能被截图、被路过的人看见。
+    /// 这里只给"配置过没有 + 尾号 4 位"，要改就整条重输。
+    /// </remarks>
+    private static string DescribeApiKeyState(string? apiKey)
+    {
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            return "还没配密钥。填入后保存即可；保存后这里只显示尾号。";
+        }
+
+        var tail = apiKey.Length <= 4 ? apiKey : apiKey[^4..];
+
+        return $"已配置（尾号 {tail}）。留空保存 = 不改；要换就在框里输入新的整条密钥。";
     }
 
     private void ShowPasswordMessage(string message, bool isError)

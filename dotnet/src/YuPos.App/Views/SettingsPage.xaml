@@ -167,8 +167,10 @@
                         <TextBlock Margin="0,8,0,4" Text="公众号 / 小程序 AppId" />
                         <TextBox x:Name="WxAppIdBox" />
 
-                        <TextBlock Margin="0,8,0,4" Text="API 密钥" />
-                        <PasswordBox x:Name="WxApiKeyBox" />
+                        <TextBlock Margin="0,8,0,4" Text="API 密钥（保存后只显示尾号；留空 = 不改）" />
+                        <PasswordBox
+                            x:Name="WxApiKeyBox"
+                            ToolTip="已配置时会显示尾号；这里永远不回填完整密钥" />
 
                         <TextBlock Margin="0,8,0,4" Text="签名方式" />
                         <ComboBox x:Name="WxSignTypeBox" Width="220" HorizontalAlignment="Left" />
