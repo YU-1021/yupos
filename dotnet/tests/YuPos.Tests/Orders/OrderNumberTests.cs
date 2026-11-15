@@ -103,7 +103,10 @@ public class TableNumberTests
     [InlineData(" 12 ", "12")]
     [InlineData("0001", "0001")]
     [InlineData("9999", "9999")]
-    public void 合法桌号规范化后保留原数字串(string input, string expected)
+    [InlineData("A3", "A3")]
+    [InlineData("包间1", "包间1")]
+    [InlineData("外摆01", "外摆01")]
+    public void 合法桌号规范化后保留原串(string input, string expected)
     {
         Assert.Equal(expected, TableNumber.Normalize(input));
     }
@@ -118,16 +121,26 @@ public class TableNumberTests
     }
 
     [Theory]
-    [InlineData("A1")]      // 含字母
-    [InlineData("1A")]
-    [InlineData("12-3")]    // 含符号
-    [InlineData("12345")]   // 超过 4 位
-    [InlineData("一楼")]     // 中文
-    [InlineData("1.5")]
+    [InlineData("12 3")]        // 中间有空格
+    [InlineData("包间 1")]       // 中文也要拦（按桌统计会把它们当两张桌）
+    [InlineData("123456789")]   // 超过 8 个字
     public void 非法桌号被拒绝(string input)
     {
         var ex = Assert.Throws<DomainValidationException>(() => TableNumber.Normalize(input));
-        Assert.Contains("桌号只能是", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("桌号", ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// 2026-11-15 放宽：桌台管理页允许把桌叫「包间1」，程序默认数据里就有「包间1」~「包间4」。
+    /// 原来"只允许纯数字"的规则让那四个桌一点就报错 —— 错的是规则，不是桌名。
+    /// </remarks>
+    [Theory]
+    [InlineData("A1")]
+    [InlineData("一楼")]
+    [InlineData("包间4")]
+    public void 文本桌号是合法的(string input)
+    {
+        Assert.Equal(input, TableNumber.Normalize(input));
     }
 
     [Fact]
@@ -155,6 +168,7 @@ public class TableNumberTests
     public void 展示文案区分桌号与打包()
     {
         Assert.Equal("6 号桌", TableNumber.Display("6"));
+        Assert.Equal("包间1", TableNumber.Display("包间1"));
         Assert.Equal("打包带走", TableNumber.Display(null));
         Assert.Equal("打包带走", TableNumber.Display("  "));
     }

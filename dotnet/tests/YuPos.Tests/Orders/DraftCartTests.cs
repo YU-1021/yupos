@@ -286,7 +286,19 @@ public class DraftCartTests
     {
         var cart = new DraftCart();
 
-        Assert.Throws<DomainValidationException>(() => cart.SetTable("一楼"));
+        // 中间带空格的桌号在筛选、小票对齐、按桌统计里都是麻烦
+        Assert.Throws<DomainValidationException>(() => cart.SetTable("包间 1"));
+    }
+
+    [Fact]
+    public void 文本桌号也能开台()
+    {
+        // 「包间1」是程序默认数据里的桌名，必须能开台（2026-11-15 修）
+        var cart = new DraftCart();
+        cart.SetTable("包间1");
+
+        Assert.Equal("包间1", cart.TableNo);
+        Assert.Equal("包间1", TableNumber.Display(cart.TableNo));
     }
 
     [Fact]
