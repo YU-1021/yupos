@@ -38,8 +38,8 @@ namespace YuPos.Data.Sqlite;
 /// </summary>
 internal static class Migrations
 {
-    /// <summary>最新结构版本（v1 = 合并后的干净基线）</summary>
-    public const int LatestVersion = 1;
+    /// <summary>最新结构版本（v1 = 合并后的干净基线，v2 = order_item 解绑 dish 外键）</summary>
+    public const int LatestVersion = 2;
 
     /// <summary>
     /// 全部迁移。
@@ -51,59 +51,84 @@ internal static class Migrations
     /// </remarks>
     public static readonly IReadOnlyList<Migration> All =
     [
-        new(1, "baseline", Baseline)
+        new(1, "baseline", Baseline),
+        new(2, "order_item 解绑 dish 外键", M002OrderItemDishFkRemoved)
     ];
 
     /// <summary>
-    /// v2：放宽 <c>print_ticket.status</c> 的 CHECK，加入 <c>VOIDED</c>。
+    /// v2：<c>order_item.dish_id</c> 去掉指向 <c>dish(id)</c> 的外键。
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>为什么必须改结构</b>：v1 给 status 加了 <c>CHECK (status IN ('PENDING','SUCCESS','FAIL'))</c>，
-    /// 打印队列要表达"这张我不打了"就只能新加一个状态；不改 CHECK 会直接报
-    /// <c>CHECK constraint failed</c>（已经实测撞到）。
+    /// <b>为什么必须解</b>：菜单已经搬到 <c>menu.json</c>（用户定稿：数据库只放订单）。
+    /// 店主在文件里手写一道新菜后，那行的 id 在 <c>dish</c> 表里并不存在 ——
+    /// 带着外键，这道菜<b>一点就报</b> <c>FOREIGN KEY constraint failed</c>，
+    /// 而菜单文件本身是合法的。所以 <c>dish_id</c> 从"外键引用"降级为
+    /// "历史引用"：值还留着（能查"这道菜卖过多少"），但不再参与完整性约束。
     /// </para>
     /// <para>
-    /// <b>SQLite 改不了已存在的 CHECK</b>，只能重建表：建新表 → 拷数据 → 删旧表 → 改名 → 重建索引。
-    /// 迁移在事务里跑，中途失败会整体退回，不会留下半个库。
-    /// 已确认<b>没有任何表引用 print_ticket</b>，所以 DROP 是安全的。
+    /// <b>为什么用表重建</b>：SQLite 删不掉已存在的外键。
+    /// 建新表 → 拷数据 → 删旧表 → 改名 → 重建索引，与 v1 时代修 <c>print_ticket</c> 同一套做法。
+    /// </para>
+    /// <para>
+    /// <b>为什么开头是 <c>defer_foreign_keys</c></b>：迁移在事务里跑，
+    /// 而 <c>PRAGMA foreign_keys</c> 在事务内不生效；<c>defer_foreign_keys</c>
+    /// 才是事务内可用的开关，它把外键校验推到 COMMIT。
+    /// <c>order_item</c> 只被子查询与自引用（<c>ref_item_id</c>）指着，
+    /// 迁移完的结构一致，COMMIT 时校验自然通过（有用例专门验证这一点）。
     /// </para>
     /// </remarks>
-    private const string M002TicketStatusVoided = """
-        CREATE TABLE print_ticket_v2 (
-            id           INTEGER PRIMARY KEY AUTOINCREMENT,
-            order_id     INTEGER NOT NULL REFERENCES "order"(id),
-            ticket_no    TEXT    NOT NULL UNIQUE,
-            ticket_type  TEXT    NOT NULL CHECK (ticket_type IN ('NORMAL', 'ADD', 'VOID')),
-            printer_id   INTEGER REFERENCES printer(id),
-            printer_name TEXT,
-            paper_cols   INTEGER,
-            item_count   INTEGER NOT NULL DEFAULT 0,
-            items_json   TEXT    NOT NULL DEFAULT '[]',
-            content      TEXT,
-            print_mode   TEXT    NOT NULL DEFAULT 'AUTO'
-                                 CHECK (print_mode IN ('AUTO', 'MANUAL', 'REPRINT')),
-            status       TEXT    NOT NULL DEFAULT 'PENDING'
-                                 CHECK (status IN ('PENDING', 'SUCCESS', 'FAIL', 'VOIDED')),
-            err_msg      TEXT,
-            operator_id  INTEGER REFERENCES operator(id),
-            created_at   TEXT    NOT NULL
-          );
+    private const string M002OrderItemDishFkRemoved = """
+        PRAGMA defer_foreign_keys = ON;
 
-        INSERT INTO print_ticket_v2
-            (id, order_id, ticket_no, ticket_type, printer_id, printer_name, paper_cols,
-             item_count, items_json, content, print_mode, status, err_msg, operator_id, created_at)
+        CREATE TABLE order_item_v2 (
+          id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id           INTEGER NOT NULL REFERENCES "order"(id) ON DELETE CASCADE,
+          dish_id            INTEGER,                       -- 只是历史引用，不再外键约束（菜单在 menu.json）
+          dish_name          TEXT    NOT NULL,              -- 快照
+          category_id        INTEGER,
+          category_name      TEXT,                          -- 快照
+          price_cent         INTEGER NOT NULL,
+          qty                INTEGER NOT NULL DEFAULT 1,     -- 原始行份数；加菜/退菜行为 0
+          amount_cent        INTEGER NOT NULL,
+          unit               TEXT    NOT NULL DEFAULT '份',  -- 下单时的单位快照（斤/份）
+          remark             TEXT,                          -- 菜品备注（少辣 / 免葱）
+          print_kitchen      INTEGER NOT NULL DEFAULT 1 CHECK (print_kitchen IN (0, 1)),
+          kitchen_printer_id INTEGER,
+          printed_qty        INTEGER NOT NULL DEFAULT 0,     -- 已派发份数（含失败也记，避免重复轰炸厨房）
+          change_type        TEXT    NOT NULL DEFAULT 'NORMAL'
+                                     CHECK (change_type IN ('NORMAL', 'ADD', 'VOID')),
+          change_qty         INTEGER NOT NULL DEFAULT 0,     -- ADD=本次加几份；VOID=本次退几份
+          seq                INTEGER NOT NULL DEFAULT 0,     -- 展示顺序：临时菜品用负数置顶
+          is_custom          INTEGER NOT NULL DEFAULT 0 CHECK (is_custom IN (0, 1)),
+          ref_item_id        INTEGER REFERENCES order_item(id), -- 退菜行指向被退的那一行
+          change_printed     INTEGER NOT NULL DEFAULT 0 CHECK (change_printed IN (0, 1)),
+          changed_by         INTEGER REFERENCES operator(id),
+          changed_at         TEXT,
+          printed_ticket_id  INTEGER,                        -- 归属的厨房工单
+          slip_printed       INTEGER NOT NULL DEFAULT 0 CHECK (slip_printed IN (0, 1)),
+          created_at         TEXT    NOT NULL
+        );
+
+        INSERT INTO order_item_v2
+            (id, order_id, dish_id, dish_name, category_id, category_name, price_cent,
+             qty, amount_cent, unit, remark, print_kitchen, kitchen_printer_id, printed_qty,
+             change_type, change_qty, seq, is_custom, ref_item_id, change_printed, changed_by,
+             changed_at, printed_ticket_id, slip_printed, created_at)
         SELECT
-             id, order_id, ticket_no, ticket_type, printer_id, printer_name, paper_cols,
-             item_count, items_json, content, print_mode, status, err_msg, operator_id, created_at
-        FROM print_ticket;
+             id, order_id, dish_id, dish_name, category_id, category_name, price_cent,
+             qty, amount_cent, unit, remark, print_kitchen, kitchen_printer_id, printed_qty,
+             change_type, change_qty, seq, is_custom, ref_item_id, change_printed, changed_by,
+             changed_at, printed_ticket_id, slip_printed, created_at
+        FROM order_item;
 
-        DROP TABLE print_ticket;
+        DROP TABLE order_item;
 
-        ALTER TABLE print_ticket_v2 RENAME TO print_ticket;
+        ALTER TABLE order_item_v2 RENAME TO order_item;
 
-        CREATE INDEX IF NOT EXISTS ix_ticket_order ON print_ticket(order_id, id);
-        CREATE INDEX IF NOT EXISTS ix_ticket_status ON print_ticket(status);
+        CREATE INDEX IF NOT EXISTS ix_item_order ON order_item(order_id);
+        CREATE INDEX IF NOT EXISTS ix_item_change_type ON order_item(order_id, change_type);
+        CREATE INDEX IF NOT EXISTS ix_item_ref ON order_item(ref_item_id);
         """;
 
     /// <summary>

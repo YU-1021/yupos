@@ -1,4 +1,4 @@
-schema-version=1
+schema-version=2
 tables=14
 table|category
   column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
@@ -108,8 +108,7 @@ table|order_item
   column|cid=24|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
   fk|id=0|seq=0|table=operator|from=changed_by|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
   fk|id=1|seq=0|table=order_item|from=ref_item_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=2|seq=0|table=dish|from=dish_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=3|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
+  fk|id=2|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
   index|name=ix_item_change_type|unique=0|origin=c|partial=0|columns=0:order_id,1:change_type
   index|name=ix_item_order|unique=0|origin=c|partial=0|columns=0:order_id
   index|name=ix_item_ref|unique=0|origin=c|partial=0|columns=0:ref_item_id

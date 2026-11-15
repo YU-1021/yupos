@@ -67,4 +67,18 @@ public sealed class OrderItemRepository : SqliteRepository<OrderItem>
                 "SELECT COUNT(*) FROM order_item WHERE order_id = $orderId;",
                 ("$orderId", orderId)) ?? 0L,
             System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// 某道菜被卖过多少行（删菜前的守门用）。
+    /// </summary>
+    /// <remarks>
+    /// 走 SQL 计数而不是把整张明细表读进内存：明细是订单里增长最快的一张表，
+    /// 一年几十万行，菜单管理页点一下"删除"不该把整表拉起来。
+    /// </remarks>
+    public long CountByDish(long dishId) =>
+        System.Convert.ToInt64(
+            Scalar(
+                "SELECT COUNT(*) FROM order_item WHERE dish_id = $dishId;",
+                ("$dishId", dishId)) ?? 0L,
+            System.Globalization.CultureInfo.InvariantCulture);
 }
