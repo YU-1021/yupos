@@ -268,7 +268,7 @@ public sealed class PrintQueueService
             {
                 var outcome = _printing.ReprintTicket(ticket.Id, operatorId);
 
-                if (outcome.Dispatched)
+                if (outcome.Ok)
                 {
                     ok++;
                 }

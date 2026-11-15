@@ -208,8 +208,8 @@ public partial class PrintQueuePage : UserControl
         {
             var outcome = _queue.Reprint(row.Id, _services.Session.RequireOperatorId());
 
-            ShowMessage(outcome.Dispatched ? $"已重打 {row.TicketNo}" : $"重打失败：{outcome.Message}",
-                isError: !outcome.Dispatched);
+            ShowMessage(outcome.Ok ? $"已重打 {row.TicketNo}" : $"重打失败：{outcome.Message}",
+                isError: outcome.IsProblem);
         });
     }
 

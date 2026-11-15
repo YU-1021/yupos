@@ -139,7 +139,7 @@ public partial class DashboardPage : UserControl
         try
         {
             var outcome = _services.Printing.ReprintTicket(job.TicketId, _services.Session.RequireOperatorId());
-            ShowMessage(outcome.Message, isError: !outcome.Dispatched);
+            ShowMessage(outcome.Message, isError: outcome.IsProblem);
         }
         catch (DomainException ex)
         {
@@ -159,7 +159,7 @@ public partial class DashboardPage : UserControl
         {
             try
             {
-                if (_services.Printing.ReprintTicket(job.TicketId, _services.Session.RequireOperatorId()).Dispatched)
+                if (_services.Printing.ReprintTicket(job.TicketId, _services.Session.RequireOperatorId()).Ok)
                 {
                     ok++;
                 }

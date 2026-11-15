@@ -143,7 +143,7 @@ public class PrintReprintTests : IDisposable
         // 补打走模拟模式（Dev）：这次能打出来
         var outcome = CreateService().ReprintTicket(pending.TicketId, _db.OperatorId);
 
-        Assert.True(outcome.Dispatched);
+        Assert.True(outcome.Ok);
         Assert.Empty(CreateService().PendingReprints());
     }
 

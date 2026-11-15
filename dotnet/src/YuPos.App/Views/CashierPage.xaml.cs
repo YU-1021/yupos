@@ -216,7 +216,7 @@ public partial class CashierPage : UserControl
                 RequireOrderId(),
                 RequireOperator());
 
-            ShowMessage(outcome.Message, isError: !outcome.Dispatched);
+            ShowMessage(outcome.Message, isError: outcome.IsProblem);
         }
         catch (DomainException ex)
         {
@@ -328,7 +328,9 @@ public partial class CashierPage : UserControl
         try
         {
             var outcome = _services.Printing.PrintReceipt(orderId, RequireOperator());
-            return outcome.Dispatched ? "　顾客小票已出" : $"　小票未出：{outcome.Message}";
+            // **只有全部送达才敢说"已出"**：原来这里判断的是一个恒为 true 的字段，
+            // 于是漏打也照样显示"顾客小票已出" —— 用户反馈的正是这个。
+            return outcome.Ok ? "　顾客小票已出" : $"　小票未出：{outcome.Message}";
         }
         catch (DomainException ex)
         {

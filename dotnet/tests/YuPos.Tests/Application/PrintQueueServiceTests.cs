@@ -293,6 +293,31 @@ public class PrintQueueServiceTests : IDisposable
         Assert.NotNull(_db.Orders.GetDetail(order));
     }
 
+    /// <summary>
+    /// **补打失败不许被数成成功**。
+    /// </summary>
+    /// <remarks>
+    /// <see cref="PrintQueueService.ReprintAllFailed"/> 原来看的是
+    /// <c>outcome.Dispatched</c>，而那个字段在三个返回点上写死传 true，
+    /// 于是"一张都没打出来"也报"已补打 N 张，全部成功"。
+    /// 反向验证点：把判断改回 <c>!= PrintVerdict.NotDelivered</c>，这条用例必红。
+    /// </remarks>
+    [Fact]
+    public void 补打全失败时不许报全部成功()
+    {
+        // 生产模式 + 不存在的打印机：补打必然一张都出不来
+        BuildFailedKitchenTicket();
+
+        var result = _queue.ReprintAllFailed(_db.OperatorId);
+
+        Assert.Equal(0, result.Ok);
+        Assert.True(result.Failed >= 1);
+        Assert.Contains("仍有", result.Message, StringComparison.Ordinal);
+
+        // 仍挂在待办里，等人处理
+        Assert.NotEmpty(Query(TicketStatus.Fail).Rows);
+    }
+
     [Fact]
     public void 还没结果的不给重打()
     {

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using YuPos.Application.Common;
 using YuPos.Application.Orders;
 using YuPos.Data.Files;
 using YuPos.Data.Repositories;
@@ -11,21 +12,79 @@ using YuPos.Hardware.Printing.Templates;
 
 namespace YuPos.Application.Printing;
 
+/// <summary>
+/// 一次打印的结论（**三档，不是"成功/失败"两档**）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>为什么要分这么细</b>：原来只有一个 <c>bool Dispatched</c>，而且调用点写死传 true，
+/// 于是"小票没打出来"在界面上显示成"顾客小票已出"、
+/// "补打失败"被数成"补打成功"。用户反馈的正是这个 ——
+/// <b>程序说打完了，其实没打，而且看不出来</b>。
+/// </para>
+/// <list type="bullet">
+///   <item><b>NothingToDo</b>：没有要打的纸（已经出过单 / 只有退菜）。不是错误，但也不是成功。</item>
+///   <item><b>AllDelivered</b>：每一张都有送达证据 —— <b>唯一算成功的一档</b>。</item>
+///   <item><b>PartlyDelivered</b>：打出了一部分，还缺几张。</item>
+///   <item><b>NotDelivered</b>：一张都没出来。</item>
+/// </list>
+/// </remarks>
+public enum PrintVerdict
+{
+    /// <summary>没有需要打印的内容</summary>
+    NothingToDo,
+
+    /// <summary>全部送达（有证据）</summary>
+    AllDelivered,
+
+    /// <summary>只送达了一部分</summary>
+    PartlyDelivered,
+
+    /// <summary>一张都没送达</summary>
+    NotDelivered
+}
+
 /// <summary>一次打印的结果。</summary>
 /// <param name="JobType">单据类型（receipt / kitchen）</param>
-/// <param name="Dispatched">是否有内容被投递</param>
+/// <param name="Verdict">结论，见 <see cref="PrintVerdict"/></param>
 /// <param name="Message">给收银员看的说明</param>
 /// <param name="TicketIds">新建的工单 id（厨房单才有）</param>
 /// <param name="Files">模拟模式下写出的文件</param>
 public sealed record PrintOutcome(
     string JobType,
-    bool Dispatched,
+    PrintVerdict Verdict,
     string Message,
     IReadOnlyList<long> TicketIds,
     IReadOnlyList<string> Files)
 {
+    /// <summary>是否**全部**送达（"算成功"只有这一种；补打计数用它）</summary>
+    public bool Ok => Verdict == PrintVerdict.AllDelivered;
+
+    /// <summary>
+    /// 是否要标红给人看（部分失败 / 全失败）。
+    /// </summary>
+    /// <remarks>
+    /// 刻意<b>不含</b> <see cref="PrintVerdict.NothingToDo"/>：
+    /// "没有需要出的菜"是一种正常提示，标红会让人以为坏了。
+    /// </remarks>
+    public bool IsProblem => Verdict is PrintVerdict.PartlyDelivered or PrintVerdict.NotDelivered;
+
+    /// <summary>
+    /// 按"失败张数 / 总张数"归出结论。
+    /// </summary>
+    /// <remarks>
+    /// 收在一处，免得三个方法各写一遍三目运算符 ——
+    /// 那正是原来"每个方法都在返回处写死 <c>true</c>"的土壤。
+    /// 公开成静态方法是为了能在没有真打印机的情况下直接验算。
+    /// </remarks>
+    public static PrintVerdict VerdictOf(int failed, int total) =>
+        total <= 0 ? PrintVerdict.NothingToDo
+        : failed <= 0 ? PrintVerdict.AllDelivered
+        : failed >= total ? PrintVerdict.NotDelivered
+        : PrintVerdict.PartlyDelivered;
+
     public static PrintOutcome Nothing(string jobType, string message) =>
-        new(jobType, false, message, [], []);
+        new(jobType, PrintVerdict.NothingToDo, message, [], []);
 }
 
 /// <summary>
@@ -91,6 +150,7 @@ public sealed class PrintService
     private readonly PrinterResolver _printers;
     private readonly AppSettings _settings;
     private readonly Func<DateTime> _now;
+    private readonly CriticalSink? _sink;
 
     public PrintService(
         Repositories repositories,
@@ -99,13 +159,15 @@ public sealed class PrintService
         AppSettings settings,
         MenuCatalog menu,
         AppConfigStore config,
-        Func<DateTime>? now = null)
+        Func<DateTime>? now = null,
+        CriticalSink? sink = null)
     {
         _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
         _orders = orders ?? throw new ArgumentNullException(nameof(orders));
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _now = now ?? (() => AppTime.Now);
+        _sink = sink;
         _printers = new PrinterResolver(
             config ?? throw new ArgumentNullException(nameof(config)),
             menu ?? throw new ArgumentNullException(nameof(menu)));
@@ -196,9 +258,24 @@ public sealed class PrintService
 
         var kinds = string.Join("、", slips.Select(s => s.Kind).Distinct(StringComparer.Ordinal));
 
+        // 结论按**张数**算，不再写死 true：
+        // 3 张出 2 张是"部分送达"，一张没出是"未送达" —— 界面据此标红，补打计数据此拒绝算成功。
+        var verdict = PrintOutcome.VerdictOf(failures.Count, slips.Count);
+
+        _sink.Report(
+            Steps.PrintKitchen,
+            VerdictToStep(verdict),
+            verdict == PrintVerdict.AllDelivered
+                ? $"已出 {slips.Count} 张（{kinds}）到厨房"
+                : $"应出 {slips.Count} 张，只送出 {slips.Count - failures.Count} 张：{summary.Message}",
+            orderId,
+            detail.Order.OrderNo,
+            summary.Ok ? null : summary.Message,
+            _now);
+
         return new PrintOutcome(
             JobKitchen,
-            true,
+            verdict,
             summary.Ok
                 ? $"已出 {slips.Count} 张（{kinds}）到厨房"
                 : $"已出 {slips.Count - failures.Count}/{slips.Count} 张（{kinds}），未送达：{summary.Message}",
@@ -341,9 +418,20 @@ public sealed class PrintService
         var summary = Dispatch(JobReceipt, printer, buffer, text, null, cols, files);
         RecordLog(orderId, JobReceipt, printer, cols, detail.Lines.Effective.Count, summary, operatorId);
 
+        var verdict = summary.Ok ? PrintVerdict.AllDelivered : PrintVerdict.NotDelivered;
+
+        _sink.Report(
+            Steps.PrintReceipt,
+            VerdictToStep(verdict),
+            summary.Ok ? "已出消费小票" : $"小票未送达：{summary.Message}",
+            orderId,
+            detail.Order.OrderNo,
+            summary.Ok ? null : summary.Message,
+            _now);
+
         return new PrintOutcome(
             JobReceipt,
-            true,
+            verdict,
             summary.Ok ? "已打消费小票" : $"小票未送达：{summary.Message}",
             [],
             files);
@@ -435,9 +523,22 @@ public sealed class PrintService
             UpdateTicketStatus(ticketId, TicketStatusSuccess, string.Empty);
         }
 
+        var verdict = PrintOutcome.VerdictOf(failures.Count, slips.Count);
+
+        _sink.Report(
+            Steps.PrintReprint,
+            VerdictToStep(verdict),
+            verdict == PrintVerdict.AllDelivered
+                ? $"已补打工单 {ticket.TicketNo}（{slips.Count} 张）"
+                : $"补打 {ticket.TicketNo} 仍有 {failures.Count}/{slips.Count} 张未送达：{summary.Message}",
+            ticket.OrderId,
+            detail.Order.OrderNo,
+            summary.Ok ? null : summary.Message,
+            _now);
+
         return new PrintOutcome(
             JobKitchen,
-            true,
+            verdict,
             summary.Ok
                 ? $"已补打工单 {ticket.TicketNo}（{slips.Count} 张）"
                 : $"补打 {ticket.TicketNo} 有 {failures.Count} 张未送达：{summary.Message}",
@@ -626,6 +727,15 @@ public sealed class PrintService
             CreatedAt = AppTime.ToDbText(_now())
         });
     }
+
+    /// <summary>打印结论 → 通用步骤判定（中央上报用）</summary>
+    private static StepVerdict VerdictToStep(PrintVerdict verdict) => verdict switch
+    {
+        PrintVerdict.AllDelivered => StepVerdict.Ok,
+        PrintVerdict.NothingToDo => StepVerdict.Ok,
+        PrintVerdict.PartlyDelivered => StepVerdict.Degraded,
+        _ => StepVerdict.Failed
+    };
 
     private readonly record struct DispatchSummary(bool Ok, string Message);
 }

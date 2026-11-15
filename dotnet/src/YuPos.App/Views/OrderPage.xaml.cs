@@ -401,7 +401,7 @@ public partial class OrderPage : UserControl
         {
             var outcome = _services.Printing.SendKitchen(id, _services.Session.RequireOperatorId());
             RefreshKitchenButton();
-            ShowMessage(outcome.Message, isError: !outcome.Dispatched);
+            ShowMessage(outcome.Message, isError: outcome.IsProblem);
         }
         catch (DomainException ex)
         {

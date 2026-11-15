@@ -243,7 +243,7 @@ public partial class OrdersPage : UserControl
         {
             var outcome = _services.Printing.PrintReceipt(_selectedId, _services.Session.RequireOperatorId());
 
-            ShowMessage(outcome.Message, isError: !outcome.Dispatched);
+            ShowMessage(outcome.Message, isError: outcome.IsProblem);
         }
         catch (DomainException ex)
         {

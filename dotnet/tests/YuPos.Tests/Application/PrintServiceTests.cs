@@ -79,7 +79,7 @@ public class PrintServiceTests : IDisposable
 
         var outcome = service.SendKitchen(order.Id, _db.OperatorId);
 
-        Assert.True(outcome.Dispatched);
+        Assert.True(outcome.Ok);
         Assert.Single(outcome.TicketIds);
         Assert.Single(outcome.Files);   // 同菜同备注合并成一张纸
 
@@ -128,7 +128,8 @@ public class PrintServiceTests : IDisposable
         service.SendKitchen(order.Id, _db.OperatorId);
         var second = service.SendKitchen(order.Id, _db.OperatorId);
 
-        Assert.False(second.Dispatched);
+        // 原来的 bool Dispatched 已换成四档 Verdict："没东西可打"既不是成功也不是失败
+        Assert.Equal(PrintVerdict.NothingToDo, second.Verdict);
         Assert.Contains("已经出过单", second.Message, StringComparison.Ordinal);
         // 不应多建工单
         Assert.Single(_db.Repositories.PrintTickets.All());
@@ -182,7 +183,7 @@ public class PrintServiceTests : IDisposable
         // 此时待出的只剩退菜
         var before = service.SendKitchen(order.Id, _db.OperatorId);
 
-        Assert.False(before.Dispatched);
+        Assert.Equal(PrintVerdict.NothingToDo, before.Verdict);
         Assert.Empty(before.TicketIds);
         Assert.Contains("只有退菜", before.Message, StringComparison.Ordinal);
 
@@ -416,7 +417,11 @@ public class PrintServiceTests : IDisposable
 
         var outcome = service.SendKitchen(order.Id, _db.OperatorId);
 
-        Assert.True(outcome.Dispatched);
+        // **结论必须是"一张都没送达"**。
+        // 这里原来断言的是 Dispatched == true —— 那个字段调用点写死传 true，
+        // 于是"打失败了界面还显示成功"，正是用户反馈的那个漏洞。
+        Assert.Equal(PrintVerdict.NotDelivered, outcome.Verdict);
+        Assert.True(outcome.IsProblem);
         Assert.Contains("未送达", outcome.Message, StringComparison.Ordinal);
 
         // 关键：仍然标记了已派发，不会重复出单
@@ -443,7 +448,9 @@ public class PrintServiceTests : IDisposable
 
         var outcome = service.SendKitchen(order.Id, _db.OperatorId);
 
-        Assert.True(outcome.Dispatched);
+        // 没配置打印机 = 明确没送达（原来这里是 Dispatched == true，属于同一个漏洞）
+        Assert.Equal(PrintVerdict.NotDelivered, outcome.Verdict);
+        Assert.True(outcome.IsProblem);
         Assert.Contains("未配置打印机", outcome.Message, StringComparison.Ordinal);
     }
 
@@ -470,7 +477,7 @@ public class PrintServiceTests : IDisposable
 
         var outcome = service.PrintReceipt(order.Id, _db.OperatorId);
 
-        Assert.True(outcome.Dispatched);
+        Assert.True(outcome.Ok);
         var content = ReceiptText();
 
         // 新小票版式：店名 / 消费小票 / 台号…结单时间 / 四列明细 / 合计 / 实收
@@ -541,7 +548,7 @@ public class PrintServiceTests : IDisposable
 
         var outcome = service.ReprintTicket(first.TicketIds[0], _db.OperatorId);
 
-        Assert.True(outcome.Dispatched);
+        Assert.True(outcome.Ok);
 
         var after = _db.Orders.GetDetail(order.Id)!.Lines.Lines[0];
         Assert.Equal(beforePrintedQty, after.Item.PrintedQty);
