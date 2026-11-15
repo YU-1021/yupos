@@ -1,8 +1,30 @@
 # 数据库结构
 
-> 结构版本：**v4**（`PRAGMA user_version`）
+> 结构版本：**v5**（`PRAGMA user_version`）
 > 基准快照：`dotnet/tests/fixtures/expected-schema.txt`
 > 定义位置：`dotnet/src/YuPos.Data/Sqlite/Migrations.cs`
+
+---
+
+## v5 迁移（2026-11-15）：优惠显式化为 `discount_cent`
+
+**起因**：优惠一直只是"实收比应收少多少"这个隐式差值 —— 没有字段、没有原因。
+店主月底想知道"这个月让了多少价"只能自己拿应收减实收；
+以后一旦有别的减项（抹零、赠菜、平台补贴），这个差值就说不清是谁了。
+
+**做了什么**（重建 `order`）：
+
+| 动作 | 说明 |
+|---|---|
+| 新增列 | `discount_cent INTEGER NOT NULL DEFAULT 0 CHECK (discount_cent >= 0)` |
+| 历史回填 | 只对 `PAID/MAKING/DONE` 取 `MAX(0, total_cent - paid_cent)`；待结与作废记 0 —— 它们 `paid_cent` 本来就是 0，直接相减会把"整单未付"算成"打了全折" |
+
+**口径**（店主 2026-11-15 定稿）：实收必须 ≤ 应收，差额就是让价；实收大于应收 = 找零，拒绝。
+写入点在收款路径（`MarkPaid`），读的地方不再自己算。
+
+**另外**：v5 同时落定**营业日 = 凌晨 5 点切日**（`app.bizDayCutHour`，默认 5）。
+一个营业日的查询区间是 `[当天 05:00, 次日 04:59:59]`，由 `BizCalendar` 统一给出 ——
+单号、支付流水号前缀、订单查询都按它走。
 
 ---
 
