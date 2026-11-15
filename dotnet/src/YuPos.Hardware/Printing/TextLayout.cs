@@ -278,6 +278,74 @@ public static class TextLayout
 
     public static string Divider(int cols, char ch = '-') => new(ch, Math.Max(0, cols));
 
+    /// <summary>
+    /// 按显示宽度折行（宽字符算 2 列）。
+    /// </summary>
+    /// <param name="text">原文；内部的换行也照样断行</param>
+    /// <param name="width">每行最多几列</param>
+    /// <param name="maxLines">最多几行；超出时最后一行加 <c>…</c> 表示后文被略</param>
+    /// <remarks>
+    /// <b>为什么需要折行</b>：备注是<b>唯一</b>把"少辣/免葱"传到厨房的通道，
+    /// 而它原来被截到一行 —— 备注写长一点，后半段（往往是"一份免葱"这种关键差别）
+    /// 直接被切掉，厨师照前半句做，菜就错了。宁可多占两行纸。
+    /// </remarks>
+    public static IReadOnlyList<string> Wrap(string? text, int width, int maxLines = 0)
+    {
+        if (string.IsNullOrWhiteSpace(text) || width <= 0)
+        {
+            return [];
+        }
+
+        var limit = width;
+        var lines = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var used = 0;
+
+        foreach (var ch in text.Trim())
+        {
+            if (ch == '\n')
+            {
+                lines.Add(current.ToString().TrimEnd());
+                current.Clear();
+                used = 0;
+                continue;
+            }
+
+            if (ch == '\r')
+            {
+                continue;
+            }
+
+            var w = Width(ch);
+
+            // 一行满了就断（半角字符放不进剩余列时也断，不允许溢出纸宽）
+            if (used > 0 && used + w > limit)
+            {
+                lines.Add(current.ToString().TrimEnd());
+                current.Clear();
+                used = 0;
+            }
+
+            current.Append(ch);
+            used += w;
+        }
+
+        if (current.Length > 0)
+        {
+            lines.Add(current.ToString().TrimEnd());
+        }
+
+        if (maxLines > 0 && lines.Count > maxLines)
+        {
+            var kept = lines.Take(maxLines).ToList();
+            kept[^1] = Truncate(kept[^1], Math.Max(1, limit - 2)) + "…";
+
+            return kept;
+        }
+
+        return lines;
+    }
+
     /// <summary>把多行文本按换行拆开（兼容 CRLF）</summary>
     public static string[] SplitLines(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');

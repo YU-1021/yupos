@@ -86,7 +86,13 @@ public static class KitchenSlipTemplate
     public const int DefaultCols = 48;
 
     /// <summary>渲染一张厨房单的文本</summary>
-    public static string RenderText(KitchenSlip slip, int cols = DefaultCols)
+    /// <param name="slip">要出的一张（一道菜）</param>
+    /// <param name="cols">纸宽列数</param>
+    /// <param name="printRemark">
+    /// 是否把菜品备注打上去（对应设置里的「备注打到厨房单」）。
+    /// 关掉时只省这一行，菜名与数量照打。
+    /// </param>
+    public static string RenderText(KitchenSlip slip, int cols = DefaultCols, bool printRemark = true)
     {
         ArgumentNullException.ThrowIfNull(slip);
 
@@ -100,9 +106,12 @@ public static class KitchenSlipTemplate
         };
 
         // 备注打在菜名下方 —— 这是这张纸存在的另一半理由
-        if (!string.IsNullOrWhiteSpace(slip.Remark))
+        if (printRemark)
         {
-            lines.Add(RemarkLine(slip, width));
+            foreach (var line in RemarkLines(slip, width))
+            {
+                lines.Add(line);
+            }
         }
 
         return string.Join('\n', lines);
@@ -141,7 +150,8 @@ public static class KitchenSlipTemplate
     /// </remarks>
     /// <param name="slip">要出的那一张（一道菜）</param>
     /// <param name="cols">纸宽列数</param>
-    public static byte[] BuildBuffer(KitchenSlip slip, int cols = DefaultCols)
+    /// <param name="printRemark">是否把菜品备注打上去（设置里的「备注打到厨房单」）</param>
+    public static byte[] BuildBuffer(KitchenSlip slip, int cols = DefaultCols, bool printRemark = true)
     {
         ArgumentNullException.ThrowIfNull(slip);
 
@@ -163,30 +173,56 @@ public static class KitchenSlipTemplate
         builder.Text(QtyLine(slip), boldOn: true);
 
         // 备注加粗放大一档：厨师最容易漏的就是它（漏了就得回锅）
-        if (!string.IsNullOrWhiteSpace(slip.Remark))
+        if (printRemark)
         {
-            builder.Text(RemarkLine(slip, width), size: 0x01, boldOn: true);
+            foreach (var line in RemarkLines(slip, width))
+            {
+                builder.Text(line, size: 0x01, boldOn: true);
+            }
         }
 
         return builder.Build();
     }
 
-    /// <summary>
-    /// 备注一行：<c>※ 少辣</c>。
-    /// </summary>
-    /// <remarks>
-    /// 前缀 <c>※</c> 是为了让它在纸上一眼与菜名区分开 ——
-    /// 光秃秃一行"少辣"容易被当成又一道菜名。
-    /// </remarks>
     /// <summary>菜名与数量一行：<c>小炒肉  x2份</c></summary>
     private static string QtyLine(KitchenSlip slip) =>
         $"{slip.DishName}  x{slip.Qty}{slip.Unit}";
 
-    private static string RemarkLine(KitchenSlip slip, int width)
+    /// <summary>
+    /// 备注行：<c>※ 少辣</c>，太长就折行（最多 3 行）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 前缀 <c>※</c> 是为了让它在纸上一眼与菜名区分开 ——
+    /// 光秃秃一行"少辣"容易被当成又一道菜名。
+    /// </para>
+    /// <para>
+    /// <b>为什么不再截成一行</b>：备注是唯一把"一份免葱"这类要求传到厨房的通道。
+    /// 原来截断到 44 列，后半段直接被切掉，厨师照前半句做就错了。
+    /// 折行只多占两行纸，比回锅一份菜便宜得多。
+    /// </para>
+    /// </remarks>
+    private static IReadOnlyList<string> RemarkLines(KitchenSlip slip, int width)
     {
         const string prefix = "※ ";
+
+        if (string.IsNullOrWhiteSpace(slip.Remark))
+        {
+            return [];
+        }
+
+        var indent = new string(' ', TextLayout.Width(prefix));
         var budget = Math.Max(4, width - TextLayout.Width(prefix));
 
-        return prefix + TextLayout.TruncateEllipsis(slip.Remark, budget);
+        var wrapped = TextLayout.Wrap(slip.Remark, budget, maxLines: 3);
+
+        var lines = new List<string>(wrapped.Count);
+
+        for (var i = 0; i < wrapped.Count; i++)
+        {
+            lines.Add(i == 0 ? prefix + wrapped[i] : indent + wrapped[i]);
+        }
+
+        return lines;
     }
 }

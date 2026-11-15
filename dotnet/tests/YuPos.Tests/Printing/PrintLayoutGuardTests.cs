@@ -1,4 +1,5 @@
 using YuPos.Hardware.Printing;
+using YuPos.Hardware.Printing.Templates;
 
 namespace YuPos.Tests.Printing;
 
@@ -71,6 +72,79 @@ public class PrintLayoutGuardTests
         var buffer = new EscPosBuilder(32).Small("\x1B@").Build();
 
         Assert.Equal(1, Count(buffer, [0x1B, 0x40]));
+    }
+
+    /// <summary>
+    /// **厨房单的长备注要折行，不再被截掉后半段。**
+    /// </summary>
+    /// <remarks>
+    /// 备注是唯一把"一份免葱"这类要求传到厨房的通道。原来截到 44 列，
+    /// 后半段直接消失，厨师照前半句做就错了 —— 回锅一份菜比多印两行纸贵得多。
+    /// 反向验证点：把 <c>RemarkLines</c> 改回 TruncateEllipsis 单行，本用例必红。
+    /// </remarks>
+    [Fact]
+    public void 厨房单长备注折行且不超纸宽()
+    {
+        // 30 个汉字 = 60 列，48 列的纸放不进一行
+        var remark = "一份少辣一份免葱一份不要蒜一份多放花椒一份加辣";
+        var slip = new KitchenSlip("首菜单", "6 号桌", "小炒肉", 5, "份", remark);
+
+        var text = KitchenSlipTemplate.RenderText(slip, cols: 48);
+        var lines = TextLayout.SplitLines(text);
+
+        // 备注占多行
+        Assert.True(
+            lines.Count(l => l.Contains("※", StringComparison.Ordinal) || l.StartsWith("  ", StringComparison.Ordinal)) >= 2);
+
+        // 每一行都不超纸宽（超了会被打印机自动折在随机位置，排版就乱了）
+        foreach (var line in lines)
+        {
+            Assert.True(TextLayout.Width(line) <= 48, $"超宽：{line}");
+        }
+
+        // 后半段的关键要求没有被吃掉
+        Assert.Contains("花椒", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>折行超过上限时，最后一行明确标出"后面还有"。</summary>
+    [Fact]
+    public void 备注超出三行时最后一行加省略号()
+    {
+        var remark = new string('辣', 120);
+        var lines = TextLayout.Wrap(remark, width: 10, maxLines: 3);
+
+        Assert.Equal(3, lines.Count);
+        Assert.EndsWith("…", lines[^1], StringComparison.Ordinal);
+    }
+
+    /// <summary>折行不得让任何一行超过给定宽度（宽字符算 2 列）。</summary>
+    [Fact]
+    public void 折行保证每行不超宽()
+    {
+        var remark = "酸菜鱼不要酸菜多放粉丝加两份米饭一份打包";
+
+        foreach (var line in TextLayout.Wrap(remark, width: 12))
+        {
+            Assert.True(TextLayout.Width(line) <= 12, $"超宽：{line}（{TextLayout.Width(line)} 列）");
+        }
+    }
+
+    /// <summary>
+    /// **「备注打到厨房单」是真开关**（审计 A8：设置页能勾，代码里没人读）。
+    /// </summary>
+    [Fact]
+    public void 关掉备注开关后厨房单不再打备注()
+    {
+        var slip = new KitchenSlip("首菜单", "6 号桌", "小炒肉", 1, "份", "少辣不要葱");
+
+        var on = KitchenSlipTemplate.RenderText(slip, cols: 48, printRemark: true);
+        var off = KitchenSlipTemplate.RenderText(slip, cols: 48, printRemark: false);
+
+        Assert.Contains("少辣", on, StringComparison.Ordinal);
+        Assert.DoesNotContain("少辣", off, StringComparison.Ordinal);
+
+        // 菜名与数量照打（关的只是备注）
+        Assert.Contains("小炒肉", off, StringComparison.Ordinal);
     }
 
     private static int Count(byte[] haystack, byte[] needle)

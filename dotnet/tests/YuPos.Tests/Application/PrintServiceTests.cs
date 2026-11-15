@@ -568,12 +568,147 @@ public class PrintServiceTests : IDisposable
         Assert.Equal(2, _db.Repositories.PrintLogs.All().Count);
     }
 
+    /// <summary>
+    /// **「小票打两张」是真开关**（审计 A8：设置页能勾，代码里没人读）。
+    /// </summary>
+    [Fact]
+    public void 勾了打两张就真打两张()
+    {
+        var order = NewOrder();
+        _db.Orders.CheckoutCash(order.Id, _db.OperatorId);
+
+        _settings.Receipt.PrintTwoCopies = true;
+
+        var outcome = CreateService().PrintReceipt(order.Id, _db.OperatorId);
+
+        Assert.True(outcome.Ok, outcome.Message);
+
+        // 模拟模式下每次投递写一个 .txt：两张就是两条投递记录
+        var log = Assert.Single(_db.Repositories.PrintLogs.All());
+        Assert.Equal(2, log.ItemCount);
+        Assert.Contains("2 张", outcome.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>不勾时只有一张（默认值）。</summary>
+    [Fact]
+    public void 没勾打两张时只打一张()
+    {
+        var order = NewOrder();
+        _db.Orders.CheckoutCash(order.Id, _db.OperatorId);
+
+        var outcome = CreateService().PrintReceipt(order.Id, _db.OperatorId);
+
+        Assert.True(outcome.Ok, outcome.Message);
+
+        var log = Assert.Single(_db.Repositories.PrintLogs.All());
+        Assert.Equal(1, log.ItemCount);
+    }
+
     [Fact]
     public void 补打不存在的工单会报错()
     {
         var service = CreateService();
 
         Assert.Throws<DomainNotFoundException>(() => service.ReprintTicket(9999, _db.OperatorId));
+    }
+
+    /// <summary>
+    /// **明细被物理删掉之后，补打靠工单里的快照仍然完整。**
+    /// </summary>
+    /// <remarks>
+    /// 「撤销退菜」是删行再重算，所以工单里只存行 id 的话，
+    /// 补出来的纸会静默少掉那几行 —— 收银员与厨师都不会知道少了什么。
+    /// 反向验证点：把 <c>ItemsJson</c> 改回只存 id（去掉 Slips），本用例必红。
+    /// </remarks>
+    [Fact]
+    public void 撤销退菜后补打仍用快照打出完整内容()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+
+        var first = service.SendKitchen(order.Id, _db.OperatorId);
+        var ticket = _db.Repositories.PrintTickets.GetByKey(first.TicketIds[0])!;
+
+        // 快照里必须已经有内容（不只是行 id）
+        Assert.Contains("Slips", ticket.ItemsJson, StringComparison.Ordinal);
+
+        ticket.Status = "FAIL";
+        _db.Repositories.PrintTickets.Update(ticket, ticket.Id);
+
+        // 把订单明细整行删空（模拟"撤销退菜"这类物理删行）
+        var rowIds = _db.Repositories.OrderItems.ListByOrder(order.Id).Select(r => r.Id).ToArray();
+        Assert.NotEmpty(rowIds);
+
+        foreach (var id in rowIds)
+        {
+            _db.Repositories.OrderItems.Delete(id);
+        }
+
+        var outcome = service.ReprintTicket(first.TicketIds[0], _db.OperatorId);
+
+        // 仍然打得出来，而且不是"没东西可打"
+        Assert.True(outcome.Ok, outcome.Message);
+        Assert.NotEqual(PrintVerdict.NothingToDo, outcome.Verdict);
+    }
+
+    /// <summary>
+    /// 旧格式（只有行 id 数组）的工单仍能补打 —— 现场库里已经有这种数据。
+    /// </summary>
+    [Fact]
+    public void 旧格式工单按行id仍能补打()
+    {
+        var order = NewOrder();
+        var row = _db.Repositories.OrderItems.ListByOrder(order.Id).First();
+
+        var legacy = new PrintTicket
+        {
+            OrderId = order.Id,
+            TicketNo = "K202611159999",
+            TicketType = "kitchen",
+            ItemCount = 1,
+            // 旧格式：纯数组
+            ItemsJson = $"[{row.Id}]",
+            Status = "FAIL",
+            CreatedAt = "2026-11-15 10:00:00"
+        };
+
+        var ticketId = _db.Repositories.PrintTickets.Insert(legacy);
+
+        var outcome = CreateService().ReprintTicket(ticketId, _db.OperatorId);
+
+        Assert.True(outcome.Ok, outcome.Message);
+        Assert.NotEqual(PrintVerdict.NothingToDo, outcome.Verdict);
+    }
+
+    /// <summary>
+    /// 快照与明细都没有时，工单要**标记成不再打**，而不是一直挂在待补打列表里。
+    /// </summary>
+    [Fact]
+    public void 明细与快照都没了时工单标记为不再打()
+    {
+        var order = NewOrder();
+        var service = CreateService();
+
+        var first = service.SendKitchen(order.Id, _db.OperatorId);
+        var ticket = _db.Repositories.PrintTickets.GetByKey(first.TicketIds[0])!;
+
+        // 造一张"既没有快照、行 id 也查不到"的工单
+        ticket.ItemsJson = "[999999]";
+        ticket.Status = "FAIL";
+        _db.Repositories.PrintTickets.Update(ticket, ticket.Id);
+
+        var outcome = service.ReprintTicket(first.TicketIds[0], _db.OperatorId);
+
+        Assert.Equal(PrintVerdict.NothingToDo, outcome.Verdict);
+
+        var after = _db.Repositories.PrintTickets.GetByKey(first.TicketIds[0])!;
+        Assert.Equal(TicketStatus.Voided, after.Status);
+        Assert.Contains("无法补打", after.ErrMsg!, StringComparison.Ordinal);
+
+        // 已经"不再打"的工单不该再出现在待补打列表里
+        Assert.DoesNotContain(
+            service.PendingReprints(),
+            t => t.TicketId == first.TicketIds[0]);
     }
 
     // ─────────────────────────── 打印机解析 ───────────────────────────

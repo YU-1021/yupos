@@ -251,6 +251,7 @@ public sealed class PrintService
             orderId,
             KindOf(plan),
             plan.RowIds,
+            slips,
             slips.Count,
             printer,
             cols,
@@ -271,8 +272,8 @@ public sealed class PrintService
 
         foreach (var slip in slips)
         {
-            var text = KitchenSlipTemplate.RenderText(slip, cols);
-            var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols);
+            var text = KitchenSlipTemplate.RenderText(slip, cols, _settings.Kitchen.PrintRemark);
+            var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols, _settings.Kitchen.PrintRemark);
 
             // 标签带上"首菜单/加菜单"，诊断文件名就成了 kitchen-first-小炒肉 / kitchen-add-小炒肉。
             // 同一样菜在首菜单与加菜单里各一张时，光看文件名也能分清是哪一张
@@ -468,21 +469,56 @@ public sealed class PrintService
         var buffer = ReceiptTemplate.BuildBuffer(data);
 
         var files = new List<string>();
-        var one = Dispatch(JobReceipt, printer, buffer, text, null, cols, files);
 
-        var verdict = one.Delivery == PrintDelivery.Confirmed
-            ? PrintVerdict.AllDelivered
-            : PrintVerdict.NotDelivered;
+        // **「打两张」原来是个哑开关**：设置页能勾，代码里没人读。
+        // 店家勾它是为了"一张给顾客、一张留底"，结果只出一张。
+        // 两张各自投递、合并结论：任一张没确认，结论就不能说"全部送达"。
+        var copies = _settings.Receipt.PrintTwoCopies ? 2 : 1;
+        var confirmedCopies = 0;
+        var spooledCopies = 0;
+        PrintDelivery lastDelivery = PrintDelivery.Failed;
+        var lastMessage = string.Empty;
 
-        // 小票只有一张纸，"部分送达"不存在；"已提交未确认"归到未确认文案里
-        var message = one.Delivery switch
+        for (var i = 0; i < copies; i++)
         {
-            PrintDelivery.Confirmed => "已打消费小票",
-            PrintDelivery.Spooled => $"小票已提交，但没能确认出纸：{one.Message}",
-            _ => $"小票未送达：{one.Message}"
+            var one = Dispatch(
+                JobReceipt,
+                printer,
+                buffer,
+                text,
+                copies > 1 ? $"copy{i + 1}" : null,
+                cols,
+                files);
+
+            lastDelivery = one.Delivery;
+            lastMessage = one.Message;
+
+            switch (one.Delivery)
+            {
+                case PrintDelivery.Confirmed:
+                    confirmedCopies++;
+                    break;
+
+                case PrintDelivery.Spooled:
+                    spooledCopies++;
+                    break;
+            }
+        }
+
+        var verdict = PrintOutcome.VerdictOf(confirmedCopies, spooledCopies, copies);
+
+        var message = verdict switch
+        {
+            PrintVerdict.AllDelivered => copies > 1 ? $"已打消费小票（{copies} 张）" : "已打消费小票",
+            PrintVerdict.PartlyDelivered =>
+                $"{copies} 张小票里只有 {confirmedCopies} 张确认出纸：{lastMessage}",
+            _ when spooledCopies > 0 => $"小票已提交，但没能确认出纸：{lastMessage}",
+            _ => $"小票未送达：{lastMessage}"
         };
 
-        TryRecordLog(orderId, JobReceipt, printer, cols, 1, verdict, message, operatorId);
+        _ = lastDelivery;
+
+        TryRecordLog(orderId, JobReceipt, printer, cols, copies, verdict, message, operatorId);
 
         _sink.Report(
             Steps.PrintReceipt,
@@ -490,7 +526,7 @@ public sealed class PrintService
             message,
             orderId,
             detail.Order.OrderNo,
-            one.Delivery == PrintDelivery.Confirmed ? null : one.Message,
+            verdict == PrintVerdict.AllDelivered ? null : lastMessage,
             _now);
 
         return new PrintOutcome(JobReceipt, verdict, message, [], files);
@@ -556,38 +592,25 @@ public sealed class PrintService
         var detail = _orders.GetDetail(ticket.OrderId)
             ?? throw new DomainNotFoundException($"工单 {ticketId} 对应的订单不存在");
 
-        var rowIds = ParseTicketRows(ticket.ItemsJson);
-        var rows = detail.Lines.Lines.Where(l => rowIds.Contains(l.Id)).ToArray();
+        var content = ParseTicketContent(ticket.ItemsJson);
 
-        if (rows.Length == 0)
-        {
-            return PrintOutcome.Nothing(JobKitchen, "这张工单的明细已不在订单里，无法补打");
-        }
-
+        // **优先用工单里的快照重打**：明细可能已经被删（撤销退菜是物理删行），
+        // 靠行 id 现查会让补出来的纸少了那几行，而且没有任何提示
         var table = TableNumber.Display(detail.Order.TableNo);
+        var slips = content.Slips.Count > 0
+            ? [.. content.Slips]
+            : BuildSlipsFromRows(detail, content.Rows, table);
 
-        // 与原单同样的规矩：按（标题 + 菜名）合并，同一样菜的数量合成一行
-        var slips = new List<KitchenSlip>();
-        var mergedAt = new Dictionary<string, int>(StringComparer.Ordinal);
-
-        foreach (var l in rows)
+        if (slips.Count == 0)
         {
-            var kind = KitchenSlipKind.Of(l.ChangeType);
-            var qty = Math.Max(1, l.ChangeType == ItemChangeType.Void ? l.Item.ChangeQty : l.EffectiveQty);
-            var key = $"{kind}\u0000{l.DishName}";
+            // 快照与明细都没了：这张工单永远补不出来。
+            // 只返回 Nothing 会让它一直挂在"待补打"里，每次全部重打再失败一次 ——
+            // 标记成"不再打"，并说清原因。
+            MarkUnprintable(ticket, "明细已从订单删除，且工单里没有内容快照，无法补打");
 
-            if (mergedAt.TryGetValue(key, out var at))
-            {
-                slips[at] = slips[at] with
-                {
-                    Qty = slips[at].Qty + qty,
-                    Remark = string.IsNullOrWhiteSpace(slips[at].Remark) ? l.Remark : slips[at].Remark
-                };
-                continue;
-            }
-
-            mergedAt[key] = slips.Count;
-            slips.Add(new KitchenSlip(kind, table, l.DishName, qty, l.Unit, l.Remark));
+            return PrintOutcome.Nothing(
+                JobKitchen,
+                "这张工单的明细已被删除，且没有留下内容快照 —— 已标记为不再打，请核对厨房那张纸");
         }
 
         // **补打要投回原来那台机器**：工单里记了 PrinterId。
@@ -605,8 +628,8 @@ public sealed class PrintService
 
         foreach (var slip in slips)
         {
-            var text = KitchenSlipTemplate.RenderText(slip, cols);
-            var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols);
+            var text = KitchenSlipTemplate.RenderText(slip, cols, _settings.Kitchen.PrintRemark);
+            var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols, _settings.Kitchen.PrintRemark);
             var one = Dispatch(
                 JobKitchen, printer, buffer, text, $"补打 {ticket.TicketNo}", cols, files, VerifyFor(deadline));
 
@@ -715,22 +738,128 @@ public sealed class PrintService
         ];
     }
 
-    /// <summary>工单里记的明细行 id（JSON 数组）</summary>
-    private static IReadOnlyList<long> ParseTicketRows(string? itemsJson)
+    /// <summary>工单里记的明细行 id（旧格式：JSON 数组）</summary>
+    private static IReadOnlyList<long> ParseTicketRows(string? itemsJson) =>
+        ParseTicketContent(itemsJson).Rows;
+
+    /// <summary>
+    /// 把工单内容解析出来（新格式是快照 + 行 id，旧格式是行 id 数组）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么要存快照</b>：原来只存明细行 id，补打时按 id 现查订单明细。
+    /// 而"撤销退菜"是<b>物理删行</b>再重算 —— 删完之后那张工单按 id 一行也查不到，
+    /// 补出来的纸就静默少了那几行，收银员与厨师都不会知道少了什么。
+    /// </para>
+    /// <para>
+    /// <b>旧数据必须认得</b>：现场库里已经有"行 id 数组"格式的工单，
+    /// 解析不出来就等于那些单永远补不了。所以顶层是数组时按老格式读（只有 Rows）。
+    /// </para>
+    /// </remarks>
+    private static TicketContent ParseTicketContent(string? itemsJson)
     {
         if (string.IsNullOrWhiteSpace(itemsJson))
+        {
+            return TicketContent.Empty;
+        }
+
+        var text = itemsJson.TrimStart();
+
+        try
+        {
+            // 旧格式：纯数组（只有行 id）
+            if (text.StartsWith('['))
+            {
+                return new TicketContent([], JsonSerializer.Deserialize<long[]>(text) ?? []);
+            }
+
+            return JsonSerializer.Deserialize<TicketContent>(text) ?? TicketContent.Empty;
+        }
+        catch (JsonException)
+        {
+            return TicketContent.Empty;
+        }
+    }
+
+    /// <summary>旧工单（没有快照）的补打内容：按行 id 现查明细并合并</summary>
+    private static List<KitchenSlip> BuildSlipsFromRows(
+        OrderDetail detail,
+        IReadOnlyList<long> rowIds,
+        string table)
+    {
+        if (rowIds.Count == 0)
         {
             return [];
         }
 
+        var rows = detail.Lines.Lines.Where(l => rowIds.Contains(l.Id)).ToArray();
+
+        // 与原单同样的规矩：按（标题 + 菜名）合并，同一样菜的数量合成一行
+        var slips = new List<KitchenSlip>();
+        var mergedAt = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var l in rows)
+        {
+            var kind = KitchenSlipKind.Of(l.ChangeType);
+            var qty = Math.Max(1, l.ChangeType == ItemChangeType.Void ? l.Item.ChangeQty : l.EffectiveQty);
+            var key = $"{kind}\u0000{l.DishName}";
+
+            if (mergedAt.TryGetValue(key, out var at))
+            {
+                slips[at] = slips[at] with
+                {
+                    Qty = slips[at].Qty + qty,
+                    Remark = string.IsNullOrWhiteSpace(slips[at].Remark) ? l.Remark : slips[at].Remark
+                };
+                continue;
+            }
+
+            mergedAt[key] = slips.Count;
+            slips.Add(new KitchenSlip(kind, table, l.DishName, qty, l.Unit, l.Remark));
+        }
+
+        return slips;
+    }
+
+    /// <summary>把一张永远补不出来的工单标成"不再打"，并留下原因</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "标记失败只影响这张工单的后续提示，不能让补打流程抛异常。")]
+    private void MarkUnprintable(PrintTicket ticket, string reason)
+    {
         try
         {
-            return JsonSerializer.Deserialize<long[]>(itemsJson) ?? [];
+            var row = _repos.PrintTickets.GetByKey(ticket.Id);
+
+            if (row is null)
+            {
+                return;
+            }
+
+            row.Status = TicketStatus.Voided;
+            row.ErrMsg = reason;
+            _repos.PrintTickets.Update(row, ticket.Id);
         }
-        catch (JsonException)
+        catch (Exception ex)
         {
-            return [];
+            _sink.Report(
+                Steps.PrintReprint,
+                StepVerdict.Degraded,
+                $"工单 {ticket.Id} 无法补打，但「不再打」的标记没写进去（{ex.Message}）",
+                ticket.OrderId,
+                null,
+                reason,
+                _now);
         }
+    }
+
+    /// <summary>工单内容（落库格式）</summary>
+    /// <param name="Slips">出纸内容快照 —— 明细被删之后靠它补打</param>
+    /// <param name="Rows">明细行 id（回写归属用；旧格式只有这一项）</param>
+    private sealed record TicketContent(IReadOnlyList<KitchenSlip> Slips, IReadOnlyList<long> Rows)
+    {
+        public static TicketContent Empty { get; } = new([], []);
     }
 
     // ─────────────────────────── 内部 ───────────────────────────
@@ -745,6 +874,7 @@ public sealed class PrintService
         long orderId,
         string ticketType,
         IReadOnlyList<long> rowIds,
+        IReadOnlyList<KitchenSlip> slips,
         int slipCount,
         Printer? printer,
         int cols,
@@ -761,7 +891,9 @@ public sealed class PrintService
             PaperCols = cols,
             // 张数 = 纸的张数（一道菜一张），不是明细行数
             ItemCount = slipCount,
-            ItemsJson = JsonSerializer.Serialize(rowIds),
+            // **存内容快照**（不只是行 id）：撤销退菜是物理删行，
+            // 只按 id 现查会让事后补打静默少行
+            ItemsJson = JsonSerializer.Serialize(new TicketContent(slips, rowIds)),
             PrintMode = printMode,
             Status = TicketStatusPending,
             OperatorId = operatorId,
