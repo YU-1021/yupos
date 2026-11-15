@@ -1,9 +1,53 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using YuPos.Domain.Runtime;
 
 namespace YuPos.App.Input;
+
+/// <summary>
+/// 只在"焦点不在输入框里"时才执行的命令包装。
+/// </summary>
+/// <remarks>
+/// <para>
+/// WPF 的 <see cref="KeyBinding"/> 挂在窗口上，<b>不管焦点在哪都会触发</b>。
+/// 于是收银员在「临时菜品」名称框里打字、顺手按 F9（想回主菜单看桌台）时，
+/// <c>Navigate</c> 会新建页面，把整份购物车（`DraftCart`）连同页面一起丢掉 ——
+/// 已经点的五道菜凭空消失，没有任何提示。
+/// </para>
+/// <para>
+/// 这里判断 <see cref="Keyboard.FocusedElement"/> 是不是文本输入控件，
+/// 是就不执行（也不吞掉按键：让文本框自己处理 F9 之外的东西）。
+/// </para>
+/// </remarks>
+internal sealed class FocusAwareCommand(ICommand inner) : ICommand
+{
+    private readonly ICommand _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+
+    public event EventHandler? CanExecuteChanged
+    {
+        add => _inner.CanExecuteChanged += value;
+        remove => _inner.CanExecuteChanged -= value;
+    }
+
+    /// <summary>焦点是否落在"用户正在输入"的控件里</summary>
+    public static bool IsTextInputFocused =>
+        Keyboard.FocusedElement is TextBoxBase;
+
+    public bool CanExecute(object? parameter) =>
+        !IsTextInputFocused && _inner.CanExecute(parameter);
+
+    public void Execute(object? parameter)
+    {
+        if (!CanExecute(parameter))
+        {
+            return;
+        }
+
+        _inner.Execute(parameter);
+    }
+}
 
 /// <summary>
 /// 把 <see cref="AppShortcuts"/> 的表变成真正生效的 WPF 键绑定。
@@ -67,7 +111,13 @@ public sealed class ShortcutRouter
                 continue;
             }
 
-            bindings.Add(new KeyBinding(command, ParseKey(shortcut.Key), ModifierKeys.None));
+            // **正在文本框里打字时不响应导航类快捷键**：
+            // 点单页点了一桌菜还没开单，在「临时菜品」名称框里打字时顺手按 F9，
+            // 会把整个 DraftCart 连同页面一起丢掉（Navigate 会新建页面），没有任何提示。
+            bindings.Add(new KeyBinding(
+                new FocusAwareCommand(command),
+                ParseKey(shortcut.Key),
+                ModifierKeys.None));
         }
 
         root.InputBindings.Clear();

@@ -147,6 +147,57 @@ public class SessionServiceTests : IDisposable
         Assert.True(op.Id > 0);
     }
 
+    /// <summary>
+    /// 免口令时可以切到另一个操作员（审计 A14）。
+    /// </summary>
+    /// <remarks>
+    /// 隐含操作员恒取"第一个启用的人"，两个店员轮班时单据经手人全同 ——
+    /// 退菜、作废、抹零事后查不出是谁做的。这条给了免口令场景下一个换人的入口。
+    /// </remarks>
+    [Fact]
+    public void 免口令时可以切到另一个操作员()
+    {
+        using var services = _host.CreateServicesForTest();
+
+        var first = services.Session.SignIn();
+        var second = services.SettingsAdmin.AddOperator("晚班小李", YuPos.Domain.Entities.OperatorRole.Cashier);
+
+        var switched = services.Session.SignInAs(second.Id);
+
+        Assert.Equal(second.Id, switched.Id);
+        Assert.Equal(second.Id, services.Session.RequireOperatorId());
+        Assert.NotEqual(first.Id, services.Session.RequireOperatorId());
+    }
+
+    /// <summary>设了口令时不许绕过登录页换人。</summary>
+    [Fact]
+    public void 设了口令时不能直接切操作员()
+    {
+        using var services = _host.CreateServicesForTest();
+
+        services.Session.SignIn();
+        var second = services.SettingsAdmin.AddOperator("晚班小李", YuPos.Domain.Entities.OperatorRole.Cashier);
+
+        SetPassword(services, "1234");
+
+        var ex = Assert.Throws<DomainValidationException>(() => services.Session.SignInAs(second.Id));
+
+        Assert.Contains("登录页", ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>停用的人不能被切成当前操作员。</summary>
+    [Fact]
+    public void 停用的操作员不能切换过去()
+    {
+        using var services = _host.CreateServicesForTest();
+
+        services.Session.SignIn();
+        var second = services.SettingsAdmin.AddOperator("晚班小李", YuPos.Domain.Entities.OperatorRole.Cashier);
+        services.SettingsAdmin.SetEnabled(second.Id, false);
+
+        Assert.Throws<DomainValidationException>(() => services.Session.SignInAs(second.Id));
+    }
+
     [Fact]
     public void 会话变化会通知界面()
     {

@@ -238,6 +238,14 @@ public partial class MainWindow : Window
 
     private void OnSignOut(object sender, RoutedEventArgs e)
     {
+        // 免口令时"登出"没有意义（Reset 会立刻自动再登进同一个人），
+        // 这时按钮的语义是"换一个人来收银"
+        if (!_services.Session.HasPassword)
+        {
+            SwitchOperator();
+            return;
+        }
+
         _services.Session.SignOut();
         _currentPage = null;
         PageHost.Content = null;
@@ -245,6 +253,54 @@ public partial class MainWindow : Window
         // 顺手把口令框清干净，下一个人不用先删掉上一个人输了一半的内容
         _loginPage.Reset();
         RefreshChrome();
+    }
+
+    /// <summary>
+    /// 免口令时切换操作员。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么必须有</b>：隐含操作员恒取"第一个启用的人"，两个店员轮班时
+    /// 单据经手人全是同一个人 —— 退菜、作废、抹零这些操作事后查不出是谁做的，
+    /// 而这套系统所有留痕都靠它。
+    /// </remarks>
+    private void SwitchOperator()
+    {
+        var options = _services.Config.Operators
+            .Where(o => o.IsEnabled)
+            .Select(o => (o.Id, o.Name))
+            .ToList();
+
+        if (options.Count <= 1)
+        {
+            System.Windows.MessageBox.Show(
+                "现在只有一个启用的操作员，没有可切换的人。\n\n"
+                + "要加人请在 app-config.json 的 operators 段里添加（或先启用已有的人）。",
+                "切换操作员",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var dialog = new ChoiceDialog("切换操作员", "这一班是谁在收银？", options) { Owner = this };
+
+        if (dialog.ShowDialog() != true || dialog.SelectedId is not { } id)
+        {
+            return;
+        }
+
+        try
+        {
+            _services.Session.SignInAs(id);
+            RefreshChrome();
+        }
+        catch (Domain.DomainValidationException ex)
+        {
+            System.Windows.MessageBox.Show(
+                ex.Message,
+                "切换操作员",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
 
     // ─────────────────────── 顶栏 ───────────────────────
@@ -263,11 +319,9 @@ public partial class MainWindow : Window
         ModeText.Text = simulating ? "模拟模式（不会真实扣款与打印）" : "生产模式";
         ModeText.Foreground = (System.Windows.Media.Brush)FindResource(simulating ? "Danger" : "Ok");
 
-        // 「切换操作员」只在设了口令时才有意义：免口令时登出立刻又自动进去，
-        // 按钮点了跟没点一样 —— 不如不显示，免得让人以为程序坏了。
-        SignOutButton.Visibility = signedIn && _services.Session.HasPassword
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        // 「切换操作员」在免口令时也有用：那是有多个店员轮班时区分经手人的唯一入口。
+        // （设了口令时它是登出；免口令时它是换人 —— 见 OnSignOut。）
+        SignOutButton.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
 
         LoginGate.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
         PageHost.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;

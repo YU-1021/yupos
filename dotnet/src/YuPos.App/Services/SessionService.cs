@@ -77,6 +77,35 @@ public sealed class SessionService
         Changed?.Invoke();
     }
 
+    /// <summary>
+    /// 直接切到某个操作员（免口令时用）。
+    /// </summary>
+    /// <param name="operatorId">操作员 id</param>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么需要它</b>：免口令时 <see cref="ImplicitOperator"/> 恒取"第一个启用的人"，
+    /// 于是两个店员轮班时，早班与晚班的单子经手人完全相同，而且与真实点击人无关 ——
+    /// 退菜、作废、抹零这些"改已经发生的事"事后查不出是谁做的。
+    /// </para>
+    /// <para>
+    /// <b>设了店铺口令时不允许绕过</b>：那时候换人应当从登录页重新进。
+    /// </para>
+    /// </remarks>
+    public Operator SignInAs(long operatorId)
+    {
+        if (HasPassword)
+        {
+            throw new DomainValidationException("已设置店铺口令，切换操作员请从登录页重新进入");
+        }
+
+        var row = _config.Operators.FirstOrDefault(o => o.Id == operatorId && o.IsEnabled)
+            ?? throw new DomainValidationException($"操作员 {operatorId} 不存在，或已被停用");
+
+        Current = AppConfigFile.ToEntity(row);
+        Changed?.Invoke();
+        return Current;
+    }
+
     /// <summary>顶栏显示的名字</summary>
     public string DisplayName => Current?.Name ?? "未登录";
 

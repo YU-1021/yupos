@@ -35,17 +35,29 @@ public partial class App : System.Windows.Application
     /// <summary>界面线程连续出错的次数（用来判断"是不是该让人重启"）</summary>
     private int _uiExceptionCount;
 
-    private DateTime _firstUiExceptionAt;
+    private DateTime _windowStartAt;
 
+    /// <summary>记一次界面异常，并按"最近一分钟内"的滑动窗口计数</summary>
+    /// <remarks>
+    /// 原来只在第一次异常时记时间、之后再没更新过，于是"连续出错建议重启"
+    /// 只对启动后的第一分钟有效 —— 收银机连开几天时，那个判断永远不会再触发。
+    /// </remarks>
     private void NoteUiException()
     {
-        if (_uiExceptionCount == 0)
+        var now = DateTime.Now;
+
+        if (_uiExceptionCount == 0 || now - _windowStartAt > ExceptionWindow)
         {
-            _firstUiExceptionAt = DateTime.Now;
+            _windowStartAt = now;
+            _uiExceptionCount = 1;
+            return;
         }
 
         _uiExceptionCount++;
     }
+
+    /// <summary>"连续出错"的统计窗口</summary>
+    private static readonly TimeSpan ExceptionWindow = TimeSpan.FromMinutes(1);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Design",
@@ -232,28 +244,26 @@ public partial class App : System.Windows.Application
 
         var healed = MainWindow is MainWindow main && main.ReloadCurrentPage();
 
-        if (_uiExceptionCount >= 3 && DateTime.Now - _firstUiExceptionAt < TimeSpan.FromMinutes(1))
+        if (_uiExceptionCount >= 3 && DateTime.Now - _windowStartAt <= ExceptionWindow)
         {
-            MessageBox.Show(
+            ShowFatal(
                 $"程序刚才连续出错 {_uiExceptionCount} 次，已写入日志。\n\n" +
                 $"最后一次：{e.Exception.Message}\n\n" +
                 $"日志：{AppLog.CurrentFile}\n\n" +
                 "建议记下手上的单、重启程序再继续。",
                 "yupos 出错了",
-                MessageBoxButton.OK,
                 MessageBoxImage.Warning);
 
             _uiExceptionCount = 0;
             return;
         }
 
-        MessageBox.Show(
+        ShowFatal(
             $"刚才有一次操作出错了，已经记进日志。\n\n" +
             $"原因：{e.Exception.Message}\n\n" +
             (healed ? "界面已自动重载，可以继续用。\n\n" : string.Empty) +
             $"日志：{AppLog.CurrentFile}",
             "yupos 出错了",
-            MessageBoxButton.OK,
             MessageBoxImage.Warning);
     }
 
@@ -275,8 +285,29 @@ public partial class App : System.Windows.Application
     /// 那时界面已经起来了，样式统一更重要。
     /// </para>
     /// </remarks>
-    private static void ShowFatal(string text, string title, MessageBoxImage icon) =>
-        System.Windows.MessageBox.Show(text, title, MessageBoxButton.OK, icon);
+    /// <summary>
+    /// 弹一个"救命"对话框（**原生控件，不走 HandyControl**）。
+    /// </summary>
+    /// <remarks>
+    /// 崩溃兜底本身可能在"资源/XAML 加载失败"时被调用 —— 那种时候再构造
+    /// HandyControl 的弹窗会二次抛，直接落进"处理异常时又抛异常"的死循环。
+    /// 自己再包一层 try：弹不出来就算了，日志已经写了。
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "崩溃兜底里的兜底：弹窗失败不能再抛。")]
+    private static void ShowFatal(string text, string title, MessageBoxImage icon)
+    {
+        try
+        {
+            System.Windows.MessageBox.Show(text, title, MessageBoxButton.OK, icon);
+        }
+        catch
+        {
+            // 见方法注释
+        }
+    }
 
     /// <summary>
     /// 非界面线程异常：进程保不住了，至少把遗言写下来。
