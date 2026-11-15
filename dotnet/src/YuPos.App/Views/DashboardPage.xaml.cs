@@ -202,6 +202,13 @@ public partial class DashboardPage : UserControl
 
         _steps.Clear();
 
+        // **数据层告警也放这里**：某一行 qty 被手工写坏时，读取会按默认值继续，
+        // 但"金额按 0 算"这种事必须有人看得见 —— 否则错得很安静。
+        foreach (var warning in YuPos.Data.Diagnostics.DataWarnings.All)
+        {
+            _steps.Add(new StepRow("数据告警", warning));
+        }
+
         foreach (var e in events)
         {
             _steps.Add(new StepRow(
@@ -210,7 +217,7 @@ public partial class DashboardPage : UserControl
         }
 
         StepList.ItemsSource = _steps;
-        StepEmptyText.Visibility = events.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        StepEmptyText.Visibility = _steps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static string StepText(string step) => step switch
