@@ -41,6 +41,26 @@ public sealed class MenuService
     /// <summary>重新从磁盘读菜单（有人在记事本里改完保存了，不用重启程序）</summary>
     public void Reload() => _catalog.ReloadFromDisk();
 
+    /// <summary>导出成文本（写文件的事由界面做：这样服务层不碰文件对话框）</summary>
+    public string ExportText() => MenuFile.Serialize(_catalog.Snapshot());
+
+    /// <summary>
+    /// 导入一份菜单文本（覆盖式）。
+    /// </summary>
+    /// <remarks>
+    /// <b>先整份校验再落盘</b>：导入是"一次换掉全部菜单"，写坏了店主当场就没法点菜了。
+    /// 所以顺序是 解析校验 → 原子写（自动留 .bak）→ 成功后内存才换新；
+    /// 解析失败时现有菜单与磁盘文件一个字都不动。
+    /// </remarks>
+    /// <exception cref="DomainValidationException">内容不合法（会说明是哪条不对）</exception>
+    public void Import(string json)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+
+        // 走 Parse 的完整校验（格式版本 / 重名 / 重号 / 价格 / 分类存在）
+        _catalog.Replace(MenuFile.Parse(json));
+    }
+
     // ─────────────────────────── 分类 ───────────────────────────
 
     /// <summary>全部分类（按排序号）</summary>

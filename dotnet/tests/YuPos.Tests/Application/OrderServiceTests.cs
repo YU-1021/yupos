@@ -45,6 +45,7 @@ public sealed class TempDatabase : IDisposable
         Menu = MenuCatalog.Load(ConfigDirectory, exporter: TestMenuDocument, now: () => Now);
 
         Tables = new TableService(Repositories, Config);
+        SettingsService = new YuPos.Application.Settings.SettingsService(Repositories, Config);
 
         OperatorId = Config.Operators.First(o => o.IsEnabled).Id;
     }
@@ -76,6 +77,9 @@ public sealed class TempDatabase : IDisposable
 
     /// <summary>桌台服务（读写本实例的 app-config.json）</summary>
     public TableService Tables { get; }
+
+    /// <summary>设置服务（操作员 + 配置文件导出导入）</summary>
+    public YuPos.Application.Settings.SettingsService SettingsService { get; }
 
     public SqliteConnection Connection { get; }
 

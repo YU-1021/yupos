@@ -59,6 +59,31 @@ public sealed class SettingsService
     /// <summary>重新从磁盘读配置（记事本改完用）</summary>
     public void Reload() => _config.ReloadFromDisk();
 
+    /// <summary>导出成文本（写文件的事由界面做）</summary>
+    public string ExportText() => AppConfigFile.Serialize(_config.Snapshot());
+
+    /// <summary>
+    /// 导入一份配置文本（覆盖式：桌台/操作员/打印机整份替换）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>先整份校验再落盘</b>：导入会一次换掉全部桌台、操作员与打印机 ——
+    /// 写坏了店主连开台、登录都做不了。所以顺序是 解析校验 → 原子写（自动留 .bak）
+    /// → 成功后内存才换新；解析失败时现有配置与磁盘文件一个字都不动。
+    /// </para>
+    /// <para>
+    /// 口令哈希跟着导入（否则导完登录就丢）；历史订单里的 <c>operator_id</c> 是快照，
+    /// 不受这次替换影响。
+    /// </para>
+    /// </remarks>
+    /// <exception cref="DomainValidationException">内容不合法（会说明是哪条不对）</exception>
+    public void Import(string json)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+
+        _config.Replace(AppConfigFile.Parse(json));
+    }
+
     // ─────────────────────────── 操作员 ───────────────────────────
 
     /// <summary>全部操作员</summary>
