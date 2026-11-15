@@ -44,13 +44,15 @@ public sealed class PrintDispatcher
     /// <param name="kind">单据类型（用于文件名与日志）</param>
     /// <param name="label">附加标签，可空</param>
     /// <param name="paperCols">纸宽列数</param>
+    /// <param name="verify">本次投递的确认参数；为空则用装配时的默认策略</param>
     public PrintResult Dispatch(
         string? printerName,
         byte[] buffer,
         string content,
         string kind,
         string? label = null,
-        int? paperCols = null)
+        int? paperCols = null,
+        PrintVerifyOptions? verify = null)
     {
         ArgumentNullException.ThrowIfNull(buffer);
 
@@ -74,7 +76,7 @@ public sealed class PrintDispatcher
             printerName,
             buffer,
             $"{kind}{(string.IsNullOrWhiteSpace(label) ? string.Empty : $" {label}")}",
-            _verify());
+            verify ?? _verify());
     }
 
     /// <summary>发送开钱箱指令（走小票机的 ESC/POS 脉冲）</summary>

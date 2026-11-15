@@ -163,6 +163,12 @@ public sealed class PrintService
     private const string TicketStatusSuccess = TicketStatus.Success;
     private const string TicketStatusFail = TicketStatus.Fail;
 
+    /// <summary>一批投递总共允许多久去"确认出纸"（不是每张各算）</summary>
+    private const long BatchVerifyBudgetMs = 3000;
+
+    /// <summary>剩余预算低于这个数就不再等确认（等也等不到结论，只是白卡界面）</summary>
+    private const long MinimumVerifyBudgetMs = 200;
+
     private readonly Repositories _repos;
     private readonly OrderService _orders;
     private readonly PrintDispatcher _dispatcher;
@@ -260,6 +266,9 @@ public sealed class PrintService
         var confirmed = 0;
         var submitted = 0;
 
+        // 整批共用一份"确认预算"（见 VerifyFor）：打印机离线时不至于每张各卡 2 秒
+        var deadline = Environment.TickCount64 + BatchVerifyBudgetMs;
+
         foreach (var slip in slips)
         {
             var text = KitchenSlipTemplate.RenderText(slip, cols);
@@ -267,7 +276,7 @@ public sealed class PrintService
 
             // 标签带上"首菜单/加菜单"，诊断文件名就成了 kitchen-first-小炒肉 / kitchen-add-小炒肉。
             // 同一样菜在首菜单与加菜单里各一张时，光看文件名也能分清是哪一张
-            var one = Dispatch(JobKitchen, printer, buffer, text, SlipLabel(slip), cols, files);
+            var one = Dispatch(JobKitchen, printer, buffer, text, SlipLabel(slip), cols, files, VerifyFor(deadline));
 
             switch (one.Delivery)
             {
@@ -289,11 +298,16 @@ public sealed class PrintService
         var verdict = PrintOutcome.VerdictOf(confirmed, submitted, slips.Count);
         var message = Describe(confirmed, submitted, slips.Count, failuresText);
 
-        UpdateTicketStatus(ticketId, TicketStatusOf(confirmed, submitted, slips.Count), message);
-        RecordLog(orderId, JobKitchen, printer, cols, slips.Count, verdict, message, operatorId);
-
-        // **投递之后**才标记已派发；打印失败也标记（见类注释里的取舍）
+        // **先标记已派发，再写工单状态，最后落日志**。
+        // 顺序不能反：标记是唯一影响"下次还会不会重出这张"的一步。
+        // 原来先写日志、后标记，于是写日志失败（磁盘满 / print_log 的 CHECK 撞约束）
+        // 就会留下"纸已经出来了、但明细还是待出单"的状态 —— 收银员再点一次就重复出纸。
         _orders.MarkKitchenDispatched(orderId, plan.RowIds, ticketId);
+
+        UpdateTicketStatus(ticketId, TicketStatusOf(confirmed, submitted, slips.Count), message);
+
+        // 日志是旁路：写不进去也要把结论带回界面并上报，不许反过来打断主流程
+        TryRecordLog(orderId, JobKitchen, printer, cols, slips.Count, verdict, message, operatorId);
 
         var kinds = string.Join("、", slips.Select(s => s.Kind).Distinct(StringComparer.Ordinal));
 
@@ -468,7 +482,7 @@ public sealed class PrintService
             _ => $"小票未送达：{one.Message}"
         };
 
-        RecordLog(orderId, JobReceipt, printer, cols, 1, verdict, message, operatorId);
+        TryRecordLog(orderId, JobReceipt, printer, cols, 1, verdict, message, operatorId);
 
         _sink.Report(
             Steps.PrintReceipt,
@@ -584,11 +598,14 @@ public sealed class PrintService
         var confirmed = 0;
         var submitted = 0;
 
+        var deadline = Environment.TickCount64 + BatchVerifyBudgetMs;
+
         foreach (var slip in slips)
         {
             var text = KitchenSlipTemplate.RenderText(slip, cols);
             var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols);
-            var one = Dispatch(JobKitchen, printer, buffer, text, $"补打 {ticket.TicketNo}", cols, files);
+            var one = Dispatch(
+                JobKitchen, printer, buffer, text, $"补打 {ticket.TicketNo}", cols, files, VerifyFor(deadline));
 
             switch (one.Delivery)
             {
@@ -615,7 +632,7 @@ public sealed class PrintService
             ? $"已补打 {ticket.TicketNo}（{slips.Count} 张，已确认出纸）"
             : $"补打 {ticket.TicketNo}：{Describe(confirmed, submitted, slips.Count, failuresText)}";
 
-        RecordLog(ticket.OrderId, JobKitchen, printer, cols, slips.Count, verdict, message, operatorId);
+        TryRecordLog(ticket.OrderId, JobKitchen, printer, cols, slips.Count, verdict, message, operatorId);
 
         // 补打**全部确认**后才把原来那张工单记为"最终打出来了"。
         //
@@ -775,11 +792,12 @@ public sealed class PrintService
         string text,
         string? label,
         int cols,
-        List<string> files)
+        List<string> files,
+        PrintVerifyOptions? verify = null)
     {
         try
         {
-            var result = _dispatcher.Dispatch(printer?.Name, buffer, text, jobType, label, cols);
+            var result = _dispatcher.Dispatch(printer?.Name, buffer, text, jobType, label, cols, verify);
 
             if (result.FilePath is not null)
             {
@@ -788,12 +806,41 @@ public sealed class PrintService
 
             return result;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException)
+        catch (Exception ex) when (ex is not DomainException)
         {
             // 打印失败不能让整笔业务失败：单已经开了、钱已经收了，
-            // 纸没出来是"少一张纸"，不该把已完成的收款回滚
+            // 纸没出来是"少一张纸"，不该把已完成的收款回滚。
+            // **不能只接 IO/InvalidOperation**：输出目录不可写会抛
+            // UnauthorizedAccessException，它会一路穿到界面触发全局兜底整页重建，
+            // 而那时工单已经建好、明细还没标派发 —— 下次出单就重复出纸。
             return new PrintResult(PrintDelivery.Failed, false, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// 这一批投递的确认预算。
+    /// </summary>
+    /// <remarks>
+    /// <b>按"整批"给预算，而不是"每张 2 秒"</b>：打印机离线时逐菜投递会变成
+    /// 10 道菜 × 2 秒 = 20 秒同步阻塞（界面假死，收银员以为程序崩了去强杀，
+    /// 正好落在"纸出来了但没标派发"的窗口里）。整批封顶之后最坏也只卡几秒，
+    /// 后面的纸直接按"已提交未确认"处理 —— 那是事实，也是要人去看一眼的事。
+    /// </remarks>
+    private PrintVerifyOptions VerifyFor(long deadline)
+    {
+        if (!_settings.Printer.VerifyDelivery)
+        {
+            return PrintVerifyOptions.Off;
+        }
+
+        var remaining = deadline - Environment.TickCount64;
+
+        // 预算用完就不再等：剩下的纸一律"已提交未确认"，绝不谎报确认
+        return remaining < MinimumVerifyBudgetMs
+            ? PrintVerifyOptions.Off
+            : new PrintVerifyOptions(
+                true,
+                (int)Math.Min(remaining, _settings.Printer.VerifyTimeoutMs));
     }
 
     /// <summary>
@@ -857,6 +904,44 @@ public sealed class PrintService
         ticket.Status = status;
         ticket.ErrMsg = status == TicketStatusSuccess ? null : message;
         _repos.PrintTickets.Update(ticket, ticketId);
+    }
+
+    /// <summary>
+    /// 写一行打印日志（**旁路**）—— 失败只上报，绝不打断出单。
+    /// </summary>
+    /// <remarks>
+    /// 日志没写进去的后果只是"少一条记录"；让它抛出去则会把已经打出来的纸
+    /// 变成"没标已派发"，下次出单重复出纸 —— 两害相权，这才是更大的那个。
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "打印日志是旁路：写不进去只能上报，不能让一次已完成的出单失败。")]
+    private void TryRecordLog(
+        long orderId,
+        string jobType,
+        Printer? printer,
+        int cols,
+        int itemCount,
+        PrintVerdict verdict,
+        string message,
+        long operatorId)
+    {
+        try
+        {
+            RecordLog(orderId, jobType, printer, cols, itemCount, verdict, message, operatorId);
+        }
+        catch (Exception ex)
+        {
+            _sink.Report(
+                jobType == JobReceipt ? Steps.PrintReceipt : Steps.PrintKitchen,
+                StepVerdict.Degraded,
+                $"纸已投递，但打印日志没写进去（{ex.Message}）",
+                orderId,
+                null,
+                ex.GetType().Name,
+                _now);
+        }
     }
 
     private void RecordLog(

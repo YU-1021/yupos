@@ -85,10 +85,52 @@ public static class TextLayout
     }
 
     /// <summary>右对齐并用空格补到指定宽度</summary>
+    /// <remarks>
+    /// 超宽时**从左边截断**（保留右端）：这一列装的是金额与数量，
+    /// 小数部分比高位更重要 —— "12800.00" 截成 "12800.0" 顾客会以为少收了一毛，
+    /// 而截成 "2800.00" 至少还能看出个位数被吃掉。
+    /// </remarks>
     public static string PadLeft(string? text, int width)
     {
-        var truncated = Truncate(text, width);
+        var value = text ?? string.Empty;
+        var truncated = TruncateLeft(value, width);
         return new string(' ', Math.Max(0, width - Width(truncated))) + truncated;
+    }
+
+    /// <summary>从左侧截断，保留右端（用于金额、数量这类右对齐数字列）</summary>
+    public static string TruncateLeft(string? text, int width)
+    {
+        var value = text ?? string.Empty;
+
+        if (width <= 0)
+        {
+            return string.Empty;
+        }
+
+        if (Width(value) <= width)
+        {
+            return value;
+        }
+
+        // 从右往左累加，直到放不下（保证不会切半个汉字）
+        var taken = new List<char>();
+        var used = 0;
+
+        for (var i = value.Length - 1; i >= 0; i--)
+        {
+            var chWidth = IsWide(value[i]) ? 2 : 1;
+
+            if (used + chWidth > width)
+            {
+                break;
+            }
+
+            taken.Add(value[i]);
+            used += chWidth;
+        }
+
+        taken.Reverse();
+        return new string([.. taken]);
     }
 
     /// <summary>居中并用空格补齐（左侧少一个空格时靠左，与旧版一致）</summary>
@@ -111,11 +153,13 @@ public static class TextLayout
         return PadRight(left, leftWidth) + r;
     }
 
-    /// <summary>三列排版：名称 / 数量 / 金额（数量 5 列、金额 10 列）</summary>
+    /// <summary>三列排版：名称 / 数量 / 金额（数量 5 列、金额按内容取宽，下限 10）</summary>
     public static string ThreeCols(string? name, string? qty, string? amount, int width)
     {
         const int qtyWidth = 5;
-        const int amountWidth = 10;
+
+        // 与 FourCols 同理：金额列跟着内容长，绝不让 PadLeft 从左边吃掉数字
+        var amountWidth = Math.Max(10, Width(amount ?? string.Empty));
         var nameWidth = Math.Max(4, width - qtyWidth - amountWidth);
 
         return PadRight(name, nameWidth) + PadLeft(qty, qtyWidth) + PadLeft(amount, amountWidth);
@@ -151,12 +195,22 @@ public static class TextLayout
     /// 长菜名在 58mm 上会被截断（带省略号），这是"四列 + 窄纸"的必然；
     /// 想让菜名完整就登记一台 80mm 的小票机。
     /// </para>
+    /// <para>
+    /// <b>数字列按内容取宽，绝不截断金额</b>：`Money.ToYuanText` 不带千分位，
+    /// 所以 10000 元以上就是 8 个字符，超过原来固定的 7 列 —— 那时
+    /// `PadLeft` 会把 `12800.00` 截成 `12800.0`，顾客看到的钱和实收不一样。
+    /// 宁可挤窄菜名列，也不能让金额少一位。
+    /// </para>
     /// </remarks>
     public static string FourCols(string? name, string? price, string? qty, string? amount, int width)
     {
         const int qtyWidth = 5;
-        const int priceWidth = 7;
-        const int amountWidth = 7;
+
+        // 金额与单价按实际内容取宽（下限仍是 7，保证表头能对齐）
+        var priceWidth = Math.Max(7, Width(price ?? string.Empty));
+        var amountWidth = Math.Max(7, Width(amount ?? string.Empty));
+
+        // 名称列吃掉剩下的；实在挤不下就压到 4 列（宁可菜名带省略号，也不能糊掉金额）
         var nameWidth = Math.Max(4, width - qtyWidth - priceWidth - amountWidth);
 
         return PadRight(TruncateEllipsis(name, nameWidth), nameWidth)

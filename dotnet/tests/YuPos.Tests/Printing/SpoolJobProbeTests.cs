@@ -193,12 +193,30 @@ public class SpoolJobProbeTests
         var offline = new PrinterStatusSnapshot(PrinterStatusBits.Offline, 0);
         Assert.False(offline.CanPrint);
         Assert.Contains("脱机", string.Join("；", offline.Problems), StringComparison.Ordinal);
+    }
 
-        // 勾了"脱机使用打印机"：Status 可能是干净的，但任务永远不会出来
+    /// <summary>
+    /// **"脱机使用"只提醒、不拦截**。
+    /// </summary>
+    /// <remarks>
+    /// 这个属性通常由打印后台在"成功打印一个作业"之后自动清除。
+    /// 如果程序一看到它就拒绝投递，就永远不会有那次成功 —— 属性永不清除，
+    /// 这台打印机在本机永久打不出单，界面上也没有"强制再试一次"的出口。
+    /// 反向验证点：把它挪进 <c>BlockingProblems</c>，本用例必红。
+    /// </remarks>
+    [Fact]
+    public void 脱机使用只提醒不拦截()
+    {
         var workOffline = new PrinterStatusSnapshot(0, PrinterStatusBits.AttributeWorkOffline);
+
         Assert.True(workOffline.WorkOffline);
-        Assert.False(workOffline.CanPrint);
-        Assert.Contains("脱机使用", string.Join("；", workOffline.Problems), StringComparison.Ordinal);
+
+        // 不再拦投递
+        Assert.True(workOffline.CanPrint);
+        Assert.Empty(workOffline.BlockingProblems);
+
+        // 但要出现在提醒里（文案仍能让人看到）
+        Assert.Contains("脱机使用", string.Join("；", workOffline.Warnings), StringComparison.Ordinal);
     }
 
     /// <summary>

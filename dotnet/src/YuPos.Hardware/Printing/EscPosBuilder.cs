@@ -59,7 +59,7 @@ public sealed class EscPosBuilder
             _nodes.Add(EscPosCommands.Bold(true));
         }
 
-        _nodes.Add(Gb18030.Instance.GetBytes((text ?? string.Empty) + "\n"));
+        _nodes.Add(Gb18030.Instance.GetBytes(Sanitize(text) + "\n"));
 
         if (boldOn)
         {
@@ -106,10 +106,57 @@ public sealed class EscPosBuilder
 
         _nodes.Add(EscPosCommands.FontB(true));
         _nodes.Add(EscPosCommands.Align(align));
-        _nodes.Add(Gb18030.Instance.GetBytes(text + "\n"));
+        _nodes.Add(Gb18030.Instance.GetBytes(Sanitize(text) + "\n"));
         _nodes.Add(EscPosCommands.FontB(false));
 
         return this;
+    }
+
+    /// <summary>
+    /// 净化文本：**不允许把控制字符送进打印机**。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// ESC/POS 的指令就是 <c>0x1B</c>、<c>0x1C</c>、<c>0x1D</c> 开头的单字节序列，
+    /// 而 GB18030 会把 <c>U+001B</c> 原样编成 <c>0x1B</c>。于是只要有人把
+    /// 一个 ESC 字符粘进菜名或备注（从富文本/别的程序复制时会带出来），
+    /// 后面跟的字符就变成了**打印机指令**：
+    /// <c>"\x1B@"</c> 复位打印机（字号对齐全丢）、<c>"\x1DVA"</c> 直接切纸、
+    /// <c>"\x1Bp\x00\x19\xfa"</c> 弹钱箱。
+    /// </para>
+    /// <para>
+    /// 处理办法：除换行外的所有控制字符（以及 <c>0x7F</c>）替换成空格，
+    /// <c>\r</c> 直接丢弃（否则 Windows 的 <c>\r\n</c> 会多出一行空白）。
+    /// 换行只保留在 <see cref="Text"/> 之外显式使用的地方（<c>Small</c> 多行）。
+    /// </para>
+    /// </remarks>
+    private static string Sanitize(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        var builder = new System.Text.StringBuilder(text.Length);
+
+        foreach (var ch in text)
+        {
+            if (ch == '\r')
+            {
+                continue;
+            }
+
+            // 换行保留（多行内容靠它分行），其余控制字符一律变空格
+            if (ch != '\n' && (char.IsControl(ch) || ch == '\u007f'))
+            {
+                builder.Append(' ');
+                continue;
+            }
+
+            builder.Append(ch);
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>走纸</summary>
@@ -136,9 +183,7 @@ public sealed class EscPosBuilder
     {
         _nodes.Add((mode == 1 ? EscPosCommands.CutHalf : EscPosCommands.CutFull).ToArray());
         return this;
-    }
-
-    /// <summary>弹钱箱：0 二号脚 / 1 五号脚</summary>
+    }    /// <summary>弹钱箱：0 二号脚 / 1 五号脚</summary>
     public EscPosBuilder OpenDrawer(int pin = 0)
     {
         _nodes.Add((pin == 1 ? EscPosCommands.CashDrawerPin5 : EscPosCommands.CashDrawerPin2).ToArray());

@@ -63,21 +63,23 @@ public readonly record struct PrinterStatusSnapshot(uint Status, uint Attributes
         (Attributes & PrinterStatusBits.AttributeWorkOffline) != 0;
 
     /// <summary>
-    /// 现在这台机器**打不出纸**的原因（中文，可直接给人看）；能打就是空列表。
+    /// **拦截投递**的原因：这些位一置，纸就一定出不来。
     /// </summary>
     /// <remarks>
+    /// <para>
     /// 顺序从"最具体"到"最笼统"：用户看到"缺纸"比看到"打印机错误"有用得多。
+    /// </para>
+    /// <para>
+    /// <b>只放"确定打不出来"的位</b>。像"脱机使用"「联系不上」「驱动待更新」这类
+    /// 属于 <see cref="Warnings"/>：它们可能只是状态陈旧，而打印后台往往仍能排队、
+    /// 恢复后照样打出来 —— 当成硬失败拦掉会出事，见 <see cref="Warnings"/> 的说明。
+    /// </para>
     /// </remarks>
-    public IReadOnlyList<string> Problems
+    public IReadOnlyList<string> BlockingProblems
     {
         get
         {
             var list = new List<string>();
-
-            if (WorkOffline)
-            {
-                list.Add("打印机被设为「脱机使用」");
-            }
 
             if ((Status & PrinterStatusBits.PaperOut) != 0)
             {
@@ -129,6 +131,40 @@ public readonly record struct PrinterStatusSnapshot(uint Status, uint Attributes
                 list.Add("打印机正在被删除");
             }
 
+            if ((Status & PrinterStatusBits.Error) != 0 && list.Count == 0)
+            {
+                list.Add("打印机报错（但没说是哪种，请看面板）");
+            }
+
+            return list;
+        }
+    }
+
+    /// <summary>
+    /// **只提醒、不拦截**的状态：照常投递，把原因写进结果文案。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么"脱机使用"不能拦</b>：这个属性通常由打印后台在<b>成功打印一个作业之后</b>
+    /// 自动清除。如果程序一看到它就拒绝投递，就永远不会有那次成功 ——
+    /// 属性永不清除，这台打印机在本机<b>永久打不出单</b>，而且界面上没有任何"强制再试一次"的出口。
+    /// </para>
+    /// <para>
+    /// 同理，「联系不上 / 服务器离线 / 驱动待更新」是通信与维护状态，
+    /// 后台往往仍能排队并在恢复后打印 —— 拦掉只会让人白等。
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<string> Warnings
+    {
+        get
+        {
+            var list = new List<string>();
+
+            if (WorkOffline)
+            {
+                list.Add("打印机被设为「脱机使用」（仍会尝试投递）");
+            }
+
             if ((Status & PrinterStatusBits.NotAvailable) != 0)
             {
                 list.Add("打印后台联系不上打印机");
@@ -150,17 +186,20 @@ public readonly record struct PrinterStatusSnapshot(uint Status, uint Attributes
                 list.Add("纸张状态异常");
             }
 
-            if ((Status & PrinterStatusBits.Error) != 0 && list.Count == 0)
-            {
-                list.Add("打印机报错（但没说是哪种，请看面板）");
-            }
-
             return list;
         }
     }
 
-    /// <summary>现在能不能打（有没有致命位）</summary>
-    public bool CanPrint => Problems.Count == 0;
+    /// <summary>全部状态（拦截 + 提醒），只用于展示</summary>
+    public IReadOnlyList<string> Problems => [.. BlockingProblems, .. Warnings];
+
+    /// <summary>
+    /// 现在能不能投递 —— <b>只看 <see cref="BlockingProblems"/></b>。
+    /// </summary>
+    /// <remarks>
+    /// 提醒类状态不参与这个判断（原因见 <see cref="Warnings"/>）。
+    /// </remarks>
+    public bool CanPrint => BlockingProblems.Count == 0;
 
     /// <summary>状态位的原始十六进制（写进日志排障用）</summary>
     public string RawText =>
