@@ -25,7 +25,7 @@ public class TableServiceTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private TableService Tables => new(_db.Repositories);
+    private TableService Tables => _db.Tables;
 
     private long AddTable(string name, string area) => Tables.Add(name, area).Id;
 

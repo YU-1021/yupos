@@ -29,7 +29,7 @@ public partial class HomePage : UserControl
 
         InitializeComponent();
 
-        _map = new TableMapView(new TableService(services.Repositories));
+        _map = new TableMapView(services.Tables);
         _map.TableChosen += OnTableChosen;
         MapHost.Content = _map;
 

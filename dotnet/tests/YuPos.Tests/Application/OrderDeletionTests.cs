@@ -145,7 +145,7 @@ public class OrderDeletionTests : IDisposable
         var cancelled = _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
         _db.Orders.Cancel(cancelled.Id, "测试作废", _db.OperatorId);
 
-        var tablesBefore = _db.Repositories.DiningTables.All().Count;
+        var tablesBefore = _db.Config.Tables.Count;
         var dishesBefore = _db.Menu.Dishes.Count;
         var categoriesBefore = _db.Menu.Categories.Count;
         var operatorsBefore = _db.Repositories.Operators.All().Count;
@@ -157,8 +157,8 @@ public class OrderDeletionTests : IDisposable
         Assert.Empty(_db.Repositories.OrderItems.All());
         Assert.Empty(_db.Repositories.PayTransactions.All());
 
-        // 关键：菜单（menu.json）、桌台、操作员一个都不能少
-        Assert.Equal(tablesBefore, _db.Repositories.DiningTables.All().Count);
+        // 关键：菜单（menu.json）、桌台（app-config.json）、操作员一个都不能少
+        Assert.Equal(tablesBefore, _db.Config.Tables.Count);
         Assert.Equal(dishesBefore, _db.Menu.Dishes.Count);
         Assert.Equal(categoriesBefore, _db.Menu.Categories.Count);
         Assert.Equal(operatorsBefore, _db.Repositories.Operators.All().Count);
@@ -201,21 +201,14 @@ public class OrderDeletionTests : IDisposable
     [Fact]
     public void 清空后桌台恢复空闲()
     {
-        // 桌台图只显示"已登记的桌台"，所以要先登记一张
-        _db.Repositories.DiningTables.Insert(new YuPos.Domain.Entities.DiningTable
-        {
-            Name = "6",
-            Area = "大厅",
-            SortNo = 1,
-            IsEnabled = true,
-            CreatedAt = "2026-11-01 12:00:00"
-        });
+        // 桌台图只显示"已登记的桌台"，所以要先登记一张（桌台在 app-config.json）
+        _db.Tables.Add("6", "大厅");
 
         var cart = _db.CartWithStandardDish();
         cart.SetTable("6");
         _db.Orders.CreateOrder(cart, _db.OperatorId);
 
-        var tables = new YuPos.Application.Tables.TableService(_db.Repositories);
+        var tables = _db.Tables;
         Assert.Contains(tables.Map().SelectMany(g => g.Slots), s => s.IsOccupied);
 
         _db.Orders.DeleteAllOrders();

@@ -144,10 +144,27 @@
             Padding="8"
             BorderBrush="{StaticResource Line}"
             BorderThickness="0,1,0,0">
-            <TextBlock
-                Foreground="{StaticResource Muted}"
-                Text="桌名会直接显示在桌台图与小票上，也是订单关联的桌号。改名前请确认没有正在使用的单。"
-                TextWrapping="Wrap" />
+            <DockPanel LastChildFill="True">
+                <Button
+                    DockPanel.Dock="Right"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center"
+                    Click="OnReloadFromFile"
+                    Content="重新读取文件"
+                    ToolTip="在记事本里改完 app-config.json 保存后点这里 —— 不用重启程序" />
+
+                <StackPanel>
+                    <TextBlock
+                        Foreground="{StaticResource Muted}"
+                        Text="桌名会直接显示在桌台图与小票上，也是订单关联的桌号。改名前请确认没有正在使用的单。"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="ConfigFileText"
+                        Margin="0,4,0,0"
+                        Foreground="{StaticResource Muted}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </DockPanel>
         </Border>
     </Grid>
 </UserControl>

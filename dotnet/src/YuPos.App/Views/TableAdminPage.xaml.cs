@@ -31,7 +31,7 @@ public partial class TableAdminPage : UserControl
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        _tables = new TableService(services.Repositories);
+        _tables = services.Tables;
 
         InitializeComponent();
 
@@ -42,6 +42,9 @@ public partial class TableAdminPage : UserControl
     /// <summary>重新加载区域与桌台</summary>
     public void Reload()
     {
+        // 桌台的真相在文件里：把路径摊在界面上，店主才知道该改哪个文件
+        ConfigFileText.Text = $"配置文件：{_tables.ConfigPath}　（用记事本改完保存，点右边「重新读取文件」即可生效，不用重启）";
+
         var areas = _tables.Areas().ToList();
 
         // 没有桌台时也要能看到内置两个区域，否则第一次进来无从下手
@@ -110,6 +113,25 @@ public partial class TableAdminPage : UserControl
         }
 
         return result;
+    }
+
+    /// <summary>重新读一遍 app-config.json（记事本改完保存后用，不用重启程序）</summary>
+    private void OnReloadFromFile(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _tables.Reload();
+
+            // 文件里可能整个区域都没了，选中项要重新对齐
+            Reload();
+            ReloadTables();
+
+            ShowMessage("已重新读取配置文件", isError: false);
+        }
+        catch (DomainException ex)
+        {
+            ShowMessage(ex.Message, isError: true);
+        }
     }
 
     private void OnAdd(object sender, RoutedEventArgs e)

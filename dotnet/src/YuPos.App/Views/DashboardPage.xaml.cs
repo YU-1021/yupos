@@ -55,7 +55,9 @@ public partial class DashboardPage : UserControl
         MenuFileText.Text = _services.Menu.Path;
 
         var repos = _services.Repositories;
-        var tables = repos.DiningTables.All().Count;
+
+        // 桌台与菜单都在配置文件里，不在库里 —— 数错来源会让店主以为数据丢了
+        var tables = _services.Config.Tables.Count;
 
         // 菜单在 menu.json，不在库里 —— 数错来源会让店主以为菜单丢了
         var dishes = _services.MenuAdmin.AllDishes(includeDisabled: true).Count;

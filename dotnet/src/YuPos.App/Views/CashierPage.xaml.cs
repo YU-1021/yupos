@@ -50,7 +50,7 @@ public partial class CashierPage : UserControl
 
         // 左栏桌台图与点菜主页是同一个控件：
         // 找单方式与店里一致 —— 客人在哪一桌，就点哪一桌，不用在单号里认
-        _map = new TableMapView(new TableService(_services.Repositories));
+        _map = new TableMapView(_services.Tables);
         _map.TableChosen += OnTableChosen;
         MapHost.Content = _map;
 

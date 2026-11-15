@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using YuPos.Application.Menu;
 using YuPos.Application.Orders;
 using YuPos.Application.Printing;
+using YuPos.Application.Tables;
 using YuPos.Data.Files;
 using YuPos.Data.Repositories;
 using YuPos.Data.Settings;
@@ -52,6 +53,16 @@ public sealed class AppServices : IDisposable
 
         MenuAdmin = new MenuService(Menu, Repositories);
 
+        // 其余配置（桌台 / 操作员 / 打印机）也在文件里。
+        // settings 段仍以老配置文件为准，所以落盘时把当前生效的设置填进去。
+        Config = AppConfigStore.Load(
+            configDirectory,
+            exporter: () => AppConfigFile.FromDatabase(Repositories, Settings),
+            warn: warning => _bootWarnings.Add(warning),
+            liveSettings: () => Settings);
+
+        Tables = new TableService(Repositories, Config);
+
         OutputDir = OutputPaths.Resolve(settings.App.OutputDir);
         Printer = new PrintDispatcher(
             () => AppMode.Derive(Settings.App.Mode),
@@ -74,6 +85,12 @@ public sealed class AppServices : IDisposable
 
     /// <summary>菜单维护（读写 menu.json 并即时落盘）</summary>
     public MenuService MenuAdmin { get; }
+
+    /// <summary>其余配置的进程内真相（桌台 / 操作员 / 打印机，来自 app-config.json）</summary>
+    public AppConfigStore Config { get; }
+
+    /// <summary>桌台（读写 app-config.json 并即时落盘）</summary>
+    public TableService Tables { get; }
 
     /// <summary>数据库连接（WAL、外键开、busy_timeout=5000）</summary>
     public SqliteConnection Connection { get; }

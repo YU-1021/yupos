@@ -1,7 +1,7 @@
+using YuPos.Data.Files;
 using YuPos.Data.Repositories;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
-using YuPos.Domain.Runtime;
 
 namespace YuPos.Application.Tables;
 
@@ -23,6 +23,12 @@ public sealed record TableAreaGroup(string Area, IReadOnlyList<TableSlot> Slots)
 /// 桌台服务：桌台图的数据来源与桌台管理的写入口。
 ///
 /// <para>
+/// <b>桌台存在哪</b>：配置文件（<c>app-config.json</c>），由 <see cref="AppConfigStore"/> 在内存里持有。
+/// 桌台是"开业配好就很少动"的东西，跟菜品价格一样不该逼店主开数据库工具去改；
+/// 而且订单里存的是<b>桌名快照</b>（<c>order.table_no</c>），本来就不依赖桌台表。
+/// </para>
+///
+/// <para>
 /// <b>"有人/空闲"怎么判断</b>：以<b>是否存在未结账单</b>为准，
 /// 而不是加一个"桌台状态"字段。理由是两者必须永远一致 ——
 /// 存字段就会出现"桌台显示空闲但账还挂着"（客人走了没收钱）
@@ -32,14 +38,24 @@ public sealed record TableAreaGroup(string Area, IReadOnlyList<TableSlot> Slots)
 public sealed class TableService
 {
     private readonly Repositories _repos;
+    private readonly AppConfigStore _config;
 
-    public TableService(Repositories repositories) =>
+    public TableService(Repositories repositories, AppConfigStore config)
+    {
         _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
+        _config = config ?? throw new ArgumentNullException(nameof(config));
+    }
+
+    /// <summary>配置文件路径（界面上要显示出来）</summary>
+    public string ConfigPath => _config.Path;
+
+    /// <summary>重新从磁盘读配置（记事本改完用）</summary>
+    public void Reload() => _config.ReloadFromDisk();
 
     /// <summary>全部启用的桌台，按区域分组（大厅在前，房间次之，其余按名）</summary>
     public IReadOnlyList<TableAreaGroup> Map()
     {
-        var tables = _repos.DiningTables.All()
+        var tables = _config.Tables
             .Where(t => t.IsEnabled)
             .OrderBy(t => t.SortNo)
             .ThenBy(t => t.Id)
@@ -62,28 +78,27 @@ public sealed class TableService
             .Select(g => new TableAreaGroup(
                 g.Key,
                 g.Select(t => pendingByTable.TryGetValue(t.Name, out var order)
-                        ? new TableSlot(t, order.Id, order.PeopleCount, order.CreatedAt)
-                        : new TableSlot(t, null, 0, null))
+                        ? new TableSlot(ToEntity(t), order.Id, order.PeopleCount, order.CreatedAt)
+                        : new TableSlot(ToEntity(t), null, 0, null))
                     .ToArray()))
             .ToArray();
     }
 
     /// <summary>已有桌台的区域（桌台管理页用来分区展示）</summary>
     public IReadOnlyList<string> Areas() =>
-        _repos.DiningTables.All()
+        [.. _config.Tables
             .Select(t => t.Area)
             .Distinct(StringComparer.Ordinal)
             .OrderBy(AreaOrder)
-            .ThenBy(a => a, StringComparer.Ordinal)
-            .ToArray();
+            .ThenBy(a => a, StringComparer.Ordinal)];
 
     /// <summary>某区域下的桌台（含停用的，管理页要能看到并重新启用）</summary>
     public IReadOnlyList<DiningTable> InArea(string area) =>
-        _repos.DiningTables.All()
+        [.. _config.Tables
             .Where(t => string.Equals(t.Area, area, StringComparison.Ordinal))
             .OrderBy(t => t.SortNo)
             .ThenBy(t => t.Id)
-            .ToArray();
+            .Select(ToEntity)];
 
     /// <summary>
     /// 新增桌台。
@@ -105,27 +120,26 @@ public sealed class TableService
 
         var trimmedArea = string.IsNullOrWhiteSpace(area) ? TableArea.Hall : area.Trim();
 
-        if (_repos.DiningTables.All().Any(t => string.Equals(t.Name, trimmedName, StringComparison.Ordinal)))
+        var row = new TableRow(
+            _config.NextTableId(),
+            trimmedName,
+            trimmedArea,
+            NextSortNo(_config.Tables
+                .Where(t => string.Equals(t.Area, trimmedArea, StringComparison.Ordinal))
+                .Select(t => t.SortNo)),
+            true);
+
+        _config.Mutate(document =>
         {
-            throw new DomainValidationException($"已经有叫「{trimmedName}」的桌台了");
-        }
+            if (document.Tables.Any(t => string.Equals(t.Name, trimmedName, StringComparison.Ordinal)))
+            {
+                throw new DomainValidationException($"已经有叫「{trimmedName}」的桌台了");
+            }
 
-        var maxSort = _repos.DiningTables.All()
-            .Where(t => string.Equals(t.Area, trimmedArea, StringComparison.Ordinal))
-            .Select(t => (long?)t.SortNo)
-            .Max() ?? 0;
+            return document with { Tables = [.. document.Tables, row] };
+        });
 
-        var table = new DiningTable
-        {
-            Name = trimmedName,
-            Area = trimmedArea,
-            SortNo = maxSort + 1,
-            IsEnabled = true,
-            CreatedAt = AppTime.ToDbText(DateTime.Now)
-        };
-
-        table.Id = _repos.DiningTables.Insert(table);
-        return table;
+        return ToEntity(row);
     }
 
     /// <summary>
@@ -138,7 +152,7 @@ public sealed class TableService
     /// </remarks>
     public void Remove(long tableId)
     {
-        var table = _repos.DiningTables.GetByKey(tableId)
+        var table = _config.Tables.FirstOrDefault(t => t.Id == tableId)
             ?? throw new DomainNotFoundException("桌台不存在");
 
         if (_repos.Orders.ListPending().Any(o => string.Equals(o.TableNo, table.Name, StringComparison.Ordinal)))
@@ -146,19 +160,27 @@ public sealed class TableService
             throw new DomainStateException($"「{table.Name}」还有未结账的单，不能删除；可以改成停用");
         }
 
-        _repos.DiningTables.Delete(tableId);
+        _config.Mutate(document => document with
+        {
+            Tables = [.. document.Tables.Where(t => t.Id != tableId)]
+        });
     }
 
     /// <summary>启用 / 停用（停用后不出现在桌台图上，也不影响已有单据）</summary>
-    public void SetEnabled(long tableId, bool enabled)
-    {
-        var table = _repos.DiningTables.GetByKey(tableId)
-            ?? throw new DomainNotFoundException("桌台不存在");
+    public void SetEnabled(long tableId, bool enabled) =>
+        _config.Mutate(document =>
+        {
+            var table = document.Tables.FirstOrDefault(t => t.Id == tableId)
+                ?? throw new DomainNotFoundException("桌台不存在");
 
-        table.IsEnabled = enabled;
-        table.UpdatedAt = AppTime.ToDbText(DateTime.Now);
-        _repos.DiningTables.Update(table, tableId);
-    }
+            return document with
+            {
+                Tables =
+                [
+                    .. document.Tables.Select(t => t.Id == table.Id ? t with { IsEnabled = enabled } : t)
+                ]
+            };
+        });
 
     /// <summary>找某桌当前的挂单（点桌台图时用）</summary>
     public Order? PendingOrderOf(string tableName) =>
@@ -203,5 +225,21 @@ public sealed class TableService
         }
 
         return string.Empty;
+    }
+
+    private static DiningTable ToEntity(TableRow row) => new()
+    {
+        Id = row.Id,
+        Name = row.Name,
+        Area = row.Area,
+        SortNo = row.SortNo,
+        IsEnabled = row.IsEnabled,
+        CreatedAt = string.Empty
+    };
+
+    private static long NextSortNo(IEnumerable<long> existing)
+    {
+        var max = existing.Select(v => (long?)v).Max() ?? 0;
+        return max + 1;
     }
 }

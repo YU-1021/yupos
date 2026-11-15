@@ -1,12 +1,14 @@
 using Microsoft.Data.Sqlite;
 using YuPos.Application.Menu;
 using YuPos.Application.Orders;
+using YuPos.Application.Tables;
 using YuPos.Data.Files;
 using YuPos.Data.Repositories;
 using YuPos.Data.Sqlite;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
 using YuPos.Domain.Orders;
+using YuPos.Domain.Runtime;
 
 namespace YuPos.Tests.Application;
 
@@ -43,15 +45,29 @@ public sealed class TempDatabase : IDisposable
             ConfigDirectory,
             exporter: () => MenuFile.FromDatabase(Repositories),
             now: () => Now);
+
+        // 桌台/操作员/打印机在 app-config.json（本阶段只有桌台已生效，其余仍是导出镜像）
+        Config = AppConfigStore.Load(
+            ConfigDirectory,
+            exporter: () => AppConfigFile.FromDatabase(Repositories, new AppSettings()),
+            now: () => Now);
+
+        Tables = new TableService(Repositories, Config);
     }
 
     public string File { get; }
 
-    /// <summary>本报例自己的配置目录（menu.json 在这里）</summary>
+    /// <summary>报例自己的配置目录（menu.json / app-config.json 都在这里）</summary>
     public string ConfigDirectory { get; }
 
     /// <summary>菜单的进程内真相（由本库预置的菜品导出而成）</summary>
     public MenuCatalog Menu { get; }
+
+    /// <summary>桌台/操作员/打印机配置</summary>
+    public AppConfigStore Config { get; }
+
+    /// <summary>桌台服务（读写本实例的 app-config.json）</summary>
+    public TableService Tables { get; }
 
     public SqliteConnection Connection { get; }
 
