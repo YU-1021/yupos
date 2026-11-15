@@ -65,7 +65,7 @@ public sealed class PrinterSettingsService
     // ─────────────────────────── 登记 ───────────────────────────
 
     /// <summary>新增一台打印机</summary>
-    public Printer Add(string name, string usage, int paperCols, int cutMode = 0, bool isDefault = false, string? remark = null)
+    public Printer Add(string name, string usage, int paperCols, bool isDefault = false, string? remark = null)
     {
         var trimmed = (name ?? string.Empty).Trim();
 
@@ -86,7 +86,6 @@ public sealed class PrinterSettingsService
             trimmed,
             usage,
             paperCols,
-            cutMode,
             becomesDefault,
             true,
             string.IsNullOrWhiteSpace(remark) ? null : remark.Trim());
@@ -104,7 +103,7 @@ public sealed class PrinterSettingsService
     }
 
     /// <summary>修改打印机</summary>
-    public void Update(long printerId, string name, string usage, int paperCols, int cutMode, string? remark = null)
+    public void Update(long printerId, string name, string usage, int paperCols, string? remark = null)
     {
         var trimmed = (name ?? string.Empty).Trim();
 
@@ -130,7 +129,6 @@ public sealed class PrinterSettingsService
                 Name = trimmed,
                 Usage = usage,
                 PaperCols = paperCols,
-                CutMode = cutMode,
                 Remark = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim(),
                 IsDefault = usageChanged ? false : printer.IsDefault
             };

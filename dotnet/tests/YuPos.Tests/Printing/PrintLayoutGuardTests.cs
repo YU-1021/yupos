@@ -185,6 +185,66 @@ public class PrintLayoutGuardTests
         Assert.Equal(4, TextLayout.Width(cut));
     }
 
+    /// <summary>
+    /// **「小票标题」是真开关**（原来模板里写死"消费小票"，改了设置没效果）。
+    /// </summary>
+    [Fact]
+    public void 小票标题可用设置里的值()
+    {
+        var data = new ReceiptPrintData(
+            ShopName: "大排档",
+            ShopPhone: null,
+            PaperCols: 32,
+            Order: new YuPos.Domain.Entities.Order
+            {
+                OrderNo = "Y20261115-0001",
+                TableNo = "1",
+                TotalCent = 1000,
+                PaidCent = 1000,
+                Status = YuPos.Domain.Entities.OrderStatus.Paid,
+                CreatedAt = "2026-11-15 12:00:00",
+                PaidAt = "2026-11-15 12:30:00"
+            },
+            Items: [],
+            PaidCent: 1000,
+            Footer: null,
+            Title: "结账单");
+
+        var text = ReceiptTemplate.RenderText(data);
+
+        Assert.Contains("结账单", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("消费小票", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>标题留空时回落默认值，不会打出空行。</summary>
+    [Fact]
+    public void 小票标题留空回落默认值()
+    {
+        var data = new ReceiptPrintData(
+            ShopName: "大排档",
+            ShopPhone: null,
+            PaperCols: 32,
+            Order: new YuPos.Domain.Entities.Order
+            {
+                OrderNo = "Y20261115-0002",
+                TableNo = "2",
+                TotalCent = 500,
+                PaidCent = 500,
+                Status = YuPos.Domain.Entities.OrderStatus.Paid,
+                CreatedAt = "2026-11-15 12:00:00",
+                PaidAt = "2026-11-15 12:30:00"
+            },
+            Items: [],
+            PaidCent: 500,
+            Footer: null,
+            Title: "  ");
+
+        Assert.Contains(
+            ReceiptTemplate.DefaultTitle,
+            ReceiptTemplate.RenderText(data),
+            StringComparison.Ordinal);
+    }
+
     private static int Count(byte[] haystack, byte[] needle)
     {
         var hits = 0;

@@ -20,7 +20,6 @@ public sealed record PrinterRow(
     string Name,
     string Usage,
     long PaperCols,
-    long CutMode,
     bool IsDefault,
     bool IsEnabled,
     string? Remark = null);
@@ -164,7 +163,7 @@ public static class AppConfigFile
             printers = [.. new SqliteRepository<Printer>(connection, "printer", "id").All()
                 .OrderBy(p => p.Id)
                 .Select(p => new PrinterRow(
-                    p.Id, p.Name, p.Usage, p.PaperCols, p.CutMode, p.IsDefault, p.IsEnabled, p.Remark))];
+                    p.Id, p.Name, p.Usage, p.PaperCols, p.IsDefault, p.IsEnabled, p.Remark))];
         }
 
         return new AppConfigDocument(AppConfigDocument.CurrentFormat, settings, tables, operators, printers);
@@ -192,7 +191,6 @@ public static class AppConfigFile
         Name = row.Name,
         Usage = row.Usage,
         PaperCols = row.PaperCols,
-        CutMode = row.CutMode,
         IsDefault = row.IsDefault,
         IsEnabled = row.IsEnabled,
         Remark = row.Remark,

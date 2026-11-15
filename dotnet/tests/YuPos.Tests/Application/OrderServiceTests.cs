@@ -121,7 +121,7 @@ public sealed class TempDatabase : IDisposable
             Printers =
             [
                 .. document.Printers.Where(p => !string.Equals(p.Name, name, StringComparison.Ordinal)),
-                new PrinterRow(id, name, usage, paperCols, 0, isDefault, isEnabled)
+                new PrinterRow(id, name, usage, paperCols, isDefault, isEnabled)
             ]
         });
 

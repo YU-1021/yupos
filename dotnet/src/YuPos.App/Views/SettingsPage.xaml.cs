@@ -59,6 +59,7 @@ public partial class SettingsPage : UserControl
         ProdRadio.IsChecked = !isDev;
         UpdateModeWarning();
 
+        ReceiptTitleBox.Text = _config.Receipt.Title;
         ReceiptFooterBox.Text = _config.Receipt.Footer;
         ReceiptPaperBox.SelectedIndex = _config.Receipt.PaperCols == 48 ? 1 : 0;
         PrintTwoCopiesCheck.IsChecked = _config.Receipt.PrintTwoCopies;
@@ -201,6 +202,11 @@ public partial class SettingsPage : UserControl
                 : OrderNoPrefixBox.Text.Trim();
             _config.App.OutputDir = OutputDirBox.Text.Trim();
             _config.App.Mode = ProdRadio.IsChecked == true ? AppMode.Prod : AppMode.Dev;
+
+            // 留空就用默认值（模板里也有一道兜底，两处一致）
+            _config.Receipt.Title = string.IsNullOrWhiteSpace(ReceiptTitleBox.Text)
+                ? YuPos.Hardware.Printing.Templates.ReceiptTemplate.DefaultTitle
+                : ReceiptTitleBox.Text.Trim();
 
             _config.Receipt.Footer = ReceiptFooterBox.Text.Trim();
             _config.Receipt.PaperCols = ReceiptPaperBox.SelectedIndex == 1 ? 48 : 32;

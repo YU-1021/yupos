@@ -133,7 +133,7 @@ public class PrinterSettingsServiceTests : IDisposable
         var printer = _service.Add("两用机", PrinterUsage.Receipt, 32);
         Assert.True(printer.IsDefault);
 
-        _service.Update(printer.Id, "两用机", PrinterUsage.Kitchen, 48, 0);
+        _service.Update(printer.Id, "两用机", PrinterUsage.Kitchen, 48);
 
         Assert.False(_db.Config.Printers.First(p => p.Id == printer.Id).IsDefault);
     }

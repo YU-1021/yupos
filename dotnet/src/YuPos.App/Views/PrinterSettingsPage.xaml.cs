@@ -38,7 +38,6 @@ public partial class PrinterSettingsPage : UserControl
 
         PrinterGrid.ItemsSource = _rows;
         PaperBox.ItemsSource = new[] { "32 列（58mm）", "48 列（80mm）" };
-        CutBox.ItemsSource = new[] { "全切", "半切" };
 
         Reload();
     }
@@ -85,7 +84,6 @@ public partial class PrinterSettingsPage : UserControl
         ReceiptRadio.IsChecked = row.Printer.Usage == PrinterUsage.Receipt;
         KitchenRadio.IsChecked = row.Printer.Usage == PrinterUsage.Kitchen;
         PaperBox.SelectedIndex = row.Printer.PaperCols == 48 ? 1 : 0;
-        CutBox.SelectedIndex = row.Printer.CutMode == 1 ? 1 : 0;
         DefaultCheck.IsChecked = row.Printer.IsDefault;
         RemarkBox.Text = row.Printer.Remark ?? string.Empty;
 
@@ -100,7 +98,6 @@ public partial class PrinterSettingsPage : UserControl
         ReceiptRadio.IsChecked = true;
         KitchenRadio.IsChecked = false;
         PaperBox.SelectedIndex = 0;
-        CutBox.SelectedIndex = 0;
         DefaultCheck.IsChecked = false;
         RemarkBox.Text = string.Empty;
         HideMessage();
@@ -115,11 +112,10 @@ public partial class PrinterSettingsPage : UserControl
 
             // 选厨房机但纸宽还停在 58mm，多半是忘了改 —— 直接按用途给合理默认
             var paperCols = PaperBox.SelectedIndex == 1 ? 48 : 32;
-            var cutMode = CutBox.SelectedIndex == 1 ? 1 : 0;
-
+    
             if (_editingId is { } id)
             {
-                _printers.Update(id, NameBox.Text, usage, paperCols, cutMode, RemarkBox.Text);
+                _printers.Update(id, NameBox.Text, usage, paperCols, RemarkBox.Text);
 
                 if (DefaultCheck.IsChecked == true)
                 {
@@ -135,7 +131,6 @@ public partial class PrinterSettingsPage : UserControl
                 NameBox.Text,
                 usage,
                 paperCols,
-                cutMode,
                 DefaultCheck.IsChecked == true,
                 RemarkBox.Text);
 

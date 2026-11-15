@@ -130,9 +130,6 @@
                     <TextBlock Margin="0,10,0,4" Text="纸条宽度" />
                     <ComboBox x:Name="PaperBox" />
 
-                    <TextBlock Margin="0,10,0,4" Text="切纸方式" />
-                    <ComboBox x:Name="CutBox" />
-
                     <CheckBox
                         x:Name="DefaultCheck"
                         Margin="0,12,0,0"

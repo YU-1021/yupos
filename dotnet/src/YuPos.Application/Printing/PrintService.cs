@@ -463,7 +463,10 @@ public sealed class PrintService
             Order: detail.Order,
             Items: detail.Lines.Effective,
             PaidCent: detail.Order.PaidCent,
-            Footer: _settings.Receipt.Footer);
+            Footer: _settings.Receipt.Footer,
+            // 抬头第二行（消费小票 / 结账单 / 预结单）：设置里能改，
+            // 原来模板里写死"消费小票"，那个设置项改了没有任何效果
+            Title: _settings.Receipt.Title);
 
         var text = ReceiptTemplate.RenderText(data);
         var buffer = ReceiptTemplate.BuildBuffer(data);

@@ -14,6 +14,7 @@ namespace YuPos.Hardware.Printing.Templates;
 /// <param name="Items">明细（已算好有效数量/金额）</param>
 /// <param name="PaidCent">实收金额（分）</param>
 /// <param name="Footer">页脚，可空</param>
+/// <param name="Title">抬头第二行（默认「消费小票」）</param>
 public sealed record ReceiptPrintData(
     string ShopName,
     string? ShopPhone,
@@ -21,7 +22,8 @@ public sealed record ReceiptPrintData(
     Order Order,
     IReadOnlyList<OrderLine> Items,
     long PaidCent,
-    string? Footer);
+    string? Footer,
+    string Title = ReceiptTemplate.DefaultTitle);
 
 /// <summary>
 /// 消费小票（结算后自动打印，给顾客带走）。
@@ -57,6 +59,9 @@ public sealed record ReceiptPrintData(
 /// </summary>
 public static class ReceiptTemplate
 {
+    /// <summary>默认抬头（设置里没填时用它）</summary>
+    public const string DefaultTitle = "消费小票";
+
     /// <summary>渲染纯文本小票（供模拟打印与测试断言）</summary>
     public static string RenderText(ReceiptPrintData data)
     {
@@ -66,14 +71,16 @@ public static class ReceiptTemplate
         var order = data.Order;
         var lines = new List<string>();
 
-        // ── 抬头：店铺名称 + 消费小票 ──
+        // ── 抬头：店铺名称 + 小票标题（可在设置里改：消费小票 / 结账单 / 预结单…） ──
         lines.Add(TextLayout.CenterLeft(data.ShopName, cols));
         if (!string.IsNullOrWhiteSpace(data.ShopPhone))
         {
             lines.Add(TextLayout.CenterLeft($"电话：{data.ShopPhone}", cols));
         }
 
-        lines.Add(TextLayout.CenterLeft("消费小票", cols));
+        lines.Add(TextLayout.CenterLeft(
+            string.IsNullOrWhiteSpace(data.Title) ? DefaultTitle : data.Title,
+            cols));
         lines.Add(TextLayout.Divider(cols));
 
         // ── 单据信息：台号、人数、单号、开台时间、结单时间 ──

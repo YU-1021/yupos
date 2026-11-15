@@ -100,6 +100,13 @@
                     <StackPanel Margin="16" MaxWidth="620" HorizontalAlignment="Left">
 
                         <TextBlock Style="{StaticResource SectionTitle}" Text="消费小票" />
+
+                        <TextBlock Margin="0,8,0,4" Text="小票标题（打在店铺名下面一行）" />
+                        <TextBox
+                            x:Name="ReceiptTitleBox"
+                            MaxLength="20"
+                            ToolTip="例如：消费小票 / 结账单 / 预结单。留空则用「消费小票」" />
+
                         <TextBlock Margin="0,8,0,4" Text="小票页脚（可空）" />
                         <TextBox x:Name="ReceiptFooterBox" />
 
