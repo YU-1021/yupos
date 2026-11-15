@@ -53,6 +53,19 @@ public sealed class SettingsService
     /// <summary>配置文件路径（界面上给个提示，方便备份）</summary>
     public static string ConfigFile => SettingsStore.ConfigFile;
 
+    /// <summary>配置文件路径（<c>app-config.json</c>，与菜单同一个目录）</summary>
+    public string SettingsFile => _config.Path;
+
+    /// <summary>
+    /// 把设置写进 <c>app-config.json</c> 的 settings 段（桌台/操作员/打印机段原样保留）。
+    /// </summary>
+    public void SaveSettings(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        SettingsStore.SaveTo(_config.ConfigDirectory, settings);
+    }
+
     /// <summary>操作员所在的配置文件路径（<c>app-config.json</c>）</summary>
     public string OperatorsFile => _config.Path;
 

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 // 弹窗统一走 HandyControl（与其余界面同一套外观与按钮顺序）
@@ -144,6 +145,64 @@ public partial class MenuAdminPage : UserControl
     }
 
     // ─────────────────────── 分类操作 ───────────────────────
+
+    /// <summary>把整份菜单导出成一个文件（店主可以拿去备份、或改完再导回来）</summary>
+    private void OnExportMenu(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出菜单",
+            FileName = "menu.json",
+            Filter = "菜单文件 (*.json)|*.json|所有文件 (*.*)|*.*",
+            DefaultExt = ".json"
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        Run(() =>
+        {
+            File.WriteAllText(dialog.FileName, _menu.ExportText(), new System.Text.UTF8Encoding(false));
+            ShowMessage($"已导出到 {dialog.FileName}", isError: false);
+        });
+    }
+
+    /// <summary>导入一份菜单（覆盖式：整份替换分类与菜品）</summary>
+    private void OnImportMenu(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "导入菜单",
+            Filter = "菜单文件 (*.json)|*.json|所有文件 (*.*)|*.*"
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        if (MessageBox.Show(
+                $"会用「{Path.GetFileName(dialog.FileName)}」整份替换现有菜单（分类与菜品都会换掉，历史订单不受影响）。\n\n确定导入？",
+                "导入菜单",
+                MessageBoxButton.OKCancel,
+                MessageBoxImage.Warning,
+                MessageBoxResult.Cancel) != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        Run(() =>
+        {
+            _menu.Import(File.ReadAllText(dialog.FileName));
+
+            _currentCategoryId = null;
+            Reload();
+
+            ShowMessage($"已导入 {Path.GetFileName(dialog.FileName)}", isError: false);
+        });
+    }
 
     /// <summary>重新读一遍 menu.json（有人在记事本里改完保存了，不用重启程序）</summary>
     private void OnReloadFromFile(object sender, RoutedEventArgs e) =>

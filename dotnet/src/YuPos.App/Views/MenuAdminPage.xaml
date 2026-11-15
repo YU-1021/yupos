@@ -227,6 +227,18 @@
                     DockPanel.Dock="Right"
                     Margin="8,0,0,0"
                     VerticalAlignment="Center"
+                    Click="OnExportMenu"
+                    Content="导出…" />
+                <Button
+                    DockPanel.Dock="Right"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center"
+                    Click="OnImportMenu"
+                    Content="导入…" />
+                <Button
+                    DockPanel.Dock="Right"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center"
                     Click="OnReloadFromFile"
                     Content="重新读取文件"
                     ToolTip="在记事本里改完 menu.json 保存后点这里 —— 不用重启程序" />

@@ -238,10 +238,27 @@
             Padding="8"
             BorderBrush="{StaticResource Line}"
             BorderThickness="0,1,0,0">
-            <TextBlock
-                x:Name="FooterText"
-                Foreground="{StaticResource Muted}"
-                TextWrapping="Wrap" />
+            <DockPanel LastChildFill="True">
+                <Button
+                    DockPanel.Dock="Right"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center"
+                    Click="OnExportConfig"
+                    Content="导出…"
+                    ToolTip="把桌台/操作员/打印机导出成一个文件，便于备份或换机器" />
+                <Button
+                    DockPanel.Dock="Right"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center"
+                    Click="OnImportConfig"
+                    Content="导入…"
+                    ToolTip="导入会整份替换现有桌台/操作员/打印机（含口令），历史订单不受影响" />
+
+                <TextBlock
+                    x:Name="FooterText"
+                    Foreground="{StaticResource Muted}"
+                    TextWrapping="Wrap" />
+            </DockPanel>
         </Border>
     </Grid>
 </UserControl>

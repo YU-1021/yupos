@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using YuPos.Domain.Runtime;
 
+using YuPos.Data.Files;
+
 namespace YuPos.Data.Settings;
 
 /// <summary>
@@ -151,6 +153,92 @@ public static class SettingsStore
             }
         }
 
+        Apply(root, settings);
+
+        File.WriteAllText(path, root.ToJsonString(WriteOptions));
+    }
+
+    /// <summary>
+    /// 配置目录里的 <c>app-config.json</c>（与菜单、桌台同一个文件）。
+    /// </summary>
+    public static string PathIn(string directory) => ConfigFiles.Combine(directory, "app-config.json");
+
+    /// <summary>
+    /// 从配置目录读设置：<c>app-config.json</c> 的 settings 段优先。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么有 fallback</b>：老版本把设置写在
+    /// <c>%APPDATA%\yupos\app.config.json</c>（另一个文件、另一个目录）。
+    /// 新文件里还没 settings 段时读一次老文件，并明确告诉店主"那份old文件可以删了"。
+    /// 下一次保存就落进新文件，此后不再看老文件。
+    /// </remarks>
+    public static AppSettings LoadFrom(string directory, Action<string>? warn = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+
+        var path = PathIn(directory);
+
+        if (File.Exists(path))
+        {
+            try
+            {
+                var root = JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
+
+                if (root?["settings"] is JsonObject settings)
+                {
+                    return Parse(settings.ToJsonString());
+                }
+            }
+            catch (JsonException)
+            {
+                // 文件坏了：交给"老文件 / 默认值"这条兜底路径，别让程序起不来
+            }
+        }
+
+        var legacy = Load(null, warn);
+
+        if (File.Exists(ConfigFile))
+        {
+            warn?.Invoke(
+                $"已把旧的 {ConfigFile} 合并进 {path}（下次保存就写新文件，那份旧文件可以删了）");
+        }
+
+        return legacy;
+    }
+
+    /// <summary>
+    /// 把设置写进配置目录的 <c>app-config.json</c>：<b>只替换 settings 段</b>，
+    /// 桌台/操作员/打印机三段原样保留。
+    /// </summary>
+    public static void SaveTo(string directory, AppSettings settings)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var path = PathIn(directory);
+
+        var root = new JsonObject();
+        if (File.Exists(path))
+        {
+            try
+            {
+                root = JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? new JsonObject();
+            }
+            catch (JsonException)
+            {
+                root = new JsonObject();
+            }
+        }
+
+        Apply(Ensure(root, "settings"), settings);
+
+        // 走同一个原子写：先 .tmp 再替换，并留一份 .bak
+        ConfigFiles.Write(path, root.ToJsonString(WriteOptions), DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>把设置摊平进一个 JSON 对象（老文件与 app-config.json 的 settings 段共用）</summary>
+    private static void Apply(JsonObject root, AppSettings settings)
+    {
         var app = Ensure(root, "app");
         app["shopName"] = settings.App.ShopName;
         app["shopPhone"] = settings.App.ShopPhone;
@@ -189,8 +277,6 @@ public static class SettingsStore
         wx["keyFile"] = settings.Pay.WxPay.KeyFile;
         wx["spbillCreateIp"] = settings.Pay.WxPay.SpbillCreateIp;
         wx["mock"] = settings.Pay.WxPay.Mock;
-
-        File.WriteAllText(path, root.ToJsonString(WriteOptions));
     }
 
     private static JsonObject Object(JsonObject? parent, string name) =>

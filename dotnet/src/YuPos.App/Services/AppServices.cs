@@ -167,7 +167,12 @@ public sealed class AppServices : IDisposable
         Gb18030.EnsureRegistered();
 
         var warnings = new List<string>();
-        var settings = SettingsStore.Load(warn: w =>
+
+        // 配置目录要先定下来：设置本身也在这个目录的 app-config.json 里（v3 起与菜单同一个文件）
+        var configDir = string.IsNullOrWhiteSpace(configDirectory) ? ConfigFiles.Directory() : configDirectory;
+        Directory.CreateDirectory(configDir);
+
+        var settings = SettingsStore.LoadFrom(configDir, w =>
         {
             warnings.Add(w);
             log?.Invoke(w);
@@ -179,9 +184,6 @@ public sealed class AppServices : IDisposable
         {
             Directory.CreateDirectory(directory);
         }
-
-        var configDir = string.IsNullOrWhiteSpace(configDirectory) ? ConfigFiles.Directory() : configDirectory;
-        Directory.CreateDirectory(configDir);
 
         SqliteConnection? connection = null;
         try

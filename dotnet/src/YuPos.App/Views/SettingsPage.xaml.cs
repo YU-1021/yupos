@@ -1,4 +1,5 @@
 using System.Windows;
+using System.IO;
 using System.Windows.Controls;
 using System.Windows.Media;
 using YuPos.App.Services;
@@ -39,7 +40,7 @@ public partial class SettingsPage : UserControl
         LoadSettings();
         ReloadPasswordState();
 
-        FooterText.Text = $"配置文件：{SettingsService.ConfigFile}";
+        FooterText.Text = $"配置文件：{_settings.SettingsFile}";
     }
 
     // ─────────────────────── 配置 ───────────────────────
@@ -89,6 +90,74 @@ public partial class SettingsPage : UserControl
         ModeWarningText.Visibility = Visibility.Visible;
     }
 
+    /// <summary>把桌台/操作员/打印机导出成一个文件（备份、换机器用）</summary>
+    private void OnExportConfig(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出配置",
+            FileName = "app-config.json",
+            Filter = "配置文件 (*.json)|*.json|所有文件 (*.*)|*.*",
+            DefaultExt = ".json"
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        try
+        {
+            System.IO.File.WriteAllText(
+                dialog.FileName,
+                _settings.ExportText(),
+                new System.Text.UTF8Encoding(false));
+
+            MessageBox.Show($"已导出到 {dialog.FileName}", "导出配置", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show($"写文件失败：{ex.Message}", "导出配置", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    /// <summary>导入一份配置（覆盖式：整份替换桌台/操作员/打印机）</summary>
+    private void OnImportConfig(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "导入配置",
+            Filter = "配置文件 (*.json)|*.json|所有文件 (*.*)|*.*"
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        if (MessageBox.Show(
+                $"会用「{System.IO.Path.GetFileName(dialog.FileName)}」整份替换现有的桌台、操作员与打印机（含登录口令）。\n\n历史订单不受影响。确定导入？",
+                "导入配置",
+                MessageBoxButton.OKCancel,
+                MessageBoxImage.Warning,
+                MessageBoxResult.Cancel) != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        try
+        {
+            _settings.Import(System.IO.File.ReadAllText(dialog.FileName));
+
+            LoadSettings();
+            MessageBox.Show("已导入配置", "导入配置", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (DomainException ex)
+        {
+            MessageBox.Show(ex.Message, "导入配置", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private void OnSaveSettings(object sender, RoutedEventArgs e)
     {
         try
@@ -124,7 +193,7 @@ public partial class SettingsPage : UserControl
             _config.Pay.WxPay.DeviceInfo = WxDeviceInfoBox.Text.Trim();
             _config.Pay.WxPay.Mock = WxMockCheck.IsChecked == true;
 
-            SettingsService.Save(_config);
+            _settings.SaveSettings(_config);
 
             UpdateModeWarning();
             ShowSettingsMessage($"已保存。模式：{(_config.App.Mode == AppMode.Prod ? "生产" : "模拟")}（重启程序后完全生效）", isError: false);
@@ -172,7 +241,7 @@ public partial class SettingsPage : UserControl
             }
 
             _config.App.LoginPasswordHash = YuPos.Data.Security.PasswordHasher.Hash(first) ?? string.Empty;
-            SettingsService.Save(_config);
+            _settings.SaveSettings(_config);
 
             ReloadPasswordState();
             ShowPasswordMessage(

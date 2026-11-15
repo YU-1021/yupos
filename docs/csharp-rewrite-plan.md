@@ -498,6 +498,14 @@ WPF 不允许把标记扩展与字面量混在一个属性里：
 **未做（后续阶段）**：`app-config.json` 接界面（桌台/操作员/打印机）、
 删掉 `category` / `dish` / `category_printer` 等已无写入的表、导出导入按钮。
 
+### [x] 配置外置 C 段：桌台 / 操作员 / 打印机搬出数据库（已完成，2026-11-15）
+
+- **数据库只剩 7 张与生意有关的表**（order / order_item / pay_transaction / pay_log / print_log / print_ticket / order_seq），
+  v3 迁移删掉了 category / dish / dining_table / operator / printer / category_printer / setting
+- **全程序只剩两个配置文件**：`menu.json`（天天改价）+ `app-config.json`（桌台/操作员/打印机/店内设置），
+  都在配置目录，都能记事本改，都带「重新读取文件」与导出/导入
+- 升级三道保险：迁移前在线备份整库、迁移前把库里存量导成两个配置文件、迁移后 `foreign_key_check` 自检
+- 老 `app.config.json` 首次启动并入 `app-config.json`，之后不再读
 ## 六、质量门禁
 
 > **单测统一用 `-c Release`**：口令校验用 scrypt（计算密集）。
