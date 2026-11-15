@@ -59,6 +59,7 @@ public class PrintServiceTests : IDisposable
             _db.Orders,
             new PrintDispatcher(() => AppMode.Derive(_settings.App.Mode), _outDir),
             _settings,
+            _db.Menu,
             () => _db.Now);
 
     private Order NewOrder(long qty = 2)
@@ -578,7 +579,7 @@ public class PrintServiceTests : IDisposable
         _db.SeedPrinter("默认厨房机", PrinterUsage.Kitchen, isDefault: true, isEnabled: true);
         _db.SeedPrinter("停用厨房机", PrinterUsage.Kitchen, isDefault: true, isEnabled: false);
 
-        var resolver = new PrinterResolver(_db.Repositories);
+        var resolver = new PrinterResolver(_db.Repositories, _db.Menu);
 
         // 停用的即使标了默认也不能用
         Assert.Equal("默认厨房机", resolver.Kitchen()!.Name);
@@ -594,7 +595,7 @@ public class PrintServiceTests : IDisposable
 
         _db.SeedPrinter("唯一厨房机", PrinterUsage.Kitchen, isDefault: false, isEnabled: true);
 
-        var resolver = new PrinterResolver(_db.Repositories);
+        var resolver = new PrinterResolver(_db.Repositories, _db.Menu);
 
         Assert.Equal("唯一厨房机", resolver.Kitchen()!.Name);
     }
@@ -607,7 +608,7 @@ public class PrintServiceTests : IDisposable
             _db.Repositories.Printers.Delete(printer.Id);
         }
 
-        var resolver = new PrinterResolver(_db.Repositories);
+        var resolver = new PrinterResolver(_db.Repositories, _db.Menu);
 
         Assert.Null(resolver.Kitchen());
         Assert.Null(resolver.Receipt());
@@ -623,7 +624,7 @@ public class PrintServiceTests : IDisposable
 
         _db.SeedPrinter("前台小票机", PrinterUsage.Receipt, isDefault: true, isEnabled: true);
 
-        var resolver = new PrinterResolver(_db.Repositories);
+        var resolver = new PrinterResolver(_db.Repositories, _db.Menu);
 
         Assert.Equal("前台小票机", resolver.Receipt()!.Name);
         // 只有小票机时，厨房单不能拿它凑数

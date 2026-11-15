@@ -56,6 +56,9 @@ public sealed class MenuCatalog
     /// <summary>菜品（文件里的全部）</summary>
     public IReadOnlyList<DishRow> Dishes => _document.Dishes;
 
+    /// <summary>分类 → 出品口绑定（跟着菜单走：哪类菜从哪个口出）</summary>
+    public IReadOnlyList<CategoryPrinterRow> CategoryPrinters => _document.Bindings;
+
     /// <summary>当前文档的快照（导入导出用）</summary>
     public MenuDocument Snapshot() => _document;
 

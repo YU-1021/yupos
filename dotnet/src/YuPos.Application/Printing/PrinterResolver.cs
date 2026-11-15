@@ -1,3 +1,4 @@
+using YuPos.Data.Files;
 using YuPos.Data.Repositories;
 using YuPos.Domain.Entities;
 
@@ -20,9 +21,13 @@ namespace YuPos.Application.Printing;
 public sealed class PrinterResolver
 {
     private readonly Repositories _repos;
+    private readonly MenuCatalog _menu;
 
-    public PrinterResolver(Repositories repositories) =>
+    public PrinterResolver(Repositories repositories, MenuCatalog menu)
+    {
         _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
+        _menu = menu ?? throw new ArgumentNullException(nameof(menu));
+    }
 
     /// <summary>小票机（打顾客小票与出菜单）</summary>
     public Printer? Receipt() => Resolve(PrinterUsage.Receipt);
@@ -50,9 +55,13 @@ public sealed class PrinterResolver
         }
 
         // 分类 → 打印机绑定：某类菜指定走某个出品口（例如烧烤走烧烤档）
+        // 绑定放在 menu.json 里（跟着菜单走），打印机本身还在库里（下一步搬）
         if (categoryId is { } id)
         {
-            var bound = _repos.CategoryPrinters.PrinterIdsOf(id).ToHashSet();
+            var bound = _menu.CategoryPrinters
+                .Where(link => link.CategoryId == id)
+                .Select(link => link.PrinterId)
+                .ToHashSet();
 
             var boundPrinter = candidates
                 .Where(p => bound.Contains(p.Id))

@@ -170,7 +170,8 @@ public class PrinterSettingsServiceTests : IDisposable
         _service.Bind(category, kitchen.Id, bound: true);
         _service.Bind(category, kitchen.Id, bound: true);
 
-        Assert.Single(_db.Repositories.CategoryPrinters.All());
+        // 绑定在 menu.json 里（跟着菜单走）
+        Assert.Single(_db.Menu.CategoryPrinters);
     }
 
     /// <summary>小票机不该出现在出品口里 —— 厨房单打到 58mm 上不能用。</summary>
@@ -196,7 +197,7 @@ public class PrinterSettingsServiceTests : IDisposable
 
         _service.Delete(kitchen.Id);
 
-        Assert.Empty(_db.Repositories.CategoryPrinters.All());
+        Assert.Empty(_db.Menu.CategoryPrinters);
         Assert.Empty(_service.All());
     }
 

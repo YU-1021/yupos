@@ -186,8 +186,8 @@ public sealed class PrinterSettingsService
         // 菜单在 menu.json 里，所以这里走菜单服务改文件，不再写 dish 表
         _ = _menu.ClearKitchenPrinter(printerId);
 
-        // 精确解绑（通用仓储的 Delete 只按 category_id 删，会把该分类的所有绑定一起删掉）
-        _repos.CategoryPrinters.UnbindPrintersAll(printerId);
+        // 精确解绑（绑定在 menu.json 里，跟着菜单走）
+        _ = _menu.ClearPrinterBindings(printerId);
 
         try
         {
@@ -219,7 +219,7 @@ public sealed class PrinterSettingsService
     /// <summary>某分类绑定的出品口</summary>
     public IReadOnlyList<Printer> PrintersOf(long categoryId)
     {
-        var ids = _repos.CategoryPrinters.PrinterIdsOf(categoryId).ToHashSet();
+        var ids = _menu.PrinterIdsOf(categoryId).ToHashSet();
 
         return [.. _repos.Printers.All().Where(p => ids.Contains(p.Id)).OrderBy(p => p.Id)];
     }
@@ -239,14 +239,8 @@ public sealed class PrinterSettingsService
             throw new DomainValidationException("小票机不能绑成出品口；分类只能绑厨房机");
         }
 
-        if (bound)
-        {
-            _repos.CategoryPrinters.Bind(categoryId, printerId);
-        }
-        else
-        {
-            _repos.CategoryPrinters.Unbind(categoryId, printerId);
-        }
+        // 绑定跟着菜单走（menu.json）：它是"哪类菜从哪个口出"的路由规则
+        _menu.BindPrinter(categoryId, printerId, bound);
     }
 
     // ─────────────────────────── 测试打印 ───────────────────────────

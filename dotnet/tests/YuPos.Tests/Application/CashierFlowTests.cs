@@ -55,6 +55,7 @@ public class CashierFlowTests : IDisposable
             _db.Orders,
             new PrintDispatcher(() => AppMode.Derive(_settings.App.Mode), _outDir),
             _settings,
+            _db.Menu,
             () => _db.Now);
 
 

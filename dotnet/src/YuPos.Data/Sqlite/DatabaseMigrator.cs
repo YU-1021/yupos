@@ -82,6 +82,15 @@ public static class DatabaseMigrator
         }
 
         var applied = new List<string>();
+
+        // 有存量数据要升级时，先在线备份整库（SQLite backup API 会连 WAL 一起处理，
+        // 直接拷 .db 文件在 WAL 模式下可能拷到"缺了最近事务"的半套数据）。
+        // 备份失败就中止升级 —— 没有可回退的副本，不动现场数据。
+        if (from > 0 && from < targetVersion)
+        {
+            BackUpBeforeMigration(connection, from, targetVersion, log);
+        }
+
         foreach (var migration in Migrations.All.OrderBy(m => m.Version))
         {
             if (migration.Version <= from || migration.Version > targetVersion)
@@ -122,5 +131,70 @@ public static class DatabaseMigrator
         }
 
         return new MigrationResult(from, to, applied);
+    }
+
+    /// <summary>
+    /// 升级前把整库备份到数据库文件旁边的 <c>backup/pre-migrate-v{目标版本}-{时间戳}/</c>。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么要有这一步</b>：迁移是"改结构"，改坏了没有副本就只能靠运气。
+    /// v3 会删表（<c>dish</c> / <c>operator</c> …），更必须有退路。
+    /// </para>
+    /// <para>
+    /// <b>为什么用 <c>SqliteConnection.BackupDatabase</c></b>：
+    /// WAL 模式下直接复制 <c>.db</c> 可能拷到"缺最近事务"的半套数据，
+    /// 还得手动凑 <c>-wal</c> / <c>-shm</c>。在线备份 API 一次拿到一致的快照。
+    /// </para>
+    /// <para>
+    /// 备份失败<b>直接中止升级</b>：宁可这次不开门，也不要在一个没有退路的库上动结构。
+    /// </para>
+    /// </remarks>
+    /// <returns>备份文件的完整路径</returns>
+    public static string BackUpBeforeMigration(
+        SqliteConnection connection,
+        int from,
+        int to,
+        Action<string>? log = null)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+
+        var source = connection.DataSource;
+
+        if (string.IsNullOrWhiteSpace(source) || !File.Exists(source))
+        {
+            // 内存库（测试用）没有文件可备份，不算失败
+            return string.Empty;
+        }
+
+        var directory = Path.Combine(
+            Path.GetDirectoryName(Path.GetFullPath(source))!,
+            "backup",
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"pre-migrate-v{to}-{DateTime.Now:yyyyMMdd-HHmmss}"));
+
+        var target = Path.Combine(directory, Path.GetFileName(source));
+
+        try
+        {
+            Directory.CreateDirectory(directory);
+
+            using var destination = new SqliteConnection(
+                new SqliteConnectionStringBuilder { DataSource = target }.ToString());
+
+            destination.Open();
+            connection.BackupDatabase(destination);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException)
+        {
+            throw new InvalidOperationException(
+                $"升级数据库（v{from} → v{to}）前的备份失败，已中止：{ex.Message}\n" +
+                $"目标位置：{target}", ex);
+        }
+
+        log?.Invoke($"数据库已备份到 {target}（升级 v{from} → v{to} 前的退路）");
+
+        return target;
     }
 }

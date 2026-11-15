@@ -70,7 +70,7 @@ public sealed class AppServices : IDisposable
 
         Session = new SessionService(Repositories, settings);
         Orders = new OrderService(Repositories);
-        Printing = new PrintService(Repositories, Orders, Printer, settings);
+        Printing = new PrintService(Repositories, Orders, Printer, settings, Menu);
         PrintQueue = new PrintQueueService(Repositories, Printing);
     }
 

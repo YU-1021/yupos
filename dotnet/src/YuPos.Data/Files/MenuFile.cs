@@ -22,17 +22,32 @@ public sealed record DishRow(
     bool IsEnabled,
     long SortNo);
 
+/// <summary>分类 → 出品口 的兜底绑定（一个分类可绑多台，实现一菜多打）</summary>
+
+public sealed record CategoryPrinterRow(long CategoryId, long PrinterId);
+
 /// <summary><c>menu.json</c> 的结构</summary>
+/// <param name="Format">格式版本</param>
+/// <param name="Categories">分类</param>
+/// <param name="Dishes">菜品</param>
+/// <param name="CategoryPrinters">
+/// 分类 → 出品口绑定。跟着菜单走而不是跟着打印机走：它是"哪类菜从哪个口出"的
+/// 出单路由规则（烧烤走烧烤档），本来就属于菜单；<b>可以为 null</b>（老文件没有这一段）
+/// </param>
 public sealed record MenuDocument(
     int Format,
     IReadOnlyList<CategoryRow> Categories,
-    IReadOnlyList<DishRow> Dishes)
+    IReadOnlyList<DishRow> Dishes,
+    IReadOnlyList<CategoryPrinterRow>? CategoryPrinters = null)
 {
     /// <summary>当前格式版本</summary>
     public const int CurrentFormat = 1;
 
     /// <summary>空菜单</summary>
     public static MenuDocument Empty => new(CurrentFormat, [], []);
+
+    /// <summary>分类→出品口绑定（null 当空处理，省得每个调用点判空）</summary>
+    public IReadOnlyList<CategoryPrinterRow> Bindings => CategoryPrinters ?? [];
 }
 
 /// <summary>菜单文件读写（<c>menu.json</c>）。</summary>
@@ -62,10 +77,26 @@ public static class MenuFile
     /// <summary>指定目录下的菜单文件路径</summary>
     public static string PathIn(string directory) => ConfigFiles.Combine(directory, FileName);
 
-    /// <summary>从数据库导出（库里那份现在是权威源，本次只做导出）</summary>
+    /// <summary>
+    /// 从数据库导出（搬存量用）。
+    /// </summary>
+    /// <remarks>
+    /// <b>表已经不存在时返回空菜单 / 示例菜单</b>：v3 迁移把 <c>category</c> / <c>dish</c> /
+    /// <c>category_printer</c> 删掉之后，"全新安装"的库里根本没有这三张表。
+    /// 先查 <c>sqlite_master</c> 而不是 try/catch，是为了让"表没了"与"查询出错"不混为一谈。
+    /// </remarks>
     public static MenuDocument FromDatabase(Repos repositories)
     {
         ArgumentNullException.ThrowIfNull(repositories);
+
+        var hasCategories = TableExists(repositories, "category");
+        var hasDishes = TableExists(repositories, "dish");
+
+        if (!hasCategories && !hasDishes)
+        {
+            // 全新安装（v3 之后）：给一份示例菜单，店主改文件即可
+            return DefaultDocument();
+        }
 
         var categories = repositories.Categories.All()
             .OrderBy(c => c.SortNo)
@@ -89,7 +120,75 @@ public static class MenuFile
                 d.SortNo))
             .ToList();
 
+        IReadOnlyList<CategoryPrinterRow> bindings = [];
+
+        if (TableExists(repositories, "category_printer"))
+        {
+            bindings = [.. repositories.CategoryPrinters.All()
+                .OrderBy(link => link.CategoryId)
+                .ThenBy(link => link.PrinterId)
+                .Select(link => new CategoryPrinterRow(link.CategoryId, link.PrinterId))];
+        }
+
+        return new MenuDocument(MenuDocument.CurrentFormat, categories, dishes, bindings);
+    }
+
+    /// <summary>
+    /// 全新安装的示例菜单：四个分类 + 每类几道菜。
+    /// </summary>
+    /// <remarks>
+    /// 只是为了让程序一开始就能跑通；正式使用前在菜单管理里改成自家菜单
+    /// （或者直接用记事本改 <c>menu.json</c>）。
+    /// </remarks>
+    public static MenuDocument DefaultDocument()
+    {
+        var categories = new List<CategoryRow>
+        {
+            new(1, "热菜", 1, true),
+            new(2, "凉菜", 2, true),
+            new(3, "主食", 3, true),
+            new(4, "酒水饮料", 4, true)
+        };
+
+        (long Category, string Name, string Price, string Unit, bool Kitchen)[] rows =
+        [
+            (1, "小炒肉", "28.00", "份", true),
+            (1, "蒜蓉小龙虾（大份）", "128.00", "份", true),
+            (1, "拍黄瓜", "12.00", "份", true),
+            (2, "凉拌木耳", "16.00", "份", true),
+            (2, "花生毛豆", "10.00", "份", true),
+            (3, "米饭", "3.00", "份", true),
+            (3, "炒河粉", "15.00", "份", true),
+            (4, "冰镇啤酒", "8.00", "瓶", false),
+            (4, "可乐", "5.00", "罐", false),
+            (4, "矿泉水", "3.00", "瓶", false)
+        ];
+
+        var dishes = rows
+            .Select((row, index) => new DishRow(
+                index + 1,
+                row.Category,
+                row.Name,
+                row.Price,
+                row.Unit,
+                Code: null,
+                row.Kitchen,
+                KitchenPrinterId: null,
+                IsEnabled: true,
+                SortNo: index + 1))
+            .ToList();
+
         return new MenuDocument(MenuDocument.CurrentFormat, categories, dishes);
+    }
+
+    /// <summary>某张表在不在（迁移删表之后要靠它决定"导出存量"还是"给默认值"）</summary>
+    private static bool TableExists(Repos repositories, string table)
+    {
+        using var command = repositories.Connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1;";
+        command.Parameters.AddWithValue("$name", table);
+
+        return command.ExecuteScalar() is not null;
     }
 
     /// <summary>序列化成文件内容</summary>
@@ -201,7 +300,24 @@ public static class MenuFile
             }
         }
 
-        return document;
+        // 出品口绑定：老文件没有这一段（null），统一归一成空列表，下游不用判空
+        foreach (var link in document.Bindings)
+        {
+            if (!categoryIds.Contains(link.CategoryId))
+            {
+                throw new DomainValidationException(
+                    $"出品口绑定指向不存在的分类 {link.CategoryId}{where}");
+            }
+
+            if (link.PrinterId <= 0)
+            {
+                throw new DomainValidationException(
+                    $"分类 {link.CategoryId} 绑定了无效的打印机 id {link.PrinterId}{where}");
+            }
+        }
+
+        // 归一：老文件没有这一段（null）也统一成空列表，下游不用判空
+        return document with { CategoryPrinters = document.Bindings };
     }
 
     /// <summary>写入菜单文件（原子写 + 留备份）</summary>

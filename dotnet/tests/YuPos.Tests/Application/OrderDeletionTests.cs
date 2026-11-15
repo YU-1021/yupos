@@ -115,6 +115,7 @@ public class OrderDeletionTests : IDisposable
             new YuPos.Hardware.Printing.PrintDispatcher(
                 () => YuPos.Domain.Runtime.AppMode.Derive(YuPos.Domain.Runtime.AppMode.Dev)),
             new YuPos.Domain.Runtime.AppSettings().Normalize(),
+            _db.Menu,
             () => _db.Now);
 
         printer.SendKitchen(order.Id, _db.OperatorId);

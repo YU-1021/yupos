@@ -435,6 +435,61 @@ public sealed class MenuService
     public bool CategoryExists(long categoryId) =>
         _catalog.Categories.Any(c => c.Id == categoryId);
 
+    // ───────────────────── 分类 → 出品口绑定 ─────────────────────
+
+    /// <summary>某分类绑定的出品口 id</summary>
+    public IReadOnlyList<long> PrinterIdsOf(long categoryId) =>
+        [.. _catalog.CategoryPrinters
+            .Where(link => link.CategoryId == categoryId)
+            .Select(link => link.PrinterId)
+            .Distinct()
+            .Order()];
+
+    /// <summary>绑定了某台打印机的分类 id</summary>
+    public IReadOnlyList<long> CategoryIdsOf(long printerId) =>
+        [.. _catalog.CategoryPrinters
+            .Where(link => link.PrinterId == printerId)
+            .Select(link => link.CategoryId)
+            .Distinct()
+            .Order()];
+
+    /// <summary>绑定 / 解除绑定（分类 → 出品口）。一个分类可以绑多台，实现一菜多打。</summary>
+    public void BindPrinter(long categoryId, long printerId, bool bound) =>
+        _catalog.Mutate(document =>
+        {
+            _ = FindCategory(document, categoryId);
+
+            var rest = document.Bindings
+                .Where(link => link.CategoryId != categoryId || link.PrinterId != printerId)
+                .ToList();
+
+            if (bound)
+            {
+                rest.Add(new CategoryPrinterRow(categoryId, printerId));
+            }
+
+            return document with { CategoryPrinters = rest };
+        });
+
+    /// <summary>清掉某台打印机的全部绑定（删打印机时用）</summary>
+    /// <returns>受影响的分类数</returns>
+    public int ClearPrinterBindings(long printerId)
+    {
+        var affected = CategoryIdsOf(printerId).Count;
+
+        if (affected == 0)
+        {
+            return 0;
+        }
+
+        _catalog.Mutate(document => document with
+        {
+            CategoryPrinters = [.. document.Bindings.Where(link => link.PrinterId != printerId)]
+        });
+
+        return affected;
+    }
+
     // ─────────────────────────── 校验 ───────────────────────────
 
     private static string RequireName(string? name, string what)
