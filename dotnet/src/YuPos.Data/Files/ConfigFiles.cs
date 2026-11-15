@@ -26,18 +26,6 @@ namespace YuPos.Data.Files;
 /// </remarks>
 public static class ConfigFiles
 {
-    /// <summary>
-    /// 目录覆盖：测试各自用临时目录，避免并行跑时互相串味。
-    /// 生产环境不设置，走"程序目录优先 + %APPDATA% 回退"。
-    /// </summary>
-    private static string? _override;
-
-    /// <summary>指定配置目录（传 null 恢复正常解析）</summary>
-    public static void UseDirectory(string? directory)
-    {
-        _override = directory;
-    }
-
     /// <summary>保留多少份历史备份</summary>
     public const int KeepBackups = 10;
 
@@ -66,9 +54,24 @@ public static class ConfigFiles
         return roaming;
     }
 
-    /// <summary>某个配置文件的完整路径</summary>
+    /// <summary>某个配置文件的完整路径（走默认目录解析）</summary>
     public static string PathOf(string fileName) =>
-        System.IO.Path.Combine(Directory(), fileName);
+        Combine(Directory(), fileName);
+
+    /// <summary>指定目录下某个配置文件的完整路径</summary>
+    /// <remarks>
+    /// <b>目录按实例传参，不用静态覆盖</b>：配置目录曾经做成进程级静态可覆盖，
+    /// 结果并行跑测试时互相串味（一个测试写进去的菜单被另一个测试读到）。
+    /// 现在由调用方（生产的启动装配、测试的临时目录）各自持有目录，
+    /// 哪个实例读写哪个文件一目了然。
+    /// </remarks>
+    public static string Combine(string directory, string fileName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+
+        return System.IO.Path.Combine(directory, fileName);
+    }
 
     /// <summary>
     /// 原子写入：写 .tmp → 备份旧文件 → 替换。

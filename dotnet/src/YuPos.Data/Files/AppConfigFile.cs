@@ -50,8 +50,11 @@ public static class AppConfigFile
 {
     public const string FileName = "app-config.json";
 
-    /// <summary>配置文件路径</summary>
+    /// <summary>配置文件路径（走默认目录解析；生产装配请用 <see cref="PathIn"/> 传目录）</summary>
     public static string Path => ConfigFiles.PathOf(FileName);
+
+    /// <summary>指定目录下的配置文件路径</summary>
+    public static string PathIn(string directory) => ConfigFiles.Combine(directory, FileName);
 
     /// <summary>从数据库导出（库里那份现在是权威源）</summary>
     public static AppConfigDocument FromDatabase(Repos repositories, AppSettings settings)
@@ -126,8 +129,8 @@ public static class AppConfigFile
     }
 
     /// <summary>写入配置文件（原子写 + 留备份）</summary>
-    public static void Save(AppConfigDocument document, string stamp) =>
-        ConfigFiles.Write(Path, Serialize(document), stamp);
+    public static void Save(string directory, AppConfigDocument document, string stamp) =>
+        ConfigFiles.Write(PathIn(directory), Serialize(document), stamp);
 
     /// <summary>
     /// 读取配置文件；不存在时**从数据库导出一次**并落盘。
@@ -135,15 +138,17 @@ public static class AppConfigFile
     public static AppConfigDocument LoadOrCreateFromDatabase(
         Repos repositories,
         AppSettings settings,
+        string directory,
         string stamp)
     {
-        var raw = ConfigFiles.Read(Path);
+        var path = PathIn(directory);
+        var raw = ConfigFiles.Read(path);
 
         if (raw is null)
         {
             var exported = FromDatabase(repositories, settings);
 
-            Save(exported, stamp);
+            Save(directory, exported, stamp);
 
             return exported;
         }
