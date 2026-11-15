@@ -52,14 +52,30 @@ public sealed class PayTransactionRepository : SqliteRepository<PayTransaction>
     /// <c>INIT</c> 一并算进来：它是更早版本写下的"要收款"标记，同样没结论。
     /// </para>
     /// </remarks>
-    public IReadOnlyList<PayTransaction> ListUnresolved() =>
-        Query(
-            """
-            SELECT * FROM "pay_transaction"
-            WHERE status IN ($init, $waiting, $timeout)
-            ORDER BY id DESC;
-            """,
-            ("$init", PayStatus.Init),
-            ("$waiting", PayStatus.Waiting),
-            ("$timeout", PayStatus.Timeout));
+    /// <param name="createdFrom">
+    /// 只要这个时间之后的（<c>yyyy-MM-dd HH:mm:ss</c>）。传空表示不限 ——
+    /// 老账一般早就人工核对过了，默认只看最近的，免得首页永远挂着几年前的悬案。
+    /// </param>
+    public IReadOnlyList<PayTransaction> ListUnresolved(string? createdFrom = null) =>
+        string.IsNullOrWhiteSpace(createdFrom)
+            ? Query(
+                """
+                SELECT * FROM "pay_transaction"
+                WHERE status IN ($init, $waiting, $timeout)
+                ORDER BY id DESC;
+                """,
+                ("$init", PayStatus.Init),
+                ("$waiting", PayStatus.Waiting),
+                ("$timeout", PayStatus.Timeout))
+            : Query(
+                """
+                SELECT * FROM "pay_transaction"
+                WHERE status IN ($init, $waiting, $timeout)
+                  AND created_at >= $from
+                ORDER BY id DESC;
+                """,
+                ("$init", PayStatus.Init),
+                ("$waiting", PayStatus.Waiting),
+                ("$timeout", PayStatus.Timeout),
+                ("$from", createdFrom));
 }

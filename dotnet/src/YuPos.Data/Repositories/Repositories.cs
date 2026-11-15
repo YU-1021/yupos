@@ -31,6 +31,7 @@ public sealed class Repositories
         Settings = new SqliteRepository<Setting>(connection, Tables.Setting.Table, Tables.Setting.KeyColumn);
         Orders = new OrderRepository(connection);
         OrderItems = new OrderItemRepository(connection);
+        Reconciliation = new ReconciliationRepository(connection);
     }
 
     public SqliteConnection Connection { get; }
@@ -62,4 +63,7 @@ public sealed class Repositories
     public SqliteRepository<Printer> Printers { get; }
 
     public SqliteRepository<Setting> Settings { get; }
+
+    /// <summary>对账专用查询（订单 × 流水合起来看，通用仓储做不到）</summary>
+    public ReconciliationRepository Reconciliation { get; }
 }
