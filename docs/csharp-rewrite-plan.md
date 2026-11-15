@@ -506,6 +506,71 @@ WPF 不允许把标记扩展与字面量混在一个属性里：
   都在配置目录，都能记事本改，都带「重新读取文件」与导出/导入
 - 升级三道保险：迁移前在线备份整库、迁移前把库里存量导成两个配置文件、迁移后 `foreign_key_check` 自检
 - 老 `app.config.json` 首次启动并入 `app-config.json`，之后不再读
+
+### [x] 关键步骤回调（K 段）：让"到底成没成"变成程序敢负责的事实（已完成，2026-11-15）
+
+**起因**：用户原话是"打印过程失败了，但程序已经显示打印完而无法发现；
+特别是付款这些重要的步骤，没付款当成已付款，这是重大的错误"。
+
+**先查出来的四处"失败当成功"**（都在 K1 修掉）：
+
+| 位置 | 原来的毛病 |
+|---|---|
+| `SendKitchen` / `PrintReceipt` / `ReprintTicket` | 返回 `PrintOutcome(..., Dispatched: true, ...)` —— **无条件写死 true** |
+| `CashierPage.TryPrintReceipt` | 漏打小票也永远显示"顾客小票已出" |
+| `CashierPage` / `OrderPage` / `OrdersPage` 的提示 | `isError: !outcome.Dispatched` → 失败也显示绿字 |
+| `ReprintAllFailed` / 自检面板 | `if (outcome.Dispatched) ok++` → **补打失败被数成"补打成功"** |
+
+**统一的三级判定**（`StepVerdict`：Ok / Degraded / Failed / Unknown）
+和中央上报口（`CriticalSink`，Application 层用委托，不认识 App 层）：
+
+- `PrintOutcome.Verdict` 四档：`NothingToDo / AllDelivered / PartlyDelivered / NotDelivered`，
+  **只有全部确认送达才算 `Ok`**；`IsProblem` 才标红（`NothingToDo` 不标红）
+- `PrintResult.Delivery` 三档：`Confirmed / Spooled / Failed`
+- 工单状态新增 `UNCONFIRMED`「已提交未确认」，进待补打、可补打、算进 `NeedsAttention`
+
+**打印怎么"确认"**（`RawPrinter` 三步）：
+
+1. **投递前** `GetPrinter` 预检：缺纸 / 卡纸 / 脱机 / 盖子没关 / 勾了"脱机使用"→
+   直接失败且**不投递**（灌进队列的作业会永远不打，还挡住后面的单）
+2. `StartDocPrinter` 的返回值当**作业号**（原来丢掉了，想查都无从查起）
+3. `EndDocPrinter` 后轮询 `GetJob`：作业离开队列 = 已确认；带错误位 = 失败并用
+   `SetJob` 删掉卡单；到点仍在队列 = 已提交未确认
+
+判定规则是纯函数（`SpoolJobProbe` / `PrinterStatusSnapshot`），
+所以这台**没有热敏打印机的开发机也能把全部判定路径测一遍**；真机行为留 P9 现场验收。
+
+**收款两个窟窿**（K3）：
+
+1. `Settle` 原来裸调 `CheckoutWechat`：微信已收款、写库失败时异常冲出，
+   界面显示"收款失败"→ 收银员再收一次 = 重复扣款。
+   现在报 `PaidNotSettled`（新状态），文案写明**不要再收一次**；
+2. 调微信**之前**先落一行 `pay_transaction(WAITING)`（写前意图）：
+   断电/崩溃/拔网线都会留下这一行，重启后对账就能看见"这一笔不知道收没收到"。
+   写不进这一行就**中止收款**（宁可这次没收到，也不收一笔查无对证的款）。
+   `CheckoutWechat` 增加可选 `payNo`：存在的意图行改成成功，而不是再插一行。
+
+**结账后自校验**（`SettleVerifier`）：订单已结账 + 流水成功 + 金额一致 + `order_id` 对得上。
+四种错法都不抛异常，只会安静把账记歪，所以必须主动查；查出来**只报不改**。
+
+**对账**（`ReconciliationService`，K4a）：`收款结果不明` / `账实不符` / `挂单过夜`，
+用一条 GROUP BY 的 SQL 算"哪些已结账订单对不上流水"，不逐单查。
+
+**躲不掉**（K4b）：`AlertCenter` 接上报口，顶栏红条当场出现
+（"⚠ 收款待核对 1 笔　·　厨房单未送达 3 张　→ 点这里处理"），点进自检面板；
+自检面板新增「收款对账」「关键步骤（只列没成功的）」两节。
+
+**顺带修掉**：待补打列表的模板绑的是 `TitleText/DetailText/ErrorText`，
+而 `FailedPrintJob` 上没有这些属性 —— 绑定失败是静默的，那个列表一直显示成空白。
+
+**新增配置**（`app-config.json` 的 `settings.printer`，缺省有值）：
+`verifyDelivery`（默认 true）、`verifyTimeoutMs`（默认 2000，夹在 200..10000）。
+
+**未做**：串口的 ESC/POS 实时状态查询（`GS r` / `DLE EOT`）留到 P9 ——
+要知道现场机型支持哪种读状态方式才敢接，否则可能把收银卡在阻塞读上。
+
+**门禁**：测试 784 → 844（`YuPos.Tests` 792 + `YuPos.App.Tests` 52），`-warnaserror` 0 警告。
+
 ## 六、质量门禁
 
 > **单测统一用 `-c Release`**：口令校验用 scrypt（计算密集）。
