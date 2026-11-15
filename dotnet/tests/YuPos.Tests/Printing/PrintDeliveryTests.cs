@@ -47,7 +47,7 @@ public class SimulatedPrintWriterTests : IDisposable
     {
         var result = SimulatedPrintWriter.Write(Request(_dir), "2026-10-31 19:10:00");
 
-        Assert.True(result.Printed);
+        Assert.True(result.Confirmed);
         Assert.True(result.Simulated);
         Assert.NotNull(result.FilePath);
         Assert.NotNull(result.BinaryPath);
@@ -178,7 +178,7 @@ public class PrintDispatcherTests : IDisposable
             "kitchen");
 
         Assert.True(result.Simulated);
-        Assert.True(result.Printed);
+        Assert.True(result.Confirmed);
         Assert.NotNull(result.FilePath);
     }
 
@@ -198,7 +198,7 @@ public class PrintDispatcherTests : IDisposable
             content: "测试内容",
             kind: "kitchen");
 
-        Assert.False(result.Printed);
+        Assert.True(result.Failed);
         Assert.False(result.Simulated);
         Assert.Contains("未配置打印机", result.Message, StringComparison.Ordinal);
     }
@@ -212,7 +212,7 @@ public class PrintDispatcherTests : IDisposable
             content: "测试内容",
             kind: "kitchen");
 
-        Assert.False(result.Printed);
+        Assert.True(result.Failed);
         Assert.Contains("未配置打印机", result.Message, StringComparison.Ordinal);
     }
 
@@ -248,7 +248,7 @@ public class PrintDispatcherTests : IDisposable
     {
         var result = Dispatcher(AppMode.Prod).OpenCashDrawer(null);
 
-        Assert.False(result.Printed);
+        Assert.True(result.Failed);
         Assert.Contains("无法弹钱箱", result.Message, StringComparison.Ordinal);
     }
 

@@ -39,6 +39,7 @@ public partial class PrintQueuePage : UserControl
         ("全部状态", null),
         ("待打印", Domain.Entities.TicketStatus.Pending),
         ("已打印", Domain.Entities.TicketStatus.Success),
+        ("已提交未确认", Domain.Entities.TicketStatus.Unconfirmed),
         ("打印失败", Domain.Entities.TicketStatus.Fail),
         ("不再打", Domain.Entities.TicketStatus.Voided)
     ];
@@ -92,7 +93,7 @@ public partial class PrintQueuePage : UserControl
 
             SummaryText.Text =
                 $"共 {totals.All} 张 · 待打印 {totals.Pending} · 已打印 {totals.Success} · "
-                + $"失败 {totals.Fail} · 不再打 {totals.Voided}"
+                + $"已提交未确认 {totals.Unconfirmed} · 失败 {totals.Fail} · 不再打 {totals.Voided}"
                 + (totals.NeedsAttention > 0 ? $"　⚠ 有 {totals.NeedsAttention} 张要处理" : string.Empty);
 
             SummaryText.Foreground = (Brush)FindResource(totals.NeedsAttention > 0 ? "Danger" : "Ok");
@@ -102,8 +103,10 @@ public partial class PrintQueuePage : UserControl
                 ? "这段时间没有打印记录。"
                 : "没有符合当前筛选条件的记录（换个状态或放宽日期看看）。";
 
-            ReprintAllButton.IsEnabled = totals.Fail > 0;
-            VoidAllButton.IsEnabled = totals.Fail > 0;
+            // "已提交未确认"也要能一键补打：它多半就是没出来
+            var actionable = totals.Fail + totals.Unconfirmed;
+            ReprintAllButton.IsEnabled = actionable > 0;
+            VoidAllButton.IsEnabled = actionable > 0;
 
             ShowDetail(null);
         }

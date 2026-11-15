@@ -8,6 +8,7 @@ using YuPos.App.Services;
 using YuPos.Application.Printing;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
+using YuPos.Hardware.Printing;
 
 namespace YuPos.App.Views;
 
@@ -224,11 +225,20 @@ public partial class PrinterSettingsPage : UserControl
         {
             var result = _printers.PrintTestPage(row.Id, _services.Printer);
 
+            // 测试页是**人当场盯着机器**看的场景，所以把三种结局分开说：
+            // 已确认 / 已提交未确认 / 失败 —— 后两种都要他自己抬头看一眼
             ShowMessage(
-                result.Printed
-                    ? $"已向「{row.Printer.Name}」发出测试页{(result.Simulated ? "（模拟模式：写到了诊断目录）" : string.Empty)}"
-                    : $"测试打印失败：{result.Message}",
-                isError: !result.Printed);
+                result.Delivery switch
+                {
+                    PrintDelivery.Confirmed =>
+                        $"已向「{row.Printer.Name}」打出测试页{(result.Simulated ? "（模拟模式：写到了诊断目录）" : string.Empty)}",
+
+                    PrintDelivery.Spooled =>
+                        $"已向「{row.Printer.Name}」提交测试页，但没能确认出纸 —— 请看机器有没有反应",
+
+                    _ => $"测试打印失败：{result.Message}"
+                },
+                isError: result.Delivery != PrintDelivery.Confirmed);
         });
     }
 

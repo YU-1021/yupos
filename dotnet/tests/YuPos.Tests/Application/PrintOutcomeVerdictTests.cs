@@ -1,5 +1,6 @@
 using YuPos.Application.Common;
 using YuPos.Application.Printing;
+using YuPos.Domain.Entities;
 
 namespace YuPos.Tests.Application;
 
@@ -20,15 +21,18 @@ namespace YuPos.Tests.Application;
 public class PrintOutcomeVerdictTests
 {
     [Theory]
-    [InlineData(0, 0, PrintVerdict.NothingToDo)]
-    [InlineData(0, 1, PrintVerdict.AllDelivered)]
-    [InlineData(0, 5, PrintVerdict.AllDelivered)]
-    [InlineData(1, 5, PrintVerdict.PartlyDelivered)]
-    [InlineData(4, 5, PrintVerdict.PartlyDelivered)]
-    [InlineData(5, 5, PrintVerdict.NotDelivered)]
-    [InlineData(6, 5, PrintVerdict.NotDelivered)]
-    public void 按失败张数归出结论(int failed, int total, PrintVerdict expected) =>
-        Assert.Equal(expected, PrintOutcome.VerdictOf(failed, total));
+    [InlineData(0, 0, 0, PrintVerdict.NothingToDo)]
+    [InlineData(1, 0, 1, PrintVerdict.AllDelivered)]
+    [InlineData(5, 0, 5, PrintVerdict.AllDelivered)]
+    [InlineData(4, 1, 5, PrintVerdict.PartlyDelivered)]
+    [InlineData(2, 0, 5, PrintVerdict.PartlyDelivered)]
+
+    // 全部"已提交未确认"：一张也没确认，但都进了打印后台 —— 既不是全成功也不是全失败
+    [InlineData(0, 5, 5, PrintVerdict.PartlyDelivered)]
+
+    [InlineData(0, 0, 5, PrintVerdict.NotDelivered)]
+    public void 按确认与提交张数归出结论(int confirmed, int submitted, int total, PrintVerdict expected) =>
+        Assert.Equal(expected, PrintOutcome.VerdictOf(confirmed, submitted, total));
 
     [Fact]
     public void 只有全部送达才算成功()
@@ -50,6 +54,46 @@ public class PrintOutcomeVerdictTests
         // "没有需要出的菜"是正常提示，标红会让人以为坏了
         Assert.False(Outcome(PrintVerdict.NothingToDo).IsProblem);
         Assert.False(Outcome(PrintVerdict.AllDelivered).IsProblem);
+    }
+
+    // ─────────────────────────── 工单状态与文案 ───────────────────────────
+
+    /// <summary>
+    /// 工单状态：只有**全部确认**才 SUCCESS，全靠"提交未确认"是 UNCONFIRMED。
+    /// </summary>
+    /// <remarks>
+    /// 这一档是这次改造的核心：以前"后台收下字节"就写 SUCCESS，
+    /// 于是队列页显示"已打印"，而厨房一张纸都没有。
+    /// </remarks>
+    [Theory]
+    [InlineData(1, 0, 1, TicketStatus.Success)]
+    [InlineData(3, 0, 3, TicketStatus.Success)]
+    [InlineData(0, 1, 1, TicketStatus.Unconfirmed)]
+    [InlineData(0, 3, 3, TicketStatus.Unconfirmed)]
+    [InlineData(2, 1, 3, TicketStatus.Unconfirmed)]
+    [InlineData(0, 0, 1, TicketStatus.Fail)]
+    [InlineData(0, 0, 3, TicketStatus.Fail)]
+    public void 工单状态按确认张数定(int confirmed, int submitted, int total, string expected) =>
+        Assert.Equal(expected, PrintService.TicketStatusOf(confirmed, submitted, total));
+
+    [Fact]
+    public void 文案把已确认与未确认分开说()
+    {
+        var allConfirmed = PrintService.Describe(3, 0, 3, string.Empty);
+        Assert.Contains("已确认出纸", allConfirmed, StringComparison.Ordinal);
+
+        var allSubmitted = PrintService.Describe(0, 3, 3, string.Empty);
+        Assert.Contains("已提交未确认 3 张", allSubmitted, StringComparison.Ordinal);
+        Assert.Contains("看一眼", allSubmitted, StringComparison.Ordinal);
+
+        // **不许出现"已出 3 张（已确认）"这种把未确认说成成功的措辞**
+        Assert.DoesNotContain("已确认出纸", allSubmitted, StringComparison.Ordinal);
+
+        var mixed = PrintService.Describe(1, 1, 3, "小炒肉（缺纸）");
+        Assert.Contains("已确认 1 张", mixed, StringComparison.Ordinal);
+        Assert.Contains("已提交未确认 1 张", mixed, StringComparison.Ordinal);
+        Assert.Contains("未送达 1 张", mixed, StringComparison.Ordinal);
+        Assert.Contains("小炒肉（缺纸）", mixed, StringComparison.Ordinal);
     }
 
     // ─────────────────────────── 上报口 ───────────────────────────

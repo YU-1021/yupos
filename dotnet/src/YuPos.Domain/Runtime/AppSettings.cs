@@ -95,6 +95,19 @@ public sealed class AppSettings
 
         /// <summary>模拟输出目录；留空表示统一输出目录</summary>
         public string SimulateDir { get; set; } = string.Empty;
+
+        /// <summary>
+        /// 投递后是否去打印后台确认作业真的打完了。
+        /// </summary>
+        /// <remarks>
+        /// <b>默认开</b>，而且只有它开着才可能给出"已出单（已确认）"这种结论。
+        /// 关掉之后最多只能说"已提交，未能确认出纸" —— 因为
+        /// <c>WritePrinter</c> 成功只代表打印后台收下了字节，不代表纸出来了。
+        /// </remarks>
+        public bool VerifyDelivery { get; set; } = true;
+
+        /// <summary>确认送达最多等多久（毫秒）。排队正常时要等打印完，太短会全是"未确认"</summary>
+        public int VerifyTimeoutMs { get; set; } = 2000;
     }
 
     /// <summary>收款</summary>
@@ -157,6 +170,11 @@ public sealed class AppSettings
         Pay.WxPay.Mock = effects.WxPayMock;
         Pay.WxPay.Enabled = effects.WxPayEnabled;
         Printer.Simulate = effects.PrinterSimulate;
+
+        // 送达确认的等待上限：太小会全判"未确认"，太大则收款被拖住。
+        // 配置可能被人手改成 0 或负值，这里夹到合理区间，
+        // 免得"填错一个数字 → 每张小票都卡 0 毫秒 → 全部未确认"。
+        Printer.VerifyTimeoutMs = Math.Clamp(Printer.VerifyTimeoutMs, 200, 10000);
 
         return this;
     }

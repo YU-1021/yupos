@@ -40,6 +40,22 @@ public static class TicketStatus
     /// <summary>已成功送出打印机</summary>
     public const string Success = "SUCCESS";
 
+    /// <summary>
+    /// 已提交给打印后台，但**没能确认纸出来了**。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 这一档是 2026-11-15 加的真话档。原来只有"成功/失败"：
+    /// 而 <c>WritePrinter</c> 成功只是"后台收下了字节"，纸可能根本没出来
+    /// （打印机没开机、勾了脱机使用、队列被暂停）。那种情况既不能报成功
+    /// （否则没人去补打），也不该直接报失败（否则会白补一张马上要出来的单）。
+    /// </para>
+    /// <para>
+    /// 它<b>进"待补打"列表</b>：人看一眼厨房，没纸就补打 —— 这正是要人做的事。
+    /// </para>
+    /// </remarks>
+    public const string Unconfirmed = "UNCONFIRMED";
+
     /// <summary>打印失败（打印机离线、纸卡住等），等人工补打</summary>
     public const string Fail = "FAIL";
 

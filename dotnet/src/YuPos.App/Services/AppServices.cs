@@ -65,9 +65,14 @@ public sealed class AppServices : IDisposable
         Tables = new TableService(Repositories, Config);
 
         OutputDir = OutputPaths.Resolve(settings.App.OutputDir);
+
+        // 送达确认的开关从设置里读（每次投递现读，改配置后不用重启）
         Printer = new PrintDispatcher(
             () => AppMode.Derive(Settings.App.Mode),
-            settings.Printer.SimulateDir);
+            settings.Printer.SimulateDir,
+            () => new PrintVerifyOptions(
+                Settings.Printer.VerifyDelivery,
+                Settings.Printer.VerifyTimeoutMs));
 
         Session = new SessionService(Config, settings);
         SettingsAdmin = new SettingsService(Repositories, Config);

@@ -14,13 +14,19 @@ public sealed class PrintDispatcher
 {
     private readonly Func<ModeEffects> _effects;
     private readonly string? _simulateDir;
+    private readonly Func<PrintVerifyOptions> _verify;
 
     /// <param name="effects">当前运行模式的派生开关</param>
     /// <param name="simulateDir">模拟目录；为空则用统一输出目录</param>
-    public PrintDispatcher(Func<ModeEffects> effects, string? simulateDir = null)
+    /// <param name="verify">送达确认的开关与等待上限；为空则默认"确认、2 秒"</param>
+    public PrintDispatcher(
+        Func<ModeEffects> effects,
+        string? simulateDir = null,
+        Func<PrintVerifyOptions>? verify = null)
     {
         _effects = effects ?? throw new ArgumentNullException(nameof(effects));
         _simulateDir = simulateDir;
+        _verify = verify ?? (() => PrintVerifyOptions.Default);
     }
 
     /// <summary>当前是否模拟模式</summary>
@@ -59,12 +65,16 @@ public sealed class PrintDispatcher
             // 没有配置打印机：不回退到"随便找一台"，而是明确告诉调用方去走系统打印兜底。
             // 静默打到默认打印机（可能是 PDF 或办公室激光机）会让收银员莫名其妙。
             return new PrintResult(
-                Printed: false,
+                PrintDelivery.Failed,
                 Simulated: false,
                 Message: "未配置打印机，请改用系统打印或到「打印机设置」里指定");
         }
 
-        return RawPrinter.Send(printerName, buffer, $"{kind}{(string.IsNullOrWhiteSpace(label) ? string.Empty : $" {label}")}");
+        return RawPrinter.Send(
+            printerName,
+            buffer,
+            $"{kind}{(string.IsNullOrWhiteSpace(label) ? string.Empty : $" {label}")}",
+            _verify());
     }
 
     /// <summary>发送开钱箱指令（走小票机的 ESC/POS 脉冲）</summary>
@@ -72,16 +82,23 @@ public sealed class PrintDispatcher
     {
         if (IsSimulating)
         {
-            return new PrintResult(true, true, "模拟模式：钱箱指令未真实发送");
+            return new PrintResult(PrintDelivery.Confirmed, true, "模拟模式：钱箱指令未真实发送");
         }
 
         if (string.IsNullOrWhiteSpace(printerName))
         {
-            return new PrintResult(false, false, "未配置打印机，无法弹钱箱");
+            return new PrintResult(PrintDelivery.Failed, false, "未配置打印机，无法弹钱箱");
         }
 
         var builder = new EscPosBuilder();
         builder.OpenDrawer(pin);
-        return RawPrinter.Send(printerName, builder.Build(), "开钱箱");
+
+        // 钱箱脉冲不是"文档"，没有作业可查；所以关掉送达确认，
+        // 结论只能是"指令已发出"，弹没弹开要看人和钱箱
+        var sent = RawPrinter.Send(printerName, builder.Build(), "开钱箱", PrintVerifyOptions.Off);
+
+        return sent.Failed
+            ? sent
+            : sent with { Message = "已发送开钱箱指令（钱箱是否弹开无法确认）" };
     }
 }

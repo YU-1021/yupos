@@ -106,15 +106,16 @@ public static class SimulatedPrintWriter
         }
 
         var bytes = request.Buffer?.Length ?? Encoding.UTF8.GetByteCount(request.Content);
+
+        // 模拟模式下"送达"就是把文件写出来了 —— 这一点比真机还确定，
+        // 所以给的是 Confirmed（真机的 Confirmed 要求作业真的离开队列）
         return new PrintResult(
-            Printed: true,
+            Delivery: PrintDelivery.Confirmed,
             Simulated: true,
             Message: $"模拟打印已写出：{txtPath}",
             FilePath: txtPath,
-            BinaryPath: binPath) with
-        {
-            CostMs = 0
-        };
+            BinaryPath: binPath,
+            CostMs: 0);
     }
 
     /// <summary>

@@ -318,6 +318,35 @@ public class PrintQueueServiceTests : IDisposable
         Assert.NotEmpty(Query(TicketStatus.Fail).Rows);
     }
 
+    /// <summary>
+    /// "已提交未确认"要算进待处理，而且要能补打 —— 它多半就是没出来。
+    /// </summary>
+    /// <remarks>
+    /// 以前这张单会直接被写成 SUCCESS（因为 <c>WritePrinter</c> 不报错就算成功），
+    /// 于是队列页显示"已打印"，厨房却没有纸，也永远不会出现在待办里。
+    /// </remarks>
+    [Fact]
+    public void 已提交未确认也算待处理且可以补打()
+    {
+        Ticket(TicketStatus.Unconfirmed, errMsg: "已提交未确认 1 张（请看一眼机器）");
+
+        var result = Query();
+        var row = Assert.Single(result.Rows);
+
+        Assert.Equal("已提交未确认", row.StatusText);
+        Assert.True(row.CanReprint);
+        Assert.True(row.CanVoid);
+
+        // 顶部汇总必须把它算成"要人处理"，否则会出现"队列说没事、厨房少纸"
+        Assert.Equal(1, result.Totals.Unconfirmed);
+        Assert.Equal(1, result.Totals.NeedsAttention);
+
+        // 自检面板的待补打列表里也要有它。
+        // 显式给一个宽窗口：本测试的假时钟停在 2026-10-31，
+        // 而 PendingReprints 默认只看最近 3 天（用的是真实时钟），不给窗口会查不到
+        Assert.Single(_printing.PendingReprints(TimeSpan.FromDays(3650)));
+    }
+
     [Fact]
     public void 还没结果的不给重打()
     {

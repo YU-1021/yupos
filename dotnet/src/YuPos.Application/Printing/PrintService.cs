@@ -70,17 +70,23 @@ public sealed record PrintOutcome(
     public bool IsProblem => Verdict is PrintVerdict.PartlyDelivered or PrintVerdict.NotDelivered;
 
     /// <summary>
-    /// 按"失败张数 / 总张数"归出结论。
+    /// 按"确认张数 / 已提交未确认张数 / 总张数"归出结论。
     /// </summary>
     /// <remarks>
+    /// <para>
     /// 收在一处，免得三个方法各写一遍三目运算符 ——
     /// 那正是原来"每个方法都在返回处写死 <c>true</c>"的土壤。
     /// 公开成静态方法是为了能在没有真打印机的情况下直接验算。
+    /// </para>
+    /// <para>
+    /// <b>"已提交未确认"不进 <see cref="PrintVerdict.AllDelivered"/></b>：
+    /// 后台收下字节不等于纸出来了，这一条是整件事的核心。
+    /// </para>
     /// </remarks>
-    public static PrintVerdict VerdictOf(int failed, int total) =>
+    public static PrintVerdict VerdictOf(int confirmed, int submitted, int total) =>
         total <= 0 ? PrintVerdict.NothingToDo
-        : failed <= 0 ? PrintVerdict.AllDelivered
-        : failed >= total ? PrintVerdict.NotDelivered
+        : confirmed >= total ? PrintVerdict.AllDelivered
+        : confirmed + submitted <= 0 ? PrintVerdict.NotDelivered
         : PrintVerdict.PartlyDelivered;
 
     public static PrintOutcome Nothing(string jobType, string message) =>
@@ -231,6 +237,11 @@ public sealed class PrintService
         var files = new List<string>();
         var failures = new List<string>();
 
+        // **三种结局分开数**：确认出纸 / 已提交未确认 / 明确失败。
+        // 原来只有一个 "失败张数"，于是"后台收下了但纸没出来"被算成成功。
+        var confirmed = 0;
+        var submitted = 0;
+
         foreach (var slip in slips)
         {
             var text = KitchenSlipTemplate.RenderText(slip, cols);
@@ -240,45 +251,47 @@ public sealed class PrintService
             // 同一样菜在首菜单与加菜单里各一张时，光看文件名也能分清是哪一张
             var one = Dispatch(JobKitchen, printer, buffer, text, SlipLabel(slip), cols, files);
 
-            if (!one.Ok)
+            switch (one.Delivery)
             {
-                failures.Add($"{slip.DishName}（{one.Message}）");
+                case PrintDelivery.Confirmed:
+                    confirmed++;
+                    break;
+
+                case PrintDelivery.Spooled:
+                    submitted++;
+                    break;
+
+                default:
+                    failures.Add($"{slip.DishName}（{one.Message}）");
+                    break;
             }
         }
 
-        var summary = failures.Count == 0
-            ? new DispatchSummary(true, string.Empty)
-            : new DispatchSummary(false, string.Join("；", failures));
+        var failuresText = string.Join("；", failures);
+        var verdict = PrintOutcome.VerdictOf(confirmed, submitted, slips.Count);
+        var message = Describe(confirmed, submitted, slips.Count, failuresText);
 
-        UpdateTicketStatus(ticketId, summary.Ok ? TicketStatusSuccess : TicketStatusFail, summary.Message);
-        RecordLog(orderId, JobKitchen, printer, cols, slips.Count, summary, operatorId);
+        UpdateTicketStatus(ticketId, TicketStatusOf(confirmed, submitted, slips.Count), message);
+        RecordLog(orderId, JobKitchen, printer, cols, slips.Count, verdict, message, operatorId);
 
         // **投递之后**才标记已派发；打印失败也标记（见类注释里的取舍）
         _orders.MarkKitchenDispatched(orderId, plan.RowIds, ticketId);
 
         var kinds = string.Join("、", slips.Select(s => s.Kind).Distinct(StringComparer.Ordinal));
 
-        // 结论按**张数**算，不再写死 true：
-        // 3 张出 2 张是"部分送达"，一张没出是"未送达" —— 界面据此标红，补打计数据此拒绝算成功。
-        var verdict = PrintOutcome.VerdictOf(failures.Count, slips.Count);
-
         _sink.Report(
             Steps.PrintKitchen,
             VerdictToStep(verdict),
-            verdict == PrintVerdict.AllDelivered
-                ? $"已出 {slips.Count} 张（{kinds}）到厨房"
-                : $"应出 {slips.Count} 张，只送出 {slips.Count - failures.Count} 张：{summary.Message}",
+            $"{message}（{kinds}）",
             orderId,
             detail.Order.OrderNo,
-            summary.Ok ? null : summary.Message,
+            failures.Count == 0 ? null : failuresText,
             _now);
 
         return new PrintOutcome(
             JobKitchen,
             verdict,
-            summary.Ok
-                ? $"已出 {slips.Count} 张（{kinds}）到厨房"
-                : $"已出 {slips.Count - failures.Count}/{slips.Count} 张（{kinds}），未送达：{summary.Message}",
+            $"{message}（{kinds}）",
             [ticketId],
             files);
     }
@@ -415,26 +428,32 @@ public sealed class PrintService
         var buffer = ReceiptTemplate.BuildBuffer(data);
 
         var files = new List<string>();
-        var summary = Dispatch(JobReceipt, printer, buffer, text, null, cols, files);
-        RecordLog(orderId, JobReceipt, printer, cols, detail.Lines.Effective.Count, summary, operatorId);
+        var one = Dispatch(JobReceipt, printer, buffer, text, null, cols, files);
 
-        var verdict = summary.Ok ? PrintVerdict.AllDelivered : PrintVerdict.NotDelivered;
+        var verdict = one.Delivery == PrintDelivery.Confirmed
+            ? PrintVerdict.AllDelivered
+            : PrintVerdict.NotDelivered;
+
+        // 小票只有一张纸，"部分送达"不存在；"已提交未确认"归到未确认文案里
+        var message = one.Delivery switch
+        {
+            PrintDelivery.Confirmed => "已打消费小票",
+            PrintDelivery.Spooled => $"小票已提交，但没能确认出纸：{one.Message}",
+            _ => $"小票未送达：{one.Message}"
+        };
+
+        RecordLog(orderId, JobReceipt, printer, cols, 1, verdict, message, operatorId);
 
         _sink.Report(
             Steps.PrintReceipt,
             VerdictToStep(verdict),
-            summary.Ok ? "已出消费小票" : $"小票未送达：{summary.Message}",
+            message,
             orderId,
             detail.Order.OrderNo,
-            summary.Ok ? null : summary.Message,
+            one.Delivery == PrintDelivery.Confirmed ? null : one.Message,
             _now);
 
-        return new PrintOutcome(
-            JobReceipt,
-            verdict,
-            summary.Ok ? "已打消费小票" : $"小票未送达：{summary.Message}",
-            [],
-            files);
+        return new PrintOutcome(JobReceipt, verdict, message, [], files);
     }
 
     // ─────────────────────────── 补打 ───────────────────────────
@@ -493,6 +512,8 @@ public sealed class PrintService
 
         var files = new List<string>();
         var failures = new List<string>();
+        var confirmed = 0;
+        var submitted = 0;
 
         foreach (var slip in slips)
         {
@@ -500,54 +521,60 @@ public sealed class PrintService
             var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols);
             var one = Dispatch(JobKitchen, printer, buffer, text, $"补打 {ticket.TicketNo}", cols, files);
 
-            if (!one.Ok)
+            switch (one.Delivery)
             {
-                failures.Add($"{slip.DishName}（{one.Message}）");
+                case PrintDelivery.Confirmed:
+                    confirmed++;
+                    break;
+
+                case PrintDelivery.Spooled:
+                    submitted++;
+                    break;
+
+                default:
+                    failures.Add($"{slip.DishName}（{one.Message}）");
+                    break;
             }
         }
 
-        var summary = failures.Count == 0
-            ? new DispatchSummary(true, string.Empty)
-            : new DispatchSummary(false, string.Join("；", failures));
+        var failuresText = string.Join("；", failures);
+        var verdict = PrintOutcome.VerdictOf(confirmed, submitted, slips.Count);
 
-        RecordLog(ticket.OrderId, JobKitchen, printer, cols, slips.Count, summary, operatorId);
+        // 补打成功时沿用"已补打"这个说法（收银员已经认得它）；
+        // 没全确认时必须换一种说法，否则又会变成"显示打完了其实没打"
+        var message = verdict == PrintVerdict.AllDelivered
+            ? $"已补打 {ticket.TicketNo}（{slips.Count} 张，已确认出纸）"
+            : $"补打 {ticket.TicketNo}：{Describe(confirmed, submitted, slips.Count, failuresText)}";
 
-        // 补打成功 → 原来那张工单记为"最终打出来了"。
+        RecordLog(ticket.OrderId, JobKitchen, printer, cols, slips.Count, verdict, message, operatorId);
+
+        // 补打**全部确认**后才把原来那张工单记为"最终打出来了"。
         //
         // 语义上说得通：那张单的内容确实到纸上了（只不过是补的）；
         // 而且这样"待补打"列表才会在补完之后干净下来 ——
         // 否则一张已经补过的单会永远挂在那里，久了就没人看了。
-        // 过程留痕不受影响：每次投递都写了一行 print_log，补打本身也是一张 REPRINT 工单。
-        if (summary.Ok)
+        // 过程留痕不受影响：每次投递都写了一行 print_log。
+        //
+        // 注意：只有"确认"才算 —— 补打时后台收下但没确认，不能把原单标成已出。
+        if (verdict == PrintVerdict.AllDelivered)
         {
             UpdateTicketStatus(ticketId, TicketStatusSuccess, string.Empty);
         }
 
-        var verdict = PrintOutcome.VerdictOf(failures.Count, slips.Count);
-
         _sink.Report(
             Steps.PrintReprint,
             VerdictToStep(verdict),
-            verdict == PrintVerdict.AllDelivered
-                ? $"已补打工单 {ticket.TicketNo}（{slips.Count} 张）"
-                : $"补打 {ticket.TicketNo} 仍有 {failures.Count}/{slips.Count} 张未送达：{summary.Message}",
+            message,
             ticket.OrderId,
             detail.Order.OrderNo,
-            summary.Ok ? null : summary.Message,
+            failures.Count == 0 ? null : failuresText,
             _now);
 
-        return new PrintOutcome(
-            JobKitchen,
-            verdict,
-            summary.Ok
-                ? $"已补打工单 {ticket.TicketNo}（{slips.Count} 张）"
-                : $"补打 {ticket.TicketNo} 有 {failures.Count} 张未送达：{summary.Message}",
-            [ticketId],
-            files);
+        return new PrintOutcome(JobKitchen, verdict, message, [ticketId], files);
     }
 
     /// <summary>
-    /// 待补打的厨房工单（打失败、还没补过的）。
+    /// 待补打的厨房工单（打失败、或已提交但没确认，还没补过的）。
     /// </summary>
     /// <param name="since">从什么时候开始找（默认最近 3 天）</param>
     /// <remarks>
@@ -574,7 +601,9 @@ public sealed class PrintService
         return
         [
             .. _repos.PrintTickets.All()
-                .Where(t => t.Status == TicketStatusFail)
+                // 打失败的和"已提交但没确认"都要人看：前者肯定缺纸，
+                // 后者很可能缺纸 —— 把它们摆出来，人才会去厨房核对
+                .Where(t => t.Status is TicketStatusFail or TicketStatus.Unconfirmed)
                 .Where(t => string.CompareOrdinal(t.CreatedAt, from) >= 0)
                 .OrderByDescending(t => t.Id)
                 .Select(t => new FailedPrintJob(
@@ -662,8 +691,14 @@ public sealed class PrintService
         return $"{prefix}{(count + 1).ToString("D4", System.Globalization.CultureInfo.InvariantCulture)}";
     }
 
-    /// <summary>投递，并把结果归一成"成功/失败 + 说明"</summary>
-    private DispatchSummary Dispatch(
+    /// <summary>
+    /// 投递一份内容。
+    /// </summary>
+    /// <remarks>
+    /// 这里**不把结果压成 bool**：三种结局（确认 / 已提交未确认 / 失败）
+    /// 一路带到界面与工单状态上，因为"已提交未确认"正是最容易被误当成成功的那一档。
+    /// </remarks>
+    private PrintResult Dispatch(
         string jobType,
         Printer? printer,
         byte[] buffer,
@@ -681,14 +716,64 @@ public sealed class PrintService
                 files.Add(result.FilePath);
             }
 
-            return new DispatchSummary(result.Printed, result.Message);
+            return result;
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException)
         {
             // 打印失败不能让整笔业务失败：单已经开了、钱已经收了，
             // 纸没出来是"少一张纸"，不该把已完成的收款回滚
-            return new DispatchSummary(false, ex.Message);
+            return new PrintResult(PrintDelivery.Failed, false, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// 按三种结局给工单定状态（<c>SUCCESS</c> 只能由"全部确认"得到）。
+    /// </summary>
+    /// <remarks>
+    /// 公开成静态方法是为了能在没有真打印机的情况下直接验算：
+    /// 这台开发机上没有热敏机，"已提交未确认"这一档只能靠纯函数钉死。
+    /// </remarks>
+    public static string TicketStatusOf(int confirmed, int submitted, int total) =>
+        confirmed >= total ? TicketStatusSuccess
+        : confirmed + submitted <= 0 ? TicketStatusFail
+        : TicketStatus.Unconfirmed;
+
+    /// <summary>
+    /// 一句话说清这一批纸到底怎么了。
+    /// </summary>
+    /// <remarks>
+    /// <b>必须把"已确认"和"已提交未确认"分开数</b>：
+    /// 合成一句"已出 3 张"就是把"可能没出来"说成了"出来了"。
+    /// </remarks>
+    public static string Describe(int confirmed, int submitted, int total, string failuresText)
+    {
+        if (confirmed >= total)
+        {
+            return $"已出 {total} 张（已确认出纸）";
+        }
+
+        var missing = total - confirmed - submitted;
+
+        var parts = new List<string>(3);
+
+        if (confirmed > 0)
+        {
+            parts.Add($"已确认 {confirmed} 张");
+        }
+
+        if (submitted > 0)
+        {
+            parts.Add($"已提交未确认 {submitted} 张（请看一眼机器）");
+        }
+
+        if (missing > 0)
+        {
+            parts.Add($"未送达 {missing} 张");
+        }
+
+        var summary = $"共 {total} 张：{string.Join("，", parts)}";
+
+        return string.IsNullOrWhiteSpace(failuresText) ? summary : $"{summary}。原因：{failuresText}";
     }
 
     private void UpdateTicketStatus(long ticketId, string status, string? message)
@@ -710,7 +795,8 @@ public sealed class PrintService
         Printer? printer,
         int cols,
         int itemCount,
-        DispatchSummary summary,
+        PrintVerdict verdict,
+        string message,
         long operatorId)
     {
         _repos.PrintLogs.Insert(new PrintLog
@@ -721,8 +807,12 @@ public sealed class PrintService
             PrinterName = printer?.Name,
             PaperCols = cols,
             ItemCount = itemCount,
-            Status = summary.Ok ? TicketStatusSuccess : TicketStatusFail,
-            ErrMsg = summary.Ok ? null : summary.Message,
+
+            // 日志状态只有 SUCCESS / FAIL 两档：print_log 的 status 列带
+            // CHECK(status IN ('SUCCESS','FAIL')) 约束（v3 表结构不许在这里漂移）。
+            // "已提交未确认"一律记 FAIL —— 它确实不是成功；具体差在哪写在 ErrMsg 里。
+            Status = verdict == PrintVerdict.AllDelivered ? TicketStatusSuccess : TicketStatusFail,
+            ErrMsg = verdict == PrintVerdict.AllDelivered ? null : message,
             OperatorId = operatorId,
             CreatedAt = AppTime.ToDbText(_now())
         });
@@ -736,6 +826,4 @@ public sealed class PrintService
         PrintVerdict.PartlyDelivered => StepVerdict.Degraded,
         _ => StepVerdict.Failed
     };
-
-    private readonly record struct DispatchSummary(bool Ok, string Message);
 }

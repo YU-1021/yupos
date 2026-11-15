@@ -30,10 +30,15 @@ public sealed record PrintQueueTotals(
     long Pending,
     long Success,
     long Fail,
-    long Voided)
+    long Voided,
+    long Unconfirmed = 0)
 {
-    /// <summary>还需要人处理的张数（待打印 + 失败）</summary>
-    public long NeedsAttention => Pending + Fail;
+    /// <summary>还需要人处理的张数（待打印 + 失败 + 已提交未确认）</summary>
+    /// <remarks>
+    /// <b>"已提交未确认"必须算进来</b>：后台收下字节不等于纸出来了，
+    /// 不算进来就会出现"队列说没待办、厨房其实少了三张"。
+    /// </remarks>
+    public long NeedsAttention => Pending + Fail + Unconfirmed;
 }
 
 /// <summary>队列里的一行。</summary>
@@ -169,7 +174,8 @@ public sealed class PrintQueueService
             scoped.Count(t => t.Status == TicketStatus.Pending),
             scoped.Count(t => t.Status == TicketStatus.Success),
             scoped.Count(t => t.Status == TicketStatus.Fail),
-            scoped.Count(t => t.Status == TicketStatus.Voided));
+            scoped.Count(t => t.Status == TicketStatus.Voided),
+            scoped.Count(t => t.Status == TicketStatus.Unconfirmed));
 
         // 状态筛选只影响列表，不影响汇总
         var filtered = status is null ? scoped : scoped.Where(t => t.Status == status).ToList();
@@ -238,7 +244,7 @@ public sealed class PrintQueueService
     public int VoidAllFailed()
     {
         var failed = _repos.PrintTickets.All()
-            .Where(t => t.Status == TicketStatus.Fail)
+            .Where(t => t.Status is TicketStatus.Fail or TicketStatus.Unconfirmed)
             .ToList();
 
         foreach (var ticket in failed)
@@ -255,7 +261,8 @@ public sealed class PrintQueueService
     public ReprintAllResult ReprintAllFailed(long operatorId)
     {
         var failed = _repos.PrintTickets.All()
-            .Where(t => t.Status == TicketStatus.Fail)
+            // 只捞真正需要补的：打失败的 + 已提交但没确认的
+            .Where(t => t.Status is TicketStatus.Fail or TicketStatus.Unconfirmed)
             .OrderBy(t => t.Id)
             .ToList();
 
@@ -350,7 +357,7 @@ public sealed class PrintQueueService
             StatusTextOf(ticket.Status),
             ticket.ErrMsg,
             ReprintBlockedReason(ticket) is null,
-            ticket.Status is TicketStatus.Fail or TicketStatus.Pending,
+            ticket.Status is TicketStatus.Fail or TicketStatus.Pending or TicketStatus.Unconfirmed,
             ReprintBlockedReason(ticket));
     }
 
@@ -371,6 +378,7 @@ public sealed class PrintQueueService
     {
         TicketStatus.Pending => "待打印",
         TicketStatus.Success => "已打印",
+        TicketStatus.Unconfirmed => "已提交未确认",
         TicketStatus.Fail => "打印失败",
         TicketStatus.Voided => "不再打",
         _ => status
@@ -400,7 +408,8 @@ public sealed class PrintQueueService
 
         var known = new[]
         {
-            TicketStatus.Pending, TicketStatus.Success, TicketStatus.Fail, TicketStatus.Voided
+            TicketStatus.Pending, TicketStatus.Success, TicketStatus.Unconfirmed,
+            TicketStatus.Fail, TicketStatus.Voided
         };
 
         var hit = known.FirstOrDefault(s => string.Equals(s, status, StringComparison.OrdinalIgnoreCase))
