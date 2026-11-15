@@ -1,4 +1,4 @@
-using YuPos.Data.Repositories;
+using YuPos.Data.Files;
 using YuPos.Data.Security;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
@@ -29,12 +29,12 @@ namespace YuPos.App.Services;
 /// </summary>
 public sealed class SessionService
 {
-    private readonly Repositories _repositories;
+    private readonly AppConfigStore _config;
     private readonly AppSettings _settings;
 
-    public SessionService(Repositories repositories, AppSettings settings)
+    public SessionService(AppConfigStore config, AppSettings settings)
     {
-        _repositories = repositories ?? throw new ArgumentNullException(nameof(repositories));
+        _config = config ?? throw new ArgumentNullException(nameof(config));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
     }
 
@@ -85,15 +85,16 @@ public sealed class SessionService
         Current?.Id ?? throw new DomainValidationException("请先登录");
 
     /// <summary>
-    /// 隐含操作员：库里第一个启用的人。
+    /// 隐含操作员：配置文件里第一个启用的人。
     /// </summary>
     /// <remarks>
     /// 界面上不再让人选操作员，但单据必须有经手人 ——
-    /// 所以固定用第一个。初始数据会建一个"收银员"，正常情况下不会为空。
+    /// 所以固定用第一个。默认配置会带一个「收银员」，正常情况下不会为空。
     /// </remarks>
     public Operator? ImplicitOperator() =>
-        _repositories.Operators.All()
+        _config.Operators
             .Where(o => o.IsEnabled)
             .OrderBy(o => o.Id)
+            .Select(AppConfigFile.ToEntity)
             .FirstOrDefault();
 }

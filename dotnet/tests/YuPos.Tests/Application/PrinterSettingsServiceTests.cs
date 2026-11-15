@@ -25,13 +25,10 @@ public class PrinterSettingsServiceTests : IDisposable
         _db.CreateService();
 
         // 从"一台都没登记"开始，断言才说得清（TempDatabase 可能预置了厨房机）
-        foreach (var printer in _db.Repositories.Printers.All())
-        {
-            _db.Repositories.Printers.Delete(printer.Id);
-        }
+        _db.Config.Mutate(document => document with { Printers = [] });
 
         _menu = _db.CreateMenuService();
-        _service = new PrinterSettingsService(_db.Repositories, _menu);
+        _service = new PrinterSettingsService(_db.Repositories, _menu, _db.Config);
     }
 
     public void Dispose()
@@ -65,11 +62,11 @@ public class PrinterSettingsServiceTests : IDisposable
 
         _service.SetDefault(receiptB.Id);
 
-        Assert.False(_db.Repositories.Printers.GetByKey(receiptA.Id)!.IsDefault);
-        Assert.True(_db.Repositories.Printers.GetByKey(receiptB.Id)!.IsDefault);
+        Assert.False(_db.Config.Printers.First(p => p.Id == receiptA.Id).IsDefault);
+        Assert.True(_db.Config.Printers.First(p => p.Id == receiptB.Id).IsDefault);
 
         // 厨房机的默认不受影响
-        Assert.True(_db.Repositories.Printers.GetByKey(kitchen.Id)!.IsDefault);
+        Assert.True(_db.Config.Printers.First(p => p.Id == kitchen.Id).IsDefault);
     }
 
     /// <summary>同一台 Windows 打印机可以登记两种用途 —— 只有一个出口的小店常这样。</summary>
@@ -127,7 +124,7 @@ public class PrinterSettingsServiceTests : IDisposable
         _service.SetEnabled(printer.Id, false);
 
         // "默认机是停用的"这种状态会让人找不到票去哪了，必须清掉
-        Assert.False(_db.Repositories.Printers.GetByKey(printer.Id)!.IsDefault);
+        Assert.False(_db.Config.Printers.First(p => p.Id == printer.Id).IsDefault);
     }
 
     [Fact]
@@ -138,7 +135,7 @@ public class PrinterSettingsServiceTests : IDisposable
 
         _service.Update(printer.Id, "两用机", PrinterUsage.Kitchen, 48, 0);
 
-        Assert.False(_db.Repositories.Printers.GetByKey(printer.Id)!.IsDefault);
+        Assert.False(_db.Config.Printers.First(p => p.Id == printer.Id).IsDefault);
     }
 
     // ─────────────────────────── 分类绑定 ───────────────────────────

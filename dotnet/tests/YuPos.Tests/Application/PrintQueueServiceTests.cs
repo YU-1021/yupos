@@ -46,7 +46,8 @@ public class PrintQueueServiceTests : IDisposable
             _db.Orders,
             new PrintDispatcher(() => AppMode.Derive(_settings.App.Mode), _outDir),
             _settings,
-            _db.Menu);
+            _db.Menu,
+            _db.Config);
 
         _queue = new PrintQueueService(_db.Repositories, _printing, () => _db.Now);
     }

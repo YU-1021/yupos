@@ -331,7 +331,7 @@ public class LayoutHealthTests : IDisposable
         cart.SetTable("6");
         var dish = menu.AllDishes()[0];
         cart.AddDish(dish, categoryName: "热菜");
-        services.Orders.CreateOrder(cart, services.Repositories.Operators.All()[0].Id);
+        services.Orders.CreateOrder(cart, services.Config.Operators[0].Id);
     }
 
     /// <summary>遍历可视树，收集所有可见文字</summary>

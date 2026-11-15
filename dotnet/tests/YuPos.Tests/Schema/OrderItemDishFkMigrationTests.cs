@@ -48,7 +48,8 @@ public class OrderItemDishFkMigrationTests : IDisposable
         Assert.Throws<SqliteException>(() => InsertItem(connection, itemId: 2, dishId: 999));
         Assert.Equal(1, Count(connection, "order_item"));
 
-        DatabaseMigrator.Migrate(connection);
+        // 显式停在 v2：Migrate() 现在会一路升到 v3，v2 的验收就无从谈起
+        DatabaseMigrator.MigrateTo(connection, 2);
 
         Assert.Equal(2, DatabaseMigrator.GetSchemaVersion(connection));
 

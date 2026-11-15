@@ -69,7 +69,8 @@ public class PrintReprintTests : IDisposable
             _db.Orders,
             new PrintDispatcher(() => AppMode.Derive(settings.App.Mode), _outDir),
             settings,
-            _db.Menu);
+            _db.Menu,
+            _db.Config);
     }
 
     /// <summary>造一张必然失败的厨房单（生产模式下投给不存在的打印机）</summary>
@@ -88,7 +89,8 @@ public class PrintReprintTests : IDisposable
             _db.Orders,
             new PrintDispatcher(() => AppMode.Derive(settings.App.Mode), _outDir),
             settings,
-            _db.Menu);
+            _db.Menu,
+            _db.Config);
 
         service.SendKitchen(order.Id, _db.OperatorId);
 

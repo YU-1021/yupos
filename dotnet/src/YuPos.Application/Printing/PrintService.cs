@@ -98,6 +98,7 @@ public sealed class PrintService
         PrintDispatcher dispatcher,
         AppSettings settings,
         MenuCatalog menu,
+        AppConfigStore config,
         Func<DateTime>? now = null)
     {
         _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
@@ -105,7 +106,9 @@ public sealed class PrintService
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _now = now ?? (() => AppTime.Now);
-        _printers = new PrinterResolver(repositories, menu ?? throw new ArgumentNullException(nameof(menu)));
+        _printers = new PrinterResolver(
+            config ?? throw new ArgumentNullException(nameof(config)),
+            menu ?? throw new ArgumentNullException(nameof(menu)));
     }
 
     /// <summary>打印机解析（设置页与收银页展示用）</summary>

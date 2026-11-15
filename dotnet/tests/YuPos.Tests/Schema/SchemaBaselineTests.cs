@@ -147,23 +147,33 @@ public class SchemaBaselineTests : IDisposable
     }
 
     /// <summary>表数量与索引数量钉住：增删表必须是有意识的动作。</summary>
+    /// <remarks>
+    /// v3 之后只剩 7 张与生意有关的表（配置全部搬进 menu.json / app-config.json）。
+    /// 数字变了就说明结构动过 —— 那必须是一次有意识的改动，不是顺手加的。
+    /// </remarks>
     [Fact]
     public async Task 表与索引数量符合预期()
     {
         await using var connection = MigrateFresh();
 
-        Assert.Equal(14, CountObjects(connection, "table"));
-        Assert.Equal(23, CountObjects(connection, "index"));
+        Assert.Equal(7, CountObjects(connection, "table"));
+        Assert.Equal(17, CountObjects(connection, "index"));
     }
 
-    /// <summary>新基线必须包含桌台表（本轮新增）。</summary>
-    [Fact]
-    public async Task 必须包含桌台表()
+    /// <summary>v3 之后配置表必须真的不在了（否则就是"两张嘴说同一件事"）。</summary>
+    [Theory]
+    [InlineData("category")]
+    [InlineData("dish")]
+    [InlineData("category_printer")]
+    [InlineData("dining_table")]
+    [InlineData("operator")]
+    [InlineData("printer")]
+    [InlineData("setting")]
+    public async Task 配置表已经不在数据库里(string table)
     {
         await using var connection = MigrateFresh();
 
-        Assert.True(TableExists(connection, "dining_table"));
-        Assert.True(ColumnExists(connection, "dining_table", "area"));
+        Assert.False(TableExists(connection, table));
     }
 
     /// <summary>明细要记录下单时的单位快照（小票上的"数量（一斤）"靠它）。</summary>
@@ -173,7 +183,6 @@ public class SchemaBaselineTests : IDisposable
         await using var connection = MigrateFresh();
 
         Assert.True(ColumnExists(connection, "order_item", "unit"));
-        Assert.True(ColumnExists(connection, "dish", "unit"));
     }
 
     /// <summary>
@@ -186,7 +195,6 @@ public class SchemaBaselineTests : IDisposable
     [Theory]
     [InlineData("order", "status", "'WRONG'")]
     [InlineData("order_item", "change_type", "'WRONG'")]
-    [InlineData("printer", "usage", "'WRONG'")]
     [InlineData("pay_transaction", "status", "'WRONG'")]
     public async Task 枚举列的非法取值必须被拒绝(string table, string column, string badValue)
     {
@@ -212,11 +220,6 @@ public class SchemaBaselineTests : IDisposable
              INSERT INTO "order" (order_no, created_at) VALUES ('T-2', '2026-11-01 10:00:00');
              INSERT INTO order_item (order_id, dish_name, price_cent, amount_cent, {column}, created_at)
              VALUES (last_insert_rowid(), '测试菜', 100, 100, {badValue}, '2026-11-01 10:00:00');
-             """,
-        "printer" =>
-            $"""
-             INSERT INTO printer (name, {column}, created_at)
-             VALUES ('测试打印机', {badValue}, '2026-11-01 10:00:00');
              """,
         "pay_transaction" =>
             $"""

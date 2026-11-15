@@ -68,7 +68,7 @@ public class CashierMapTests : IDisposable
             var cart = new DraftCart();
             cart.SetTable("6");
             cart.SetPeopleCount(3);
-            cart.AddDish(services.Repositories.Dishes.All()[0], qty: 2, categoryName: "热菜");
+            cart.AddDish(services.MenuAdmin.AllDishes()[0], qty: 2, categoryName: "热菜");
             var order = services.Orders.CreateOrder(cart, services.Session.RequireOperatorId());
 
             var page = new CashierPage(services);
@@ -109,7 +109,7 @@ public class CashierMapTests : IDisposable
             using var services = _host.CreateServicesForTest();
             SignIn(services);
 
-            var hot = services.Repositories.Dishes.All()[0];
+            var hot = services.MenuAdmin.AllDishes()[0];
 
             var cart = new DraftCart();
             cart.SetTable("6");
@@ -159,7 +159,7 @@ public class CashierMapTests : IDisposable
         using var services = _host.CreateServicesForTest();
         SignIn(services);
 
-        var dish = services.Repositories.Dishes.All()[0];
+        var dish = services.MenuAdmin.AllDishes()[0];
         var cart = new DraftCart();
         cart.SetTable("6");
         var line = cart.AddDish(dish, categoryName: "热菜", qty: 3);

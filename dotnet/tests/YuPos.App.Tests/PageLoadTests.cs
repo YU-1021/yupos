@@ -4,9 +4,6 @@ using System.Windows.Controls;
 using Microsoft.Data.Sqlite;
 using YuPos.App.Services;
 using YuPos.App.Views;
-using YuPos.Data.Repositories;
-using YuPos.Data.Sqlite;
-using YuPos.Domain.Entities;
 using YuPos.Domain.Runtime;
 
 namespace YuPos.App.Tests;
@@ -74,54 +71,11 @@ public class PageLoadTests : IDisposable
 
     private AppServices CreateServices()
     {
-        using (var connection = SqliteDatabaseFactory.OpenReadWrite(_dbFile))
-        {
-            DatabaseMigrator.Migrate(connection);
-            var repos = new Repositories(connection);
-
-            var categoryId = repos.Categories.Insert(new Category
-            {
-                Name = "热菜",
-                SortNo = 1,
-                IsEnabled = true,
-                CreatedAt = "2026-10-31 12:00:00"
-            });
-
-            repos.Dishes.Insert(new Dish
-            {
-                CategoryId = categoryId,
-                Name = "小炒肉",
-                PriceCent = 2800,
-                IsEnabled = true,
-                PrintKitchen = true,
-                CreatedAt = "2026-10-31 12:00:00"
-            });
-
-            repos.Operators.Insert(new Operator
-            {
-                Name = "收银员",
-                Role = OperatorRole.Cashier,
-                IsEnabled = true,
-                CreatedAt = "2026-10-31 12:00:00"
-            });
-
-            repos.Printers.Insert(new Printer
-            {
-                Name = "厨房打印机",
-                Usage = PrinterUsage.Kitchen,
-                PaperCols = 32,
-                IsDefault = true,
-                IsEnabled = true,
-                CreatedAt = "2026-10-31 12:00:00"
-            });
-        }
-
-        SqliteConnection.ClearAllPools();
-        // 配置目录也隔离到临时目录：菜单是文件（menu.json），
-        // 不给目录就会写到测试程序的输出目录里，并行跑时互相踩
+        // 菜单与桌台/操作员/打印机都在配置文件里（数据库只放订单）：
+        // 空库 + 空配置目录 → AppServices 会用 DefaultDocument() 起一份默认配置
+        // （收银员 / 大厅 12 桌 / 房间 4 间 / 示例菜单），页面加载用例要的就是"能跑起来"。
         return AppServices.Create(_dbFile, configDirectory: _dir);
     }
-
     /// <summary>
     /// **每个页面都要能构造出来** —— 这正是"用户点了就闪退"的防线。
     /// </summary>

@@ -1,59 +1,5 @@
-schema-version=2
-tables=14
-table|category
-  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
-  column|cid=1|name=name|type=TEXT|notnull=1|default=NULL|pk=0
-  column|cid=2|name=sort_no|type=INTEGER|notnull=1|default=0|pk=0
-  column|cid=3|name=is_enabled|type=INTEGER|notnull=1|default=1|pk=0
-  column|cid=4|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
-  column|cid=5|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
-  index|name=sqlite_autoindex_category_1|unique=1|origin=u|partial=0|columns=0:name
-table|category_printer
-  column|cid=0|name=category_id|type=INTEGER|notnull=1|default=NULL|pk=1
-  column|cid=1|name=printer_id|type=INTEGER|notnull=1|default=NULL|pk=2
-  fk|id=0|seq=0|table=printer|from=printer_id|to=id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
-  fk|id=1|seq=0|table=category|from=category_id|to=id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
-  index|name=sqlite_autoindex_category_printer_1|unique=1|origin=pk|partial=0|columns=0:category_id,1:printer_id
-table|dining_table
-  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
-  column|cid=1|name=name|type=TEXT|notnull=1|default=NULL|pk=0
-  column|cid=2|name=area|type=TEXT|notnull=1|default='大厅'|pk=0
-  column|cid=3|name=sort_no|type=INTEGER|notnull=1|default=0|pk=0
-  column|cid=4|name=is_enabled|type=INTEGER|notnull=1|default=1|pk=0
-  column|cid=5|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
-  column|cid=6|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
-  index|name=ix_table_area|unique=0|origin=c|partial=0|columns=0:area,1:sort_no
-  index|name=sqlite_autoindex_dining_table_1|unique=1|origin=u|partial=0|columns=0:name
-table|dish
-  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
-  column|cid=1|name=category_id|type=INTEGER|notnull=1|default=NULL|pk=0
-  column|cid=2|name=name|type=TEXT|notnull=1|default=NULL|pk=0
-  column|cid=3|name=code|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=4|name=price_cent|type=INTEGER|notnull=1|default=NULL|pk=0
-  column|cid=5|name=unit|type=TEXT|notnull=1|default='份'|pk=0
-  column|cid=6|name=print_kitchen|type=INTEGER|notnull=1|default=1|pk=0
-  column|cid=7|name=kitchen_printer_id|type=INTEGER|notnull=0|default=NULL|pk=0
-  column|cid=8|name=is_enabled|type=INTEGER|notnull=1|default=1|pk=0
-  column|cid=9|name=sort_no|type=INTEGER|notnull=1|default=0|pk=0
-  column|cid=10|name=remark|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=11|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
-  column|cid=12|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
-  fk|id=0|seq=0|table=printer|from=kitchen_printer_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=1|seq=0|table=category|from=category_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  index|name=ix_dish_category|unique=0|origin=c|partial=0|columns=0:category_id
-  index|name=ix_dish_code|unique=0|origin=c|partial=0|columns=0:code
-  index|name=ix_dish_name|unique=0|origin=c|partial=0|columns=0:name
-  index|name=ux_dish_name_category|unique=1|origin=c|partial=0|columns=0:name,1:category_id
-table|operator
-  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
-  column|cid=1|name=name|type=TEXT|notnull=1|default=NULL|pk=0
-  column|cid=2|name=pwd_hash|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=3|name=role|type=TEXT|notnull=1|default='cashier'|pk=0
-  column|cid=4|name=is_enabled|type=INTEGER|notnull=1|default=1|pk=0
-  column|cid=5|name=last_login_at|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=6|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
-  column|cid=7|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
-  index|name=sqlite_autoindex_operator_1|unique=1|origin=u|partial=0|columns=0:name
+schema-version=3
+tables=7
 table|order
   column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
   column|cid=1|name=order_no|type=TEXT|notnull=1|default=NULL|pk=0
@@ -72,8 +18,6 @@ table|order
   column|cid=14|name=cancelled_at|type=TEXT|notnull=0|default=NULL|pk=0
   column|cid=15|name=cancel_reason|type=TEXT|notnull=0|default=NULL|pk=0
   column|cid=16|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
-  fk|id=0|seq=0|table=operator|from=confirmed_by|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=1|seq=0|table=operator|from=operator_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
   index|name=ix_order_created|unique=0|origin=c|partial=0|columns=0:created_at
   index|name=ix_order_created_status|unique=0|origin=c|partial=0|columns=0:created_at,1:status
   index|name=ix_order_status|unique=0|origin=c|partial=0|columns=0:status
@@ -106,9 +50,8 @@ table|order_item
   column|cid=22|name=printed_ticket_id|type=INTEGER|notnull=0|default=NULL|pk=0
   column|cid=23|name=slip_printed|type=INTEGER|notnull=1|default=0|pk=0
   column|cid=24|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
-  fk|id=0|seq=0|table=operator|from=changed_by|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=1|seq=0|table=order_item|from=ref_item_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=2|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
+  fk|id=0|seq=0|table=order_item|from=ref_item_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  fk|id=1|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
   index|name=ix_item_change_type|unique=0|origin=c|partial=0|columns=0:order_id,1:change_type
   index|name=ix_item_order|unique=0|origin=c|partial=0|columns=0:order_id
   index|name=ix_item_ref|unique=0|origin=c|partial=0|columns=0:ref_item_id
@@ -151,9 +94,7 @@ table|pay_transaction
   column|cid=16|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
   column|cid=17|name=finished_at|type=TEXT|notnull=0|default=NULL|pk=0
   column|cid=18|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
-  fk|id=0|seq=0|table=operator|from=confirmed_by|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=1|seq=0|table=operator|from=operator_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=2|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  fk|id=0|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
   index|name=ix_tx_order|unique=0|origin=c|partial=0|columns=0:order_id
   index|name=ix_tx_out_trade_no|unique=0|origin=c|partial=0|columns=0:out_trade_no
   index|name=ix_tx_status|unique=0|origin=c|partial=0|columns=0:status
@@ -170,9 +111,7 @@ table|print_log
   column|cid=8|name=err_msg|type=TEXT|notnull=0|default=NULL|pk=0
   column|cid=9|name=operator_id|type=INTEGER|notnull=0|default=NULL|pk=0
   column|cid=10|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
-  fk|id=0|seq=0|table=operator|from=operator_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=1|seq=0|table=printer|from=printer_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=2|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  fk|id=0|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
   index|name=ix_printlog_created|unique=0|origin=c|partial=0|columns=0:created_at
   index|name=ix_printlog_order|unique=0|origin=c|partial=0|columns=0:order_id
 table|print_ticket
@@ -191,26 +130,7 @@ table|print_ticket
   column|cid=12|name=err_msg|type=TEXT|notnull=0|default=NULL|pk=0
   column|cid=13|name=operator_id|type=INTEGER|notnull=0|default=NULL|pk=0
   column|cid=14|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
-  fk|id=0|seq=0|table=operator|from=operator_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=1|seq=0|table=printer|from=printer_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
-  fk|id=2|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
+  fk|id=0|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
   index|name=ix_ticket_order|unique=0|origin=c|partial=0|columns=0:order_id,1:id
   index|name=ix_ticket_status|unique=0|origin=c|partial=0|columns=0:status
   index|name=sqlite_autoindex_print_ticket_1|unique=1|origin=u|partial=0|columns=0:ticket_no
-table|printer
-  column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
-  column|cid=1|name=name|type=TEXT|notnull=1|default=NULL|pk=0
-  column|cid=2|name=usage|type=TEXT|notnull=1|default='kitchen'|pk=0
-  column|cid=3|name=paper_cols|type=INTEGER|notnull=1|default=32|pk=0
-  column|cid=4|name=cut_mode|type=INTEGER|notnull=1|default=0|pk=0
-  column|cid=5|name=is_default|type=INTEGER|notnull=1|default=0|pk=0
-  column|cid=6|name=is_enabled|type=INTEGER|notnull=1|default=1|pk=0
-  column|cid=7|name=remark|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=8|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
-  column|cid=9|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
-  index|name=ux_printer_name_usage|unique=1|origin=c|partial=0|columns=0:name,1:usage
-table|setting
-  column|cid=0|name=key|type=TEXT|notnull=0|default=NULL|pk=1
-  column|cid=1|name=value|type=TEXT|notnull=0|default=NULL|pk=0
-  column|cid=2|name=updated_at|type=TEXT|notnull=0|default=NULL|pk=0
-  index|name=sqlite_autoindex_setting_1|unique=1|origin=pk|partial=0|columns=0:key

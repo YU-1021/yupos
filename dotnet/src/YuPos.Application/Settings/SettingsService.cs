@@ -1,3 +1,4 @@
+using YuPos.Data.Files;
 using YuPos.Data.Repositories;
 using YuPos.Data.Security;
 using YuPos.Data.Settings;
@@ -11,8 +12,15 @@ namespace YuPos.Application.Settings;
 /// 系统设置：配置文件与操作员。
 ///
 /// <para>
-/// 配置存在 <c>%APPDATA%\yupos\app.config.json</c>（与旧版同一个文件），
+/// 店铺设置存在老配置文件（<c>app.config.json</c>，与旧版同一个文件），
 /// 保存时<b>合并</b>而不是整份覆盖 —— 别的程序写进去的键不该被我们抹掉。
+/// 这一步将来会并进 <c>app-config.json</c> 的 settings 段。
+/// </para>
+///
+/// <para>
+/// <b>操作员在 <c>app-config.json</c> 里</b>（与桌台、打印机同一个文件）：
+/// 人不多、改得更少，没必要占数据库的表；数据库只放订单。
+/// 口令哈希（scrypt）跟着进文件 —— 不带的话，导入一次配置就把登录弄丢了。
 /// </para>
 ///
 /// <para><b>操作员的两条守卫</b>（都是"防呆"，防的是把自己锁在门外）：</para>
@@ -26,9 +34,13 @@ namespace YuPos.Application.Settings;
 public sealed class SettingsService
 {
     private readonly Repositories _repos;
+    private readonly AppConfigStore _config;
 
-    public SettingsService(Repositories repositories) =>
+    public SettingsService(Repositories repositories, AppConfigStore config)
+    {
         _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
+        _config = config ?? throw new ArgumentNullException(nameof(config));
+    }
 
     // ─────────────────────────── 配置 ───────────────────────────
 
@@ -41,11 +53,17 @@ public sealed class SettingsService
     /// <summary>配置文件路径（界面上给个提示，方便备份）</summary>
     public static string ConfigFile => SettingsStore.ConfigFile;
 
+    /// <summary>操作员所在的配置文件路径（<c>app-config.json</c>）</summary>
+    public string OperatorsFile => _config.Path;
+
+    /// <summary>重新从磁盘读配置（记事本改完用）</summary>
+    public void Reload() => _config.ReloadFromDisk();
+
     // ─────────────────────────── 操作员 ───────────────────────────
 
     /// <summary>全部操作员</summary>
     public IReadOnlyList<Operator> Operators() =>
-        [.. _repos.Operators.All().OrderBy(o => o.Id)];
+        [.. _config.Operators.OrderBy(o => o.Id).Select(AppConfigFile.ToEntity)];
 
     /// <summary>新增操作员</summary>
     /// <param name="name">姓名（唯一）</param>
@@ -55,49 +73,66 @@ public sealed class SettingsService
     {
         var trimmed = RequireName(name);
         RequireRole(role);
-        RequireNameFree(trimmed, excludeId: null);
 
-        var op = new Operator
+        var row = new OperatorRow(
+            _config.NextOperatorId(),
+            trimmed,
+            PasswordHasher.Hash(password),
+            role,
+            true);
+
+        _config.Mutate(document =>
         {
-            Name = trimmed,
-            Role = role,
-            PwdHash = PasswordHasher.Hash(password),
-            IsEnabled = true,
-            CreatedAt = AppTime.ToDbText(DateTime.Now)
-        };
+            RequireNameFree(document, trimmed, excludeId: null);
 
-        op.Id = _repos.Operators.Insert(op);
-        return op;
+            return document with { Operators = [.. document.Operators, row] };
+        });
+
+        return AppConfigFile.ToEntity(row);
     }
 
     public void RenameOperator(long operatorId, string name)
     {
-        var op = Require(operatorId);
         var trimmed = RequireName(name);
-        RequireNameFree(trimmed, excludeId: operatorId);
 
-        op.Name = trimmed;
-        op.UpdatedAt = AppTime.ToDbText(DateTime.Now);
-        _repos.Operators.Update(op, operatorId);
+        _config.Mutate(document =>
+        {
+            var op = Require(document, operatorId);
+
+            RequireNameFree(document, trimmed, excludeId: operatorId);
+
+            return document with
+            {
+                Operators = Replace(document.Operators, op with { Name = trimmed })
+            };
+        });
     }
 
     /// <summary>设置口令。<paramref name="password"/> 留空表示改成免口令。</summary>
-    public void SetPassword(long operatorId, string? password)
-    {
-        var op = Require(operatorId);
-        op.PwdHash = PasswordHasher.Hash(password);
-        op.UpdatedAt = AppTime.ToDbText(DateTime.Now);
-        _repos.Operators.Update(op, operatorId);
-    }
+    public void SetPassword(long operatorId, string? password) =>
+        _config.Mutate(document =>
+        {
+            var op = Require(document, operatorId);
+
+            return document with
+            {
+                Operators = Replace(document.Operators, op with { PwdHash = PasswordHasher.Hash(password) })
+            };
+        });
 
     public void SetRole(long operatorId, string role)
     {
-        var op = Require(operatorId);
         RequireRole(role);
 
-        op.Role = role;
-        op.UpdatedAt = AppTime.ToDbText(DateTime.Now);
-        _repos.Operators.Update(op, operatorId);
+        _config.Mutate(document =>
+        {
+            var op = Require(document, operatorId);
+
+            return document with
+            {
+                Operators = Replace(document.Operators, op with { Role = role })
+            };
+        });
     }
 
     /// <summary>
@@ -107,46 +142,52 @@ public sealed class SettingsService
     /// <b>不能停用最后一个启用的操作员</b>：停掉之后就没人能登录了，
     /// 而且界面上没有任何入口能恢复（登录页列不出人）。
     /// </remarks>
-    public void SetEnabled(long operatorId, bool enabled)
-    {
-        var op = Require(operatorId);
-
-        if (!enabled && IsLastEnabled(op))
+    public void SetEnabled(long operatorId, bool enabled) =>
+        _config.Mutate(document =>
         {
-            throw new DomainStateException(
-                $"「{op.Name}」是最后一个启用的操作员，停用后就没人能登录了；请先新增一个");
-        }
+            var op = Require(document, operatorId);
 
-        op.IsEnabled = enabled;
-        op.UpdatedAt = AppTime.ToDbText(DateTime.Now);
-        _repos.Operators.Update(op, operatorId);
-    }
+            if (!enabled && IsLastEnabled(document, op))
+            {
+                throw new DomainStateException(
+                    $"「{op.Name}」是最后一个启用的操作员，停用后就没人能登录了；请先新增一个");
+            }
+
+            return document with
+            {
+                Operators = Replace(document.Operators, op with { IsEnabled = enabled })
+            };
+        });
 
     /// <summary>
     /// 删除操作员。
     /// </summary>
     /// <remarks>
-    /// 开过单的人不能删：订单上的开单人/经手人是外键，删了历史单据的
-    /// "谁经手的"就断了。这种情况请改成停用。
+    /// 开过单的人不能删：订单上的开单人/经手人是<b>快照</b>（v3 起不再有外键），
+    /// 但删了之后"这单是谁开的"就查不到人了。这种情况请改成停用。
     /// </remarks>
     public void DeleteOperator(long operatorId)
     {
-        var op = Require(operatorId);
+        var row = _config.Operators.FirstOrDefault(o => o.Id == operatorId)
+            ?? throw new DomainNotFoundException("操作员不存在");
 
-        if (IsLastEnabled(op))
+        if (row.IsEnabled && _config.Operators.Count(o => o.IsEnabled) <= 1)
         {
             throw new DomainStateException(
-                $"「{op.Name}」是最后一个启用的操作员，删除后就没人能登录了");
+                $"「{row.Name}」是最后一个启用的操作员，删除后就没人能登录了");
         }
 
         var used = _repos.Orders.All().Count(o => o.OperatorId == operatorId || o.ConfirmedBy == operatorId);
         if (used > 0)
         {
             throw new DomainStateException(
-                $"「{op.Name}」经手过 {used} 张单，不能删除；请改成停用");
+                $"「{row.Name}」经手过 {used} 张单，不能删除；请改成停用");
         }
 
-        _repos.Operators.Delete(operatorId);
+        _config.Mutate(document => document with
+        {
+            Operators = [.. document.Operators.Where(o => o.Id != operatorId)]
+        });
     }
 
     // ─────────────────────────── 校验 ───────────────────────────
@@ -174,9 +215,9 @@ public sealed class SettingsService
         }
     }
 
-    private void RequireNameFree(string name, long? excludeId)
+    private static void RequireNameFree(AppConfigDocument document, string name, long? excludeId)
     {
-        var clash = _repos.Operators.All().Any(o =>
+        var clash = document.Operators.Any(o =>
             (excludeId is null || o.Id != excludeId)
             && string.Equals(o.Name, name, StringComparison.Ordinal));
 
@@ -186,12 +227,16 @@ public sealed class SettingsService
         }
     }
 
-    private Operator Require(long operatorId) =>
-        _repos.Operators.GetByKey(operatorId) ?? throw new DomainNotFoundException("操作员不存在");
+    private static OperatorRow Require(AppConfigDocument document, long operatorId) =>
+        document.Operators.FirstOrDefault(o => o.Id == operatorId)
+        ?? throw new DomainNotFoundException("操作员不存在");
 
     /// <summary>是不是"唯一还启用的那个"（停用/删除前必须拦）</summary>
-    private bool IsLastEnabled(Operator op) =>
-        op.IsEnabled && _repos.Operators.All().Count(o => o.IsEnabled) <= 1;
+    private static bool IsLastEnabled(AppConfigDocument document, OperatorRow op) =>
+        op.IsEnabled && document.Operators.Count(o => o.IsEnabled) <= 1;
+
+    private static IReadOnlyList<OperatorRow> Replace(IReadOnlyList<OperatorRow> rows, OperatorRow updated) =>
+        [.. rows.Select(o => o.Id == updated.Id ? updated : o)];
 
     /// <summary>角色中文名（界面与日志共用）</summary>
     public static string RoleText(string role) =>

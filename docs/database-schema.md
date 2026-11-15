@@ -1,8 +1,46 @@
 # 数据库结构
 
-> 结构版本：**v2**（`PRAGMA user_version`）
+> 结构版本：**v3**（`PRAGMA user_version`）
 > 基准快照：`dotnet/tests/fixtures/expected-schema.txt`
 > 定义位置：`dotnet/src/YuPos.Data/Sqlite/Migrations.cs`
+
+---
+
+## v3 迁移（2026-11-15）：数据库只留订单
+
+**起因**：用户定稿「数据库只放订单」。菜单搬进 `menu.json`，桌台/操作员/打印机搬进 `app-config.json`。
+留着那 7 张配置表只有一个后果：**两张嘴说同一件事** —— 有人在文件里加了人，库里查不到；
+库里的旧行又没人更新。
+
+**做了什么**：
+
+| 动作 | 对象 | 说明 |
+|---|---|---|
+| 重建 | `order`、`order_item`、`pay_transaction`、`print_log`、`print_ticket` | 去掉指向 `operator` / `printer` 的外键；**列与数据全保留**；13 个索引逐个重建 |
+| 删除 | `category_printer`、`dish`、`category`、`dining_table`、`operator`、`printer`、`setting` | 全部已搬进两个配置文件 |
+
+**结果：14 张 → 7 张**：`order` / `order_item` / `pay_transaction` / `pay_log` / `print_log` / `print_ticket` / `order_seq`。
+
+**顺序与开关（踩过的坑）**：
+
+- 必须先重建子表、再删父表 —— `DROP TABLE operator` 会被 5 张子表的外键挡住。
+- 更隐蔽的一条：`DROP TABLE "order"` 会当作"删光所有行"，触发 `order_item` 的
+  `ON DELETE CASCADE`，**把明细连坐清零**（实测：order_item 直接变 0 行）。
+  SQLite 官方的重建流程是 `foreign_keys=OFF` → 改 → `foreign_key_check` → `ON`，
+  而 `PRAGMA foreign_keys` 在事务内不生效，所以开关放在 `DatabaseMigrator` 的**事务外**。
+- 关过检查就必须自己验一遍：迁移结束立刻跑 `PRAGMA foreign_key_check`，
+  有违规就抛错（而不是等几个月后某次查询才莫名其妙少几行）。
+
+**历史可读性**：`order.operator_id`、`order_item.changed_by`、`print_log.printer_name`
+都是当时写下的快照值，删掉父表不会让它们变空 —— 只是不再被约束住。
+
+**升级前两道保险**：
+
+1. 库文件旁 `backup/pre-migrate-v3-{时间戳}/yupos.db`（SQLite 在线备份 API，一次拿到一致快照）；
+2. 迁移**之前**把库里的菜单/桌台/操作员/打印机导成两个配置文件（`AppServices.ExportLegacyConfigIfNeeded`）——
+   先迁移再导出的话，店主的菜单就只剩一份示例数据了，那是丢数据不是升级。
+
+> 老版本的库回退方式只有一个：把上面那份备份拷回去。旧 Node 版早已不再使用，这是**已知且接受**的代价。
 
 ---
 

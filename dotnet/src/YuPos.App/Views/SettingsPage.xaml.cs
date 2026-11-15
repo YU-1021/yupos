@@ -27,7 +27,7 @@ public partial class SettingsPage : UserControl
         ArgumentNullException.ThrowIfNull(services);
 
         _services = services;
-        _settings = new SettingsService(services.Repositories);
+        _settings = services.SettingsAdmin;
         _config = services.Settings;
 
         InitializeComponent();

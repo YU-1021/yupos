@@ -52,67 +52,14 @@ public class RepositoryRoundTripTests : IDisposable
 
         var repos = new Repositories(_connection);
 
-        // 预先放一个操作员：新结构给 order_item.changed_by 加了外键
-        // （"谁改的单"必须指向真实操作员），所以测试不能再用一个假的 id。
-        OperatorId = repos.Operators.Insert(new Operator
-        {
-            Name = "测试收银员",
-            Role = OperatorRole.Cashier,
-            IsEnabled = true,
-            CreatedAt = "2026-10-31 12:00:00"
-        });
+        // v3 起 operator 表已经没了：order.operator_id / changed_by 都是<b>快照</b>，
+        // 不再有外键，所以测试直接用这个裸 id 即可。
+        OperatorId = 1;
 
-        return repos;
-    }
+        return repos;    }
 
     /// <summary>本库里的测试操作员 id（<c>changed_by</c> 等外键要用它）</summary>
     private long OperatorId { get; set; }
-
-    [Fact]
-    public void 菜品往返_布尔与可空字段都要保住()
-    {
-        var repos = Open();
-
-        var category = new Category
-        {
-            Name = "热菜",
-            SortNo = 3,
-            IsEnabled = true,
-            CreatedAt = "2026-10-31 12:00:00"
-        };
-        var categoryId = repos.Categories.Insert(category);
-        Assert.True(categoryId > 0);
-        Assert.Equal(categoryId, category.Id); // 自增主键应回填到实体
-
-        var dish = new Dish
-        {
-            CategoryId = categoryId,
-            Name = "蒜蓉小龙虾（大份）",
-            Code = "XLX01",
-            PriceCent = 12800,
-            Unit = "份",
-            PrintKitchen = false, // 非默认值，验证布尔映射
-            KitchenPrinterId = null, // 可空列走 null
-            IsEnabled = false, // 非默认值
-            SortNo = 7,
-            Remark = "招牌",
-            CreatedAt = "2026-10-31 12:00:01",
-            UpdatedAt = "2026-10-31 12:30:00"
-        };
-        var dishId = repos.Dishes.Insert(dish);
-
-        var loaded = repos.Dishes.GetByKey(dishId);
-        Assert.NotNull(loaded);
-        Assert.Equal("蒜蓉小龙虾（大份）", loaded.Name);
-        Assert.Equal("XLX01", loaded.Code);
-        Assert.Equal(12800, loaded.PriceCent);
-        Assert.False(loaded.PrintKitchen);
-        Assert.Null(loaded.KitchenPrinterId);
-        Assert.False(loaded.IsEnabled);
-        Assert.Equal(7, loaded.SortNo);
-        Assert.Equal("招牌", loaded.Remark);
-        Assert.Equal("2026-10-31 12:30:00", loaded.UpdatedAt);
-    }
 
     [Fact]
     public void 订单与明细往返_金额与状态要精确()
@@ -299,26 +246,6 @@ public class RepositoryRoundTripTests : IDisposable
     }
 
     [Fact]
-    public void 设置表用字符串主键()
-    {
-        var repos = Open();
-
-        repos.Settings.Insert(new Setting { Key = "app.shopName", Value = "夹具大排档" });
-        repos.Settings.Insert(new Setting { Key = "receipt.title", Value = "消费小票" });
-
-        Assert.Equal("夹具大排档", repos.Settings.GetByKey("app.shopName")?.Value);
-        Assert.Equal(2, repos.Settings.Count());
-
-        var shop = repos.Settings.GetByKey("app.shopName")!;
-        shop.Value = "改名后的大排档";
-        repos.Settings.Update(shop, "app.shopName");
-        Assert.Equal("改名后的大排档", repos.Settings.GetByKey("app.shopName")?.Value);
-
-        Assert.Equal(1, repos.Settings.Delete("receipt.title"));
-        Assert.Null(repos.Settings.GetByKey("receipt.title"));
-    }
-
-    [Fact]
     public void 订单号流水表往返()
     {
         var repos = Open();
@@ -334,7 +261,7 @@ public class RepositoryRoundTripTests : IDisposable
     public void 只读打开不会改动文件()
     {
         var repos = Open();
-        repos.Categories.Insert(new Category { Name = "只读测试", CreatedAt = "2026-10-31 12:00:00" });
+        repos.OrderSeqs.Insert(new OrderSeq { BizDate = "20261031", Seq = 3 });
         repos.Connection.Close();
         SqliteConnection.ClearAllPools();
 
@@ -345,7 +272,7 @@ public class RepositoryRoundTripTests : IDisposable
         using (var readOnly = SqliteDatabaseFactory.OpenReadOnly(_tempDbPath))
         {
             var count = readOnly.CreateCommand();
-            count.CommandText = "SELECT COUNT(*) FROM category;";
+            count.CommandText = "SELECT COUNT(*) FROM order_seq;";
             Assert.Equal(1L, System.Convert.ToInt64(count.ExecuteScalar() ?? 0L, System.Globalization.CultureInfo.InvariantCulture));
         }
 

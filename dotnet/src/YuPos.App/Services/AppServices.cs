@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using YuPos.Application.Menu;
 using YuPos.Application.Orders;
 using YuPos.Application.Printing;
+using YuPos.Application.Settings;
 using YuPos.Application.Tables;
 using YuPos.Data.Files;
 using YuPos.Data.Repositories;
@@ -68,9 +69,10 @@ public sealed class AppServices : IDisposable
             () => AppMode.Derive(Settings.App.Mode),
             settings.Printer.SimulateDir);
 
-        Session = new SessionService(Repositories, settings);
+        Session = new SessionService(Config, settings);
+        SettingsAdmin = new SettingsService(Repositories, Config);
         Orders = new OrderService(Repositories);
-        Printing = new PrintService(Repositories, Orders, Printer, settings, Menu);
+        Printing = new PrintService(Repositories, Orders, Printer, settings, Menu, Config);
         PrintQueue = new PrintQueueService(Repositories, Printing);
     }
 
@@ -91,6 +93,9 @@ public sealed class AppServices : IDisposable
 
     /// <summary>桌台（读写 app-config.json 并即时落盘）</summary>
     public TableService Tables { get; }
+
+    /// <summary>系统设置（操作员在 app-config.json 里，店铺设置仍在老配置文件）</summary>
+    public SettingsService SettingsAdmin { get; }
 
     /// <summary>数据库连接（WAL、外键开、busy_timeout=5000）</summary>
     public SqliteConnection Connection { get; }
@@ -175,24 +180,28 @@ public sealed class AppServices : IDisposable
             Directory.CreateDirectory(directory);
         }
 
+        var configDir = string.IsNullOrWhiteSpace(configDirectory) ? ConfigFiles.Directory() : configDirectory;
+        Directory.CreateDirectory(configDir);
+
         SqliteConnection? connection = null;
         try
         {
             connection = SqliteDatabaseFactory.OpenReadWrite(file);
+
+            // v3 会删掉 category/dish/operator/printer/dining_table：
+            // 升级前必须先把库里的存量导成文件，否则店主的菜单与桌台就没了。
+            ExportLegacyConfigIfNeeded(connection, settings, configDir, log);
+
             var result = DatabaseMigrator.Migrate(connection, log);
 
             log?.Invoke(result.From == result.To
                 ? $"数据库结构已是最新 v{result.To}"
                 : $"数据库结构已从 v{result.From} 升级到 v{result.To}");
 
-            // 空库是用不了的状态（没操作员就登录不了、没桌台主页就是空的），
-            // 所以迁移完立刻补齐缺失的初始数据（只补缺的，不覆盖已有的）
-            DatabaseSeeder.Seed(connection, log: log);
+            // 配置类数据（桌台/操作员/打印机/菜单）不再进数据库：
+            // 空库时由文件层的 DefaultDocument() 给出默认值，这里不需要种数据。
 
-            var services = new AppServices(
-                settings,
-                connection,
-                string.IsNullOrWhiteSpace(configDirectory) ? ConfigFiles.Directory() : configDirectory);
+            var services = new AppServices(settings, connection, configDir);
 
             services._bootWarnings.AddRange(warnings);
             return services;
@@ -203,6 +212,73 @@ public sealed class AppServices : IDisposable
             connection?.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// 升级前把库里存量的菜单 / 桌台 / 操作员 / 打印机导成文件。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么必须在迁移之前</b>：v3 会删掉那 7 张配置表。先迁移再导出的话，
+    /// 店主的 11 个菜和 16 张桌就只剩一份示例数据了 —— 那是丢数据，不是升级。
+    /// </para>
+    /// <para>
+    /// <b>文件已经存在就不动</b>：说明上一版已经把存量接过去了，
+    /// 这时的文件才是最新真相，不能被库里的旧行盖掉。
+    /// </para>
+    /// </remarks>
+    private static void ExportLegacyConfigIfNeeded(
+        SqliteConnection connection,
+        AppSettings settings,
+        string configDirectory,
+        Action<string>? log)
+    {
+        var menuPath = MenuFile.PathIn(configDirectory);
+        var configPath = AppConfigFile.PathIn(configDirectory);
+
+        if (File.Exists(menuPath) && File.Exists(configPath))
+        {
+            return;
+        }
+
+        if (!TableExists(connection, "dish") && !TableExists(connection, "dining_table"))
+        {
+            // 已经是 v3 之后的库：没有存量可导，靠默认值起步
+            return;
+        }
+
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        var repositories = new Repositories(connection);
+
+        try
+        {
+            if (!File.Exists(menuPath))
+            {
+                MenuFile.Save(configDirectory, MenuFile.FromDatabase(repositories), stamp);
+                log?.Invoke($"已把库里的菜单导出到 {menuPath}");
+            }
+
+            if (!File.Exists(configPath))
+            {
+                AppConfigFile.Save(configDirectory, AppConfigFile.FromDatabase(repositories, settings), stamp);
+                log?.Invoke($"已把库里的桌台/操作员/打印机导出到 {configPath}");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            // 导不出来就别升级：宁可这次不开门，也不要删掉店主已有的菜单
+            throw new InvalidOperationException(
+                $"升级前把配置导出到文件失败，已中止（数据库没有改动）：{ex.Message}", ex);
+        }
+    }
+
+    private static bool TableExists(SqliteConnection connection, string table)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1;";
+        command.Parameters.AddWithValue("$name", table);
+
+        return command.ExecuteScalar() is not null;
     }
 
     /// <summary>

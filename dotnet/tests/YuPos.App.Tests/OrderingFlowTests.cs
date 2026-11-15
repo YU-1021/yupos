@@ -227,7 +227,7 @@ public class OrderingFlowTests : IDisposable
             using var services = _host.CreateServicesForTest();
             SignIn(services);
 
-            var dish = services.Repositories.Dishes.All()[0];
+            var dish = services.MenuAdmin.AllDishes()[0];
             var cart = new YuPos.Domain.Orders.DraftCart();
             cart.SetTable("8");
             cart.AddDish(dish, categoryName: "热菜", qty: 2);

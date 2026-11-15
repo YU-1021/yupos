@@ -20,7 +20,8 @@ public sealed record PrinterRow(
     long PaperCols,
     long CutMode,
     bool IsDefault,
-    bool IsEnabled);
+    bool IsEnabled,
+    string? Remark = null);
 
 /// <summary><c>app-config.json</c> 的结构：除菜单以外的一切配置</summary>
 public sealed record AppConfigDocument(
@@ -87,7 +88,7 @@ public static class AppConfigFile
 
         var operators = new List<OperatorRow>
         {
-            new(1, Sqlite.DatabaseSeeder.DefaultOperatorName, null, OperatorRole.Cashier, true)
+            new(1, DefaultOperatorName, null, OperatorRole.Cashier, true)
         };
 
         return new AppConfigDocument(
@@ -100,6 +101,9 @@ public static class AppConfigFile
 
     /// <summary>房间区（"房间"是这个程序里叫了很多年的名字，别在这里改成"包间"）</summary>
     private const string RoomArea = "房间";
+
+    /// <summary>操作员默认名（单店最常见的情况：一个人收银，不设口令）</summary>
+    public const string DefaultOperatorName = "收银员";
 
     /// <summary>
     /// 从数据库导出（搬存量用）。
@@ -141,11 +145,40 @@ public static class AppConfigFile
             printers = [.. repositories.Printers.All()
                 .OrderBy(p => p.Id)
                 .Select(p => new PrinterRow(
-                    p.Id, p.Name, p.Usage, p.PaperCols, p.CutMode, p.IsDefault, p.IsEnabled))];
+                    p.Id, p.Name, p.Usage, p.PaperCols, p.CutMode, p.IsDefault, p.IsEnabled, p.Remark))];
         }
 
         return new AppConfigDocument(AppConfigDocument.CurrentFormat, settings, tables, operators, printers);
     }
+
+    /// <summary>文件行 → 领域实体（操作员）</summary>
+    /// <remarks>
+    /// 文件里不存登录时间与创建时间，所以 <c>CreatedAt</c> 留空、
+    /// <c>LastLoginAt</c> 恒为 null —— 界面上本来也不展示它们。
+    /// </remarks>
+    public static Operator ToEntity(OperatorRow row) => new()
+    {
+        Id = row.Id,
+        Name = row.Name,
+        PwdHash = row.PwdHash,
+        Role = row.Role,
+        IsEnabled = row.IsEnabled,
+        CreatedAt = string.Empty
+    };
+
+    /// <summary>文件行 → 领域实体（打印机）</summary>
+    public static Printer ToEntity(PrinterRow row) => new()
+    {
+        Id = row.Id,
+        Name = row.Name,
+        Usage = row.Usage,
+        PaperCols = row.PaperCols,
+        CutMode = row.CutMode,
+        IsDefault = row.IsDefault,
+        IsEnabled = row.IsEnabled,
+        Remark = row.Remark,
+        CreatedAt = string.Empty
+    };
 
     private static bool TableExists(Repos repositories, string table)
     {
@@ -201,7 +234,10 @@ public static class AppConfigFile
 
         RequireUnique(document.Tables.Select(t => t.Name), "桌台", where);
         RequireUnique(document.Operators.Select(o => o.Name), "操作员", where);
-        RequireUnique(document.Printers.Select(p => p.Name), "打印机", where);
+
+        // 打印机按 (名称 + 用途) 唯一：同一台 Windows 打印机**允许**登记两次
+        // （一次小票机、一次厨房机）—— 只有一个出口的小店常见这种做法
+        RequireUniquePrinterKeys(document.Printers, where);
 
         // 撞号会让单据挂到错的桌/人上，比"必须手改"严重得多
         RequireUniqueIds(document.Tables.Select(t => t.Id), "桌台", where);
@@ -275,6 +311,30 @@ public static class AppConfigFile
         {
             throw new DomainValidationException(
                 $"配置文件里{what} id 重复：{string.Join("、", duplicates)}{where}");
+        }
+    }
+
+    /// <summary>
+    /// 打印机按 (名称, 用途) 唯一 —— 同一台 Windows 打印机可以登记两次（小票 + 厨房）。
+    /// </summary>
+    private static void RequireUniquePrinterKeys(IReadOnlyList<PrinterRow> printers, string where)
+    {
+        var blank = printers.Count(p => string.IsNullOrWhiteSpace(p.Name));
+        if (blank > 0)
+        {
+            throw new DomainValidationException($"配置文件里有 {blank} 台打印机没填名称{where}");
+        }
+
+        var duplicates = printers
+            .GroupBy(p => (p.Name, p.Usage))
+            .Where(g => g.Count() > 1)
+            .Select(g => $"{g.Key.Name}（{g.Key.Usage}）")
+            .ToList();
+
+        if (duplicates.Count > 0)
+        {
+            throw new DomainValidationException(
+                $"配置文件里有重复的打印机：{string.Join("、", duplicates)}{where}");
         }
     }
 }

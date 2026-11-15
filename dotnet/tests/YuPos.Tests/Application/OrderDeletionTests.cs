@@ -116,6 +116,7 @@ public class OrderDeletionTests : IDisposable
                 () => YuPos.Domain.Runtime.AppMode.Derive(YuPos.Domain.Runtime.AppMode.Dev)),
             new YuPos.Domain.Runtime.AppSettings().Normalize(),
             _db.Menu,
+            _db.Config,
             () => _db.Now);
 
         printer.SendKitchen(order.Id, _db.OperatorId);
@@ -149,7 +150,7 @@ public class OrderDeletionTests : IDisposable
         var tablesBefore = _db.Config.Tables.Count;
         var dishesBefore = _db.Menu.Dishes.Count;
         var categoriesBefore = _db.Menu.Categories.Count;
-        var operatorsBefore = _db.Repositories.Operators.All().Count;
+        var operatorsBefore = _db.Config.Operators.Count;
 
         var deleted = _db.Orders.DeleteAllOrders();
 
@@ -162,7 +163,7 @@ public class OrderDeletionTests : IDisposable
         Assert.Equal(tablesBefore, _db.Config.Tables.Count);
         Assert.Equal(dishesBefore, _db.Menu.Dishes.Count);
         Assert.Equal(categoriesBefore, _db.Menu.Categories.Count);
-        Assert.Equal(operatorsBefore, _db.Repositories.Operators.All().Count);
+        Assert.Equal(operatorsBefore, _db.Config.Operators.Count);
     }
 
     [Fact]

@@ -21,7 +21,7 @@ public class SettingsServiceTests : IDisposable
     public SettingsServiceTests()
     {
         _db.CreateService();
-        _settings = new SettingsService(_db.Repositories);
+        _settings = new SettingsService(_db.Repositories, _db.Config);
     }
 
     public void Dispose()
@@ -48,7 +48,7 @@ public class SettingsServiceTests : IDisposable
     {
         var op = _settings.AddOperator("小王", OperatorRole.Cashier, "1234");
 
-        var stored = _db.Repositories.Operators.GetByKey(op.Id)!.PwdHash;
+        var stored = _db.Config.Operators.First(o => o.Id == op.Id).PwdHash;
         Assert.True(PasswordHasher.HasPassword(stored));
         Assert.True(PasswordHasher.Verify("1234", stored));
         Assert.False(PasswordHasher.Verify("4321", stored));
@@ -60,7 +60,7 @@ public class SettingsServiceTests : IDisposable
     {
         var op = _settings.AddOperator("小王", OperatorRole.Cashier, "mypassword");
 
-        var stored = _db.Repositories.Operators.GetByKey(op.Id)!.PwdHash!;
+        var stored = _db.Config.Operators.First(o => o.Id == op.Id).PwdHash!;
 
         Assert.DoesNotContain("mypassword", stored, StringComparison.Ordinal);
         Assert.StartsWith("scrypt$", stored, StringComparison.Ordinal);
@@ -87,12 +87,12 @@ public class SettingsServiceTests : IDisposable
         var op = _settings.AddOperator("小王", OperatorRole.Cashier, "1234");
 
         _settings.SetPassword(op.Id, "5678");
-        var after = _db.Repositories.Operators.GetByKey(op.Id)!.PwdHash;
+        var after = _db.Config.Operators.First(o => o.Id == op.Id).PwdHash;
         Assert.True(PasswordHasher.Verify("5678", after));
 
         // 留空 = 改回免口令
         _settings.SetPassword(op.Id, string.Empty);
-        Assert.False(PasswordHasher.HasPassword(_db.Repositories.Operators.GetByKey(op.Id)!.PwdHash));
+        Assert.False(PasswordHasher.HasPassword(_db.Config.Operators.First(o => o.Id == op.Id).PwdHash));
     }
 
     [Fact]
@@ -103,7 +103,7 @@ public class SettingsServiceTests : IDisposable
         _settings.RenameOperator(op.Id, "老王");
         _settings.SetRole(op.Id, OperatorRole.Manager);
 
-        var after = _db.Repositories.Operators.GetByKey(op.Id)!;
+        var after = _db.Config.Operators.First(o => o.Id == op.Id);
         Assert.Equal("老王", after.Name);
         Assert.Equal(OperatorRole.Manager, after.Role);
     }
@@ -128,7 +128,7 @@ public class SettingsServiceTests : IDisposable
 
         var ex = Assert.Throws<DomainStateException>(() => _settings.SetEnabled(last.Id, false));
         Assert.Contains("最后一个启用的操作员", ex.Message, StringComparison.Ordinal);
-        Assert.True(_db.Repositories.Operators.GetByKey(last.Id)!.IsEnabled);
+        Assert.True(_db.Config.Operators.First(o => o.Id == last.Id).IsEnabled);
     }
 
     [Fact]
@@ -139,8 +139,8 @@ public class SettingsServiceTests : IDisposable
 
         _settings.SetEnabled(first.Id, false);
 
-        Assert.False(_db.Repositories.Operators.GetByKey(first.Id)!.IsEnabled);
-        Assert.True(_db.Repositories.Operators.GetByKey(second.Id)!.IsEnabled);
+        Assert.False(_db.Config.Operators.First(o => o.Id == first.Id).IsEnabled);
+        Assert.True(_db.Config.Operators.First(o => o.Id == second.Id).IsEnabled);
     }
 
     /// <summary>**经手过订单的人不能删** —— 历史单据的"谁经手的"会断。</summary>
@@ -151,7 +151,7 @@ public class SettingsServiceTests : IDisposable
 
         var cart = new YuPos.Domain.Orders.DraftCart();
         cart.SetTable("6");
-        cart.AddDish(_db.Repositories.Dishes.All()[0], qty: 1, categoryName: "热菜");
+        cart.AddDish(_db.Dish("小炒肉"), qty: 1, categoryName: "热菜");
         _db.Orders.CreateOrder(cart, op.Id);
 
         var ex = Assert.Throws<DomainStateException>(() => _settings.DeleteOperator(op.Id));
@@ -197,8 +197,8 @@ public class SettingsServiceTests : IDisposable
         _settings.SetEnabled(op.Id, false);
         _settings.RenameOperator(op.Id, "老王");
 
-        Assert.Equal("老王", _db.Repositories.Operators.GetByKey(op.Id)!.Name);
-        Assert.False(_db.Repositories.Operators.GetByKey(op.Id)!.IsEnabled);
+        Assert.Equal("老王", _db.Config.Operators.First(o => o.Id == op.Id).Name);
+        Assert.False(_db.Config.Operators.First(o => o.Id == op.Id).IsEnabled);
     }
 
     // ─────────────────────────── 角色文案 ───────────────────────────

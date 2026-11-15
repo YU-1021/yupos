@@ -8,7 +8,6 @@ using YuPos.Data.Sqlite;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
 using YuPos.Domain.Orders;
-using YuPos.Domain.Runtime;
 
 namespace YuPos.Tests.Application;
 
@@ -35,25 +34,34 @@ public sealed class TempDatabase : IDisposable
         DatabaseMigrator.Migrate(Connection);
         Repositories = new Repositories(Connection);
 
-        Seed();
-
-        // 配置目录也按实例隔离：菜单是文件，进程级静态目录会让并行跑测试时互相串味
+        // 配置目录也按实例隔离：配置是文件，进程级静态目录会让并行跑测试时互相串味
         ConfigDirectory = Path.Combine(_directory, "config");
         Directory.CreateDirectory(ConfigDirectory);
 
-        Menu = MenuCatalog.Load(
-            ConfigDirectory,
-            exporter: () => MenuFile.FromDatabase(Repositories),
-            now: () => Now);
+        // 桌台/操作员/打印机在 app-config.json：测试给一份最小配置（大厅一张桌 + 收银员）
+        Config = AppConfigStore.Load(ConfigDirectory, exporter: TestConfigDocument, now: () => Now);
 
-        // 桌台/操作员/打印机在 app-config.json（本阶段只有桌台已生效，其余仍是导出镜像）
-        Config = AppConfigStore.Load(
-            ConfigDirectory,
-            exporter: () => AppConfigFile.FromDatabase(Repositories, new AppSettings()),
-            now: () => Now);
+        // 菜单也在文件里：给一份最小示例菜单（热菜 / 小炒肉 / 米饭）
+        Menu = MenuCatalog.Load(ConfigDirectory, exporter: TestMenuDocument, now: () => Now);
 
         Tables = new TableService(Repositories, Config);
+
+        OperatorId = Config.Operators.First(o => o.IsEnabled).Id;
     }
+
+    /// <summary>测试配置：默认的收银员 + 一张大厅桌（桌台图与开台都用得上）</summary>
+    private static AppConfigDocument TestConfigDocument() => AppConfigFile.DefaultDocument() with { Tables = [] };
+
+    /// <summary>测试菜单：热菜里两道菜，价格与断言里的数字对应</summary>
+    private static MenuDocument TestMenuDocument() => new(
+        MenuDocument.CurrentFormat,
+        [new CategoryRow(1, "热菜", 1, true)],
+        [
+            new DishRow(1, 1, "小炒肉", "28.00", "份", Code: null, PrintKitchen: true,
+                KitchenPrinterId: null, IsEnabled: true, SortNo: 1),
+            new DishRow(2, 1, "米饭", "3.00", "份", Code: null, PrintKitchen: true,
+                KitchenPrinterId: null, IsEnabled: true, SortNo: 2)
+        ]);
 
     public string File { get; }
 
@@ -93,50 +101,8 @@ public sealed class TempDatabase : IDisposable
     /// <summary>把菜单清空（菜单维护用例要从空菜单开始才说得清）</summary>
     public void ResetMenu() => Menu.Replace(MenuDocument.Empty);
 
-    private void Seed()
-    {
-        var createdAt = "2026-10-31 12:00:00";
-
-        var categoryId = Repositories.Categories.Insert(new Category
-        {
-            Name = "热菜",
-            SortNo = 1,
-            IsEnabled = true,
-            CreatedAt = createdAt
-        });
-
-        Repositories.Dishes.Insert(new Dish
-        {
-            CategoryId = categoryId,
-            Name = "小炒肉",
-            PriceCent = 2800,
-            IsEnabled = true,
-            PrintKitchen = true,
-            SortNo = 1,
-            CreatedAt = createdAt
-        });
-
-        Repositories.Dishes.Insert(new Dish
-        {
-            CategoryId = categoryId,
-            Name = "米饭",
-            PriceCent = 300,
-            IsEnabled = true,
-            PrintKitchen = true,
-            SortNo = 2,
-            CreatedAt = createdAt
-        });
-
-        OperatorId = Repositories.Operators.Insert(new Operator
-        {
-            Name = "收银员",
-            Role = OperatorRole.Cashier,
-            IsEnabled = true,
-            CreatedAt = createdAt
-        });
-    }
-
     /// <summary>放一台打印机（多个测试要用）</summary>
+    /// <remarks>打印机在 app-config.json 里，所以这里改的是配置（同名先清掉）</remarks>
     public long SeedPrinter(
         string name,
         string usage,
@@ -144,39 +110,55 @@ public sealed class TempDatabase : IDisposable
         bool isEnabled = true,
         long paperCols = 32)
     {
-        var existing = Repositories.Printers.All().FirstOrDefault(p => p.Name == name);
-        if (existing is not null)
-        {
-            Repositories.Printers.Delete(existing.Id);
-        }
+        var id = Config.NextPrinterId();
 
-        return Repositories.Printers.Insert(new Printer
+        Config.Mutate(document => document with
         {
-            Name = name,
-            Usage = usage,
-            PaperCols = paperCols,
-            CutMode = 0,
-            IsDefault = isDefault,
-            IsEnabled = isEnabled,
-            CreatedAt = "2026-10-31 12:00:00"
+            Printers =
+            [
+                .. document.Printers.Where(p => !string.Equals(p.Name, name, StringComparison.Ordinal)),
+                new PrinterRow(id, name, usage, paperCols, 0, isDefault, isEnabled)
+            ]
         });
+
+        return id;
     }
 
-    /// <summary>放一台可用的厨房机（清掉同名的旧记录，避免测试间互相影响）</summary>
+    /// <summary>放一台可用的厨房机（清掉旧记录，避免测试间互相影响）</summary>
     public long SeedKitchenPrinter(string name = "厨房打印机", string usage = PrinterUsage.Kitchen)
     {
-        foreach (var printer in Repositories.Printers.All())
-        {
-            Repositories.Printers.Delete(printer.Id);
-        }
+        Config.Mutate(document => document with { Printers = [] });
 
         return SeedPrinter(name, usage, isDefault: true, isEnabled: true);
     }
+
     public Category Category(string name) =>
-        Repositories.Categories.All().First(c => c.Name == name);
+        Menu.Categories
+            .Select(row => new Category
+            {
+                Id = row.Id,
+                Name = row.Name,
+                SortNo = row.SortNo,
+                IsEnabled = row.IsEnabled
+            })
+            .First(c => c.Name == name);
 
     public Dish Dish(string name) =>
-        Repositories.Dishes.All().First(d => d.Name == name);
+        Menu.Dishes
+            .Select(row => new Dish
+            {
+                Id = row.Id,
+                CategoryId = row.CategoryId,
+                Name = row.Name,
+                Code = row.Code,
+                PriceCent = Money.TryParseYuan(row.PriceYuan, out var cents) ? cents : 0,
+                Unit = row.Unit,
+                PrintKitchen = row.PrintKitchen,
+                KitchenPrinterId = row.KitchenPrinterId,
+                IsEnabled = row.IsEnabled,
+                SortNo = row.SortNo
+            })
+            .First(d => d.Name == name);
 
     /// <summary>装一个最简单的购物车：小炒肉 ×1</summary>
     public DraftCart CartWithStandardDish(long qty = 1)

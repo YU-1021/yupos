@@ -91,33 +91,59 @@ public static class DatabaseMigrator
             BackUpBeforeMigration(connection, from, targetVersion, log);
         }
 
-        foreach (var migration in Migrations.All.OrderBy(m => m.Version))
+        // 迁移期间临时关掉外键检查：v3 要重建被 order 引用的子表并 DROP 父表，
+        // 而 DROP TABLE 会当作"删光所有行"触发 ON DELETE CASCADE，
+        // 把子表的行连坐删掉（实测过：order_item 直接清零）。
+        // SQLite 官方重建表的做法就是 foreign_keys=OFF → 改 → foreign_key_check → ON，
+        // 而 PRAGMA foreign_keys 在事务内不生效，所以只能在这一层（事务外）拨开关。
+        var willMigrate = from < targetVersion;
+
+        if (willMigrate)
         {
-            if (migration.Version <= from || migration.Version > targetVersion)
+            SetForeignKeys(connection, enabled: false);
+        }
+
+        try
+        {
+            foreach (var migration in Migrations.All.OrderBy(m => m.Version))
             {
-                continue;
+                if (migration.Version <= from || migration.Version > targetVersion)
+                {
+                    continue;
+                }
+
+                log?.Invoke($"应用数据库迁移 #{migration.Version} ({migration.Name})");
+
+                using var transaction = connection.BeginTransaction();
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText = migration.Sql;
+                    command.ExecuteNonQuery();
+                }
+
+                using (var bump = connection.CreateCommand())
+                {
+                    bump.Transaction = transaction;
+                    // 版本号不能用参数化（PRAGMA 不接受参数），这里拼的是代码内常量，无注入面
+                    bump.CommandText = $"PRAGMA user_version = {migration.Version};";
+                    bump.ExecuteNonQuery();
+                }
+
+                transaction.Commit();
+                applied.Add($"{migration.Version}:{migration.Name}");
             }
-
-            log?.Invoke($"应用数据库迁移 #{migration.Version} ({migration.Name})");
-
-            using var transaction = connection.BeginTransaction();
-            using (var command = connection.CreateCommand())
+        }
+        finally
+        {
+            if (willMigrate)
             {
-                command.Transaction = transaction;
-                command.CommandText = migration.Sql;
-                command.ExecuteNonQuery();
-            }
+                SetForeignKeys(connection, enabled: true);
 
-            using (var bump = connection.CreateCommand())
-            {
-                bump.Transaction = transaction;
-                // 版本号不能用参数化（PRAGMA 不接受参数），这里拼的是代码内常量，无注入面
-                bump.CommandText = $"PRAGMA user_version = {migration.Version};";
-                bump.ExecuteNonQuery();
+                // 关过检查就必须自己验一遍：迁移留下了悬空引用，这里立刻炸，
+                // 而不是等到几个月后某次查询才莫名其妙地少了几行
+                AssertNoForeignKeyViolation(connection, from, targetVersion);
             }
-
-            transaction.Commit();
-            applied.Add($"{migration.Version}:{migration.Name}");
         }
 
         var to = GetSchemaVersion(connection);
@@ -131,6 +157,34 @@ public static class DatabaseMigrator
         }
 
         return new MigrationResult(from, to, applied);
+    }
+
+    private static void SetForeignKeys(SqliteConnection connection, bool enabled)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA foreign_keys = {(enabled ? "ON" : "OFF")};";
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>迁移后必须没有悬空引用 —— 检查被别人关掉时，这一条就是唯一的保障。</summary>
+    private static void AssertNoForeignKeyViolation(SqliteConnection connection, int from, int to)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA foreign_key_check;";
+
+        using var reader = command.ExecuteReader();
+
+        if (!reader.Read())
+        {
+            return;
+        }
+
+        var table = reader.GetValue(0)?.ToString();
+        var parent = reader.GetValue(2)?.ToString();
+
+        throw new InvalidOperationException(
+            $"数据库升级（v{from} → v{to}）留下了外键违规：表 {table} 指向 {parent} 的行对不上。"
+            + "已回退到迁移前的备份（库文件旁 backup/pre-migrate-*/）。");
     }
 
     /// <summary>

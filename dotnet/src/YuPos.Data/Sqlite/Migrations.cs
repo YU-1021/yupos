@@ -38,21 +38,22 @@ namespace YuPos.Data.Sqlite;
 /// </summary>
 internal static class Migrations
 {
-    /// <summary>最新结构版本（v1 = 合并后的干净基线，v2 = order_item 解绑 dish 外键）</summary>
-    public const int LatestVersion = 2;
+    /// <summary>最新结构版本（v1 基线 / v2 菜单解绑 / v3 配置搬文件）</summary>
+    public const int LatestVersion = 3;
 
     /// <summary>
     /// 全部迁移。
     /// </summary>
     /// <remarks>
     /// 只有一份基线：新库直接从它建起。
-    /// <b>将来改结构</b>时追加一个 <c>new(3, "…", M003…)</c>，
+    /// <b>将来改结构</b>时追加一个 <c>new(4, "…", M004…)</c>，
     /// <b>不要</b>去改基线 —— 已经有库是按基线建好的，改了它们就与新库不一致了。
     /// </remarks>
     public static readonly IReadOnlyList<Migration> All =
     [
         new(1, "baseline", Baseline),
-        new(2, "order_item 解绑 dish 外键", M002OrderItemDishFkRemoved)
+        new(2, "order_item 解绑 dish 外键", M002OrderItemDishFkRemoved),
+        new(3, "配置搬出数据库：重建 5 表去外键、删除 7 张配置表", M003ConfigOutOfDatabase)
     ];
 
     /// <summary>
@@ -129,6 +130,242 @@ internal static class Migrations
         CREATE INDEX IF NOT EXISTS ix_item_order ON order_item(order_id);
         CREATE INDEX IF NOT EXISTS ix_item_change_type ON order_item(order_id, change_type);
         CREATE INDEX IF NOT EXISTS ix_item_ref ON order_item(ref_item_id);
+        """;
+
+    /// <summary>
+    /// v3：配置搬出数据库 —— 重建 5 张表去掉 operator / printer 外键，删掉 7 张配置表。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么</b>：用户定稿"数据库只放订单"。桌台/操作员/打印机已经搬进 <c>app-config.json</c>，
+    /// 菜单在 <c>menu.json</c>。留着那 7 张表只有一个后果：<b>两张嘴说同一件事</b> ——
+    /// 有人在文件里加了人，库里查不到；库里的旧行又没人更新。删掉才是干净的。
+    /// </para>
+    /// <para>
+    /// <b>顺序不能反</b>：<c>DROP TABLE operator</c> 会被 5 张子表的外键挡住。
+    /// 所以先重建子表（去掉外键、列与数据全保留），再删父表。
+    /// </para>
+    /// <para>
+    /// <b>为什么开头是 <c>defer_foreign_keys</c></b>：迁移在事务里跑，
+    /// <c>PRAGMA foreign_keys</c> 在事务内不生效，只有它能把校验推到 COMMIT。
+    /// </para>
+    /// <para>
+    /// <b>历史可读性不受影响</b>：<c>order.operator_id</c>、<c>print_log.printer_name</c> 都是
+    /// 当时写下的快照值，删掉父表不会让它们变成空 —— 只是不再被约束住。
+    /// </para>
+    /// </remarks>
+    private const string M003ConfigOutOfDatabase = """
+        PRAGMA defer_foreign_keys = ON;
+
+        -- ══════════ 1. 重建 5 张子表：去掉 operator / printer 外键 ══════════
+
+        CREATE TABLE "order_v3" (
+          id            INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_no      TEXT    NOT NULL UNIQUE,            -- 本地单号，同时作为微信 out_trade_no
+          table_no      TEXT,                               -- 桌名 / 牌号（空=打包带走）
+          people_count  INTEGER NOT NULL DEFAULT 0,
+          total_cent    INTEGER NOT NULL DEFAULT 0,         -- 应收
+          paid_cent     INTEGER NOT NULL DEFAULT 0,         -- 实收
+          status        TEXT    NOT NULL DEFAULT 'PENDING'
+                                CHECK (status IN ('PENDING', 'PAID', 'MAKING', 'DONE', 'CANCELLED')),
+          pay_method    TEXT
+                                CHECK (pay_method IS NULL OR pay_method IN ('CASH', 'WX_MICROPAY')),
+          operator_id   INTEGER,                            -- 开单人（快照，人已搬进 app-config.json）
+          confirmed_by  INTEGER,                            -- 收款/作废的经手人（审计用）
+          remark        TEXT,
+          created_at    TEXT    NOT NULL,                   -- 开台时间（小票上的"开台时间"）
+          paid_at       TEXT,                               -- 结单时间（小票上的"结单时间"）
+          done_at       TEXT,
+          cancelled_at  TEXT,
+          cancel_reason TEXT,
+          updated_at    TEXT
+        );
+
+        INSERT INTO "order_v3"
+            (id, order_no, table_no, people_count, total_cent, paid_cent, status, pay_method,
+             operator_id, confirmed_by, remark, created_at, paid_at, done_at, cancelled_at,
+             cancel_reason, updated_at)
+        SELECT
+             id, order_no, table_no, people_count, total_cent, paid_cent, status, pay_method,
+             operator_id, confirmed_by, remark, created_at, paid_at, done_at, cancelled_at,
+             cancel_reason, updated_at
+        FROM "order";
+
+        DROP TABLE "order";
+
+        ALTER TABLE "order_v3" RENAME TO "order";
+
+        CREATE INDEX IF NOT EXISTS ix_order_created ON "order"(created_at);
+        CREATE INDEX IF NOT EXISTS ix_order_status ON "order"(status);
+        CREATE INDEX IF NOT EXISTS ix_order_table ON "order"(table_no);
+        CREATE INDEX IF NOT EXISTS ix_order_created_status ON "order"(created_at, status);
+        CREATE INDEX IF NOT EXISTS ix_order_status_created ON "order"(status, created_at);
+
+        CREATE TABLE order_item_v3 (
+          id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id           INTEGER NOT NULL REFERENCES "order"(id) ON DELETE CASCADE,
+          dish_id            INTEGER,                       -- 只是历史引用（菜单在 menu.json）
+          dish_name          TEXT    NOT NULL,              -- 快照
+          category_id        INTEGER,
+          category_name      TEXT,                          -- 快照
+          price_cent         INTEGER NOT NULL,
+          qty                INTEGER NOT NULL DEFAULT 1,
+          amount_cent        INTEGER NOT NULL,
+          unit               TEXT    NOT NULL DEFAULT '份',
+          remark             TEXT,
+          print_kitchen      INTEGER NOT NULL DEFAULT 1 CHECK (print_kitchen IN (0, 1)),
+          kitchen_printer_id INTEGER,
+          printed_qty        INTEGER NOT NULL DEFAULT 0,
+          change_type        TEXT    NOT NULL DEFAULT 'NORMAL'
+                                     CHECK (change_type IN ('NORMAL', 'ADD', 'VOID')),
+          change_qty         INTEGER NOT NULL DEFAULT 0,
+          seq                INTEGER NOT NULL DEFAULT 0,
+          is_custom          INTEGER NOT NULL DEFAULT 0 CHECK (is_custom IN (0, 1)),
+          ref_item_id        INTEGER REFERENCES order_item(id),
+          change_printed     INTEGER NOT NULL DEFAULT 0 CHECK (change_printed IN (0, 1)),
+          changed_by         INTEGER,                       -- 经手人（快照，人已搬进 app-config.json）
+          changed_at         TEXT,
+          printed_ticket_id  INTEGER,
+          slip_printed       INTEGER NOT NULL DEFAULT 0 CHECK (slip_printed IN (0, 1)),
+          created_at         TEXT    NOT NULL
+        );
+
+        INSERT INTO order_item_v3
+            (id, order_id, dish_id, dish_name, category_id, category_name, price_cent,
+             qty, amount_cent, unit, remark, print_kitchen, kitchen_printer_id, printed_qty,
+             change_type, change_qty, seq, is_custom, ref_item_id, change_printed, changed_by,
+             changed_at, printed_ticket_id, slip_printed, created_at)
+        SELECT
+             id, order_id, dish_id, dish_name, category_id, category_name, price_cent,
+             qty, amount_cent, unit, remark, print_kitchen, kitchen_printer_id, printed_qty,
+             change_type, change_qty, seq, is_custom, ref_item_id, change_printed, changed_by,
+             changed_at, printed_ticket_id, slip_printed, created_at
+        FROM order_item;
+
+        DROP TABLE order_item;
+
+        ALTER TABLE order_item_v3 RENAME TO order_item;
+
+        CREATE INDEX IF NOT EXISTS ix_item_order ON order_item(order_id);
+        CREATE INDEX IF NOT EXISTS ix_item_change_type ON order_item(order_id, change_type);
+        CREATE INDEX IF NOT EXISTS ix_item_ref ON order_item(ref_item_id);
+
+        CREATE TABLE pay_transaction_v3 (
+          id             INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id       INTEGER NOT NULL REFERENCES "order"(id),
+          pay_no         TEXT    NOT NULL UNIQUE,
+          method         TEXT    NOT NULL
+                                 CHECK (method IN ('CASH', 'WX_MICROPAY')),
+          amount_cent    INTEGER NOT NULL,
+          status         TEXT    NOT NULL DEFAULT 'INIT'
+                                 CHECK (status IN ('INIT', 'WAITING', 'SUCCESS', 'FAIL', 'TIMEOUT', 'REVERSED')),
+          out_trade_no   TEXT,
+          transaction_id TEXT,
+          trade_type     TEXT,
+          code_url       TEXT,
+          trade_state    TEXT,
+          err_code       TEXT,
+          err_code_des   TEXT,
+          auth_code_tail TEXT,
+          operator_id    INTEGER,                           -- 快照
+          confirmed_by   INTEGER,                           -- 快照
+          created_at     TEXT    NOT NULL,
+          finished_at    TEXT,
+          updated_at     TEXT
+        );
+
+        INSERT INTO pay_transaction_v3
+            (id, order_id, pay_no, method, amount_cent, status, out_trade_no, transaction_id,
+             trade_type, code_url, trade_state, err_code, err_code_des, auth_code_tail,
+             operator_id, confirmed_by, created_at, finished_at, updated_at)
+        SELECT
+             id, order_id, pay_no, method, amount_cent, status, out_trade_no, transaction_id,
+             trade_type, code_url, trade_state, err_code, err_code_des, auth_code_tail,
+             operator_id, confirmed_by, created_at, finished_at, updated_at
+        FROM pay_transaction;
+
+        DROP TABLE pay_transaction;
+
+        ALTER TABLE pay_transaction_v3 RENAME TO pay_transaction;
+
+        CREATE INDEX IF NOT EXISTS ix_tx_order ON pay_transaction(order_id);
+        CREATE INDEX IF NOT EXISTS ix_tx_out_trade_no ON pay_transaction(out_trade_no);
+        CREATE INDEX IF NOT EXISTS ix_tx_status ON pay_transaction(status);
+
+        CREATE TABLE print_log_v3 (
+          id           INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id     INTEGER REFERENCES "order"(id),
+          job_type     TEXT    NOT NULL
+                               CHECK (job_type IN ('receipt', 'kitchen', 'slip')),
+          printer_id   INTEGER,                             -- 快照
+          printer_name TEXT,
+          paper_cols   INTEGER,
+          item_count   INTEGER,
+          status       TEXT    NOT NULL CHECK (status IN ('SUCCESS', 'FAIL')),
+          err_msg      TEXT,
+          operator_id  INTEGER,                             -- 快照
+          created_at   TEXT    NOT NULL
+        );
+
+        INSERT INTO print_log_v3
+            (id, order_id, job_type, printer_id, printer_name, paper_cols, item_count,
+             status, err_msg, operator_id, created_at)
+        SELECT
+             id, order_id, job_type, printer_id, printer_name, paper_cols, item_count,
+             status, err_msg, operator_id, created_at
+        FROM print_log;
+
+        DROP TABLE print_log;
+
+        ALTER TABLE print_log_v3 RENAME TO print_log;
+
+        CREATE INDEX IF NOT EXISTS ix_printlog_order ON print_log(order_id);
+        CREATE INDEX IF NOT EXISTS ix_printlog_created ON print_log(created_at);
+
+        CREATE TABLE print_ticket_v3 (
+          id           INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id     INTEGER NOT NULL REFERENCES "order"(id),
+          ticket_no    TEXT    NOT NULL UNIQUE,
+          ticket_type  TEXT    NOT NULL CHECK (ticket_type IN ('NORMAL', 'ADD', 'VOID')),
+          printer_id   INTEGER,                             -- 快照
+          printer_name TEXT,
+          paper_cols   INTEGER,
+          item_count   INTEGER NOT NULL DEFAULT 0,
+          items_json   TEXT    NOT NULL DEFAULT '[]',
+          content      TEXT,
+          print_mode   TEXT    NOT NULL DEFAULT 'AUTO'
+                               CHECK (print_mode IN ('AUTO', 'MANUAL', 'REPRINT')),
+          status       TEXT    NOT NULL DEFAULT 'PENDING'
+                               CHECK (status IN ('PENDING', 'SUCCESS', 'FAIL')),
+          err_msg      TEXT,
+          operator_id  INTEGER,                             -- 快照
+          created_at   TEXT    NOT NULL
+        );
+
+        INSERT INTO print_ticket_v3
+            (id, order_id, ticket_no, ticket_type, printer_id, printer_name, paper_cols,
+             item_count, items_json, content, print_mode, status, err_msg, operator_id, created_at)
+        SELECT
+             id, order_id, ticket_no, ticket_type, printer_id, printer_name, paper_cols,
+             item_count, items_json, content, print_mode, status, err_msg, operator_id, created_at
+        FROM print_ticket;
+
+        DROP TABLE print_ticket;
+
+        ALTER TABLE print_ticket_v3 RENAME TO print_ticket;
+
+        CREATE INDEX IF NOT EXISTS ix_ticket_order ON print_ticket(order_id, id);
+        CREATE INDEX IF NOT EXISTS ix_ticket_status ON print_ticket(status);
+
+        -- ══════════ 2. 删除 7 张配置表（都已搬到 menu.json / app-config.json） ══════════
+
+        DROP TABLE IF EXISTS category_printer;
+        DROP TABLE IF EXISTS dish;
+        DROP TABLE IF EXISTS category;
+        DROP TABLE IF EXISTS dining_table;
+        DROP TABLE IF EXISTS operator;
+        DROP TABLE IF EXISTS printer;
+        DROP TABLE IF EXISTS setting;
         """;
 
     /// <summary>

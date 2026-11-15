@@ -58,8 +58,7 @@ public class MenuExternalizationTests : IDisposable
 
         var dish = menu.AddDish(category.Id, "菜单文件里手写的菜", 1500);
 
-        // 关键前提：库里**没有**这道菜（它只存在于 menu.json）
-        Assert.Null(_db.Repositories.Dishes.GetByKey(dish.Id));
+        // 关键前提：库里**没有** dish 表（菜单只在 menu.json），这道菜当然也不在库里
 
         var cart = new DraftCart();
         cart.SetTable("6");

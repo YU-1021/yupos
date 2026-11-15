@@ -102,7 +102,7 @@ public class SessionServiceTests : IDisposable
     {
         using var services = _host.CreateServicesForTest();
 
-        var expected = services.Repositories.Operators.All()
+        var expected = services.Config.Operators.Select(YuPos.Data.Files.AppConfigFile.ToEntity)
             .Where(o => o.IsEnabled)
             .OrderBy(o => o.Id)
             .First();
@@ -118,11 +118,10 @@ public class SessionServiceTests : IDisposable
     {
         using var services = _host.CreateServicesForTest();
 
-        foreach (var op in services.Repositories.Operators.All())
+        services.Config.Mutate(document => document with
         {
-            op.IsEnabled = false;
-            services.Repositories.Operators.Update(op, op.Id);
-        }
+            Operators = [.. document.Operators.Select(o => o with { IsEnabled = false })]
+        });
 
         // 宁可明确报错，也不要凭空造一个操作员 ——
         // 那样对账时会查不出这张单是谁经手的

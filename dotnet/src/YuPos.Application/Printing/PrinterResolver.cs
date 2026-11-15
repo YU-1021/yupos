@@ -1,5 +1,4 @@
 using YuPos.Data.Files;
-using YuPos.Data.Repositories;
 using YuPos.Domain.Entities;
 
 namespace YuPos.Application.Printing;
@@ -20,12 +19,12 @@ namespace YuPos.Application.Printing;
 /// </summary>
 public sealed class PrinterResolver
 {
-    private readonly Repositories _repos;
+    private readonly AppConfigStore _config;
     private readonly MenuCatalog _menu;
 
-    public PrinterResolver(Repositories repositories, MenuCatalog menu)
+    public PrinterResolver(AppConfigStore config, MenuCatalog menu)
     {
-        _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
+        _config = config ?? throw new ArgumentNullException(nameof(config));
         _menu = menu ?? throw new ArgumentNullException(nameof(menu));
     }
 
@@ -45,8 +44,9 @@ public sealed class PrinterResolver
     /// <param name="categoryId">分类 id；给了就优先用该分类绑定的出品口</param>
     public Printer? Resolve(string usage, long? categoryId)
     {
-        var candidates = _repos.Printers.All()
+        var candidates = _config.Printers
             .Where(p => p.IsEnabled && string.Equals(p.Usage, usage, StringComparison.Ordinal))
+            .Select(AppConfigFile.ToEntity)
             .ToArray();
 
         if (candidates.Length == 0)
@@ -55,7 +55,7 @@ public sealed class PrinterResolver
         }
 
         // 分类 → 打印机绑定：某类菜指定走某个出品口（例如烧烤走烧烤档）
-        // 绑定放在 menu.json 里（跟着菜单走），打印机本身还在库里（下一步搬）
+        // 绑定放在 menu.json 里（跟着菜单走）
         if (categoryId is { } id)
         {
             var bound = _menu.CategoryPrinters
@@ -81,7 +81,10 @@ public sealed class PrinterResolver
             .First();
     }
 
-    /// <summary>所有启用的打印机（设置页展示用）</summary>
+    /// <summary>所有打印机（设置页展示用）</summary>
     public IReadOnlyList<Printer> All() =>
-        _repos.Printers.All().OrderBy(p => p.Usage, StringComparer.Ordinal).ThenBy(p => p.Id).ToArray();
+        [.. _config.Printers
+            .Select(AppConfigFile.ToEntity)
+            .OrderBy(p => p.Usage, StringComparer.Ordinal)
+            .ThenBy(p => p.Id)];
 }

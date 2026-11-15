@@ -60,6 +60,7 @@ public class PrintServiceTests : IDisposable
             new PrintDispatcher(() => AppMode.Derive(_settings.App.Mode), _outDir),
             _settings,
             _db.Menu,
+            _db.Config,
             () => _db.Now);
 
     private Order NewOrder(long qty = 2)
@@ -435,10 +436,7 @@ public class PrintServiceTests : IDisposable
         var service = CreateService();
 
         // 清空打印机表
-        foreach (var printer in _db.Repositories.Printers.All())
-        {
-            _db.Repositories.Printers.Delete(printer.Id);
-        }
+        _db.Config.Mutate(document => document with { Printers = [] });
 
         _settings.App.Mode = AppMode.Prod;
         _settings.Normalize();
@@ -570,16 +568,13 @@ public class PrintServiceTests : IDisposable
     public void 优先用默认且启用的打印机()
     {
         // 先清空：构造函数里已经放过一台默认厨房机，不清会干扰"谁优先"
-        foreach (var printer in _db.Repositories.Printers.All())
-        {
-            _db.Repositories.Printers.Delete(printer.Id);
-        }
+        _db.Config.Mutate(document => document with { Printers = [] });
 
         _db.SeedPrinter("备用厨房机", PrinterUsage.Kitchen, isDefault: false, isEnabled: true);
         _db.SeedPrinter("默认厨房机", PrinterUsage.Kitchen, isDefault: true, isEnabled: true);
         _db.SeedPrinter("停用厨房机", PrinterUsage.Kitchen, isDefault: true, isEnabled: false);
 
-        var resolver = new PrinterResolver(_db.Repositories, _db.Menu);
+        var resolver = new PrinterResolver(_db.Config, _db.Menu);
 
         // 停用的即使标了默认也不能用
         Assert.Equal("默认厨房机", resolver.Kitchen()!.Name);
@@ -588,14 +583,11 @@ public class PrintServiceTests : IDisposable
     [Fact]
     public void 没有默认时退到任意启用的()
     {
-        foreach (var printer in _db.Repositories.Printers.All())
-        {
-            _db.Repositories.Printers.Delete(printer.Id);
-        }
+        _db.Config.Mutate(document => document with { Printers = [] });
 
         _db.SeedPrinter("唯一厨房机", PrinterUsage.Kitchen, isDefault: false, isEnabled: true);
 
-        var resolver = new PrinterResolver(_db.Repositories, _db.Menu);
+        var resolver = new PrinterResolver(_db.Config, _db.Menu);
 
         Assert.Equal("唯一厨房机", resolver.Kitchen()!.Name);
     }
@@ -603,12 +595,9 @@ public class PrintServiceTests : IDisposable
     [Fact]
     public void 没有可用打印机时返回空()
     {
-        foreach (var printer in _db.Repositories.Printers.All())
-        {
-            _db.Repositories.Printers.Delete(printer.Id);
-        }
+        _db.Config.Mutate(document => document with { Printers = [] });
 
-        var resolver = new PrinterResolver(_db.Repositories, _db.Menu);
+        var resolver = new PrinterResolver(_db.Config, _db.Menu);
 
         Assert.Null(resolver.Kitchen());
         Assert.Null(resolver.Receipt());
@@ -617,14 +606,11 @@ public class PrintServiceTests : IDisposable
     [Fact]
     public void 厨房机与小票机互不串用()
     {
-        foreach (var printer in _db.Repositories.Printers.All())
-        {
-            _db.Repositories.Printers.Delete(printer.Id);
-        }
+        _db.Config.Mutate(document => document with { Printers = [] });
 
         _db.SeedPrinter("前台小票机", PrinterUsage.Receipt, isDefault: true, isEnabled: true);
 
-        var resolver = new PrinterResolver(_db.Repositories, _db.Menu);
+        var resolver = new PrinterResolver(_db.Config, _db.Menu);
 
         Assert.Equal("前台小票机", resolver.Receipt()!.Name);
         // 只有小票机时，厨房单不能拿它凑数
