@@ -61,25 +61,48 @@
         <!--  桌台图  -->
         <ContentControl x:Name="MapHost" Grid.Row="1" />
 
-        <!--  底部：打包单（不开台直接点菜）  -->
+        <!--  底部：打包单（不开台直接点菜）+ 挂着的打包单提示  -->
         <Border
             Grid.Row="2"
             Padding="8"
             BorderBrush="{StaticResource Line}"
             BorderThickness="0,1,0,0">
-            <DockPanel>
-                <TextBlock
-                    DockPanel.Dock="Left"
-                    VerticalAlignment="Center"
-                    Foreground="{StaticResource Muted}"
-                    Text="打包带走（不占桌）" />
-                <Button
-                    x:Name="TakeawayButton"
-                    DockPanel.Dock="Right"
-                    MinWidth="140"
-                    Click="OnTakeaway"
-                    Content="开打包单" />
-            </DockPanel>
+            <StackPanel>
+                <!--
+                    打包不占桌，所以桌台图上看不见它 —— 但挂着的单只出现在收款页，
+                    服务员在点单页看完桌台就走，容易漏做。这里给一条可见的提示。
+                -->
+                <Border
+                    x:Name="TakeawayHint"
+                    Margin="0,0,0,8"
+                    Padding="8,6"
+                    Background="{StaticResource SurfaceAlt}"
+                    BorderBrush="{StaticResource Warn}"
+                    BorderThickness="1"
+                    CornerRadius="4"
+                    Cursor="Hand"
+                    MouseLeftButtonUp="OnTakeawayHintClick"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="TakeawayHintText"
+                        Foreground="{StaticResource Warn}"
+                        Text="还有 0 张打包单挂着" />
+                </Border>
+
+                <DockPanel>
+                    <TextBlock
+                        DockPanel.Dock="Left"
+                        VerticalAlignment="Center"
+                        Foreground="{StaticResource Muted}"
+                        Text="打包带走（不占桌）" />
+                    <Button
+                        x:Name="TakeawayButton"
+                        DockPanel.Dock="Right"
+                        MinWidth="140"
+                        Click="OnTakeaway"
+                        Content="开打包单" />
+                </DockPanel>
+            </StackPanel>
         </Border>
     </Grid>
 </UserControl>

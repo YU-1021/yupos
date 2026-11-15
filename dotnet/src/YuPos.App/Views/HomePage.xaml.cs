@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using YuPos.App.Navigation;
 using YuPos.App.Services;
 using YuPos.Application.Tables;
@@ -23,9 +24,13 @@ public partial class HomePage : UserControl
 {
     private readonly TableMapView _map;
 
+    private readonly AppServices _services;
+
     public HomePage(AppServices services)
     {
         ArgumentNullException.ThrowIfNull(services);
+
+        _services = services;
 
         InitializeComponent();
 
@@ -48,7 +53,34 @@ public partial class HomePage : UserControl
         SummaryText.Text = total == 0
             ? string.Empty
             : $"共 {total} 桌，空闲 {total - busy}，有人 {busy}";
+
+        ReloadTakeawayHint();
     }
+
+    /// <summary>
+    /// 桌台图上看不见打包单 —— 在这儿单独提示"还挂着几张"。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 打包不占桌，所以不进桌台图（那是设计）。但它的<b>全部入口原来只在收款页</b>：
+    /// 服务员在点单页看完桌台就走，挂着的打包单无人提醒，容易漏做。
+    /// </para>
+    /// <para>只显示提示、不再画卡片：画进去会让人以为有张"看不见的桌"。</para>
+    /// </remarks>
+    private void ReloadTakeawayHint()
+    {
+        var count = _services.Orders.ListPending()
+            .Count(o => string.IsNullOrWhiteSpace(o.TableNo));
+
+        TakeawayHint.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TakeawayHintText.Text = $"还有 {count} 张打包单挂着（点这里去收款页看）";
+    }
+
+    private void OnTakeawayHintClick(object sender, MouseButtonEventArgs e) =>
+        TakeawayHintClick?.Invoke();
+
+    /// <summary>用户点了"还有 N 张打包单挂着"</summary>
+    public event Action? TakeawayHintClick;
 
     private void OnRefresh(object sender, RoutedEventArgs e) => Reload();
 

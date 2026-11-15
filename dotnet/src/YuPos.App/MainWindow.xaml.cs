@@ -60,6 +60,9 @@ public partial class MainWindow : Window
         {
             var home = new HomePage(_services);
             home.TableChosen += session => Navigate(AppPages.Ordering, session);
+
+            // 挂着的打包单在桌台图上看不见，点提示条直接去收款页
+            home.TakeawayHintClick += () => Navigate(AppPages.Cashier);
             return home;
         };
 
