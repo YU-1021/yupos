@@ -1,6 +1,8 @@
 using YuPos.Application.Payments;
+using YuPos.Domain;
 using YuPos.Domain.Entities;
 using YuPos.Domain.Payments;
+using YuPos.Domain.Runtime;
 
 namespace YuPos.Tests.Application;
 
@@ -185,6 +187,48 @@ public class SettleIntegrityTests : IDisposable
 
         Assert.False(check.Ok);
         Assert.Contains("不是已结账", check.Message, StringComparison.Ordinal);
+    }
+
+    // ─────────────────────────── 实扣金额不许被覆盖 ───────────────────────────
+
+    /// <summary>
+    /// **微信实扣金额与当前应收不一致时必须拒绝落账**（S8）。
+    /// </summary>
+    /// <remarks>
+    /// 收款要查单轮询几十秒，这期间完全可能有人退菜/加菜。原来结账用的是
+    /// "此刻重读的应收"，还把它覆盖回流水 —— 于是"微信扣 100、账上记 80"，
+    /// 而且事后两套自校验比的都是这两个被改过的数，查不出来。
+    /// 反向验证点：把 CheckoutWechat 里的金额比对删掉，本用例必红。
+    /// </remarks>
+    [Fact]
+    public void 实扣金额与当前应收不一致时拒绝落账()
+    {
+        var order = Open();
+
+        // 造一条"已经向微信提交过 80 元"的意图行（订单此刻应收更多）
+        var payNo = _db.Orders.NextPayNo();
+        _db.Repositories.PayTransactions.Insert(new PayTransaction
+        {
+            OrderId = order.Id,
+            PayNo = payNo,
+            Method = PaymentMethod.WxMicropay,
+            AmountCent = 8000,
+            Status = PayStatus.Waiting,
+            OutTradeNo = order.OrderNo,
+            CreatedAt = AppTime.ToDbText(_db.Now)
+        });
+
+        var ex = Assert.Throws<DomainStateException>(
+            () => _db.Orders.CheckoutWechat(order.Id, "4200000", _db.OperatorId, payNo));
+
+        Assert.Contains("不一致", ex.Message, StringComparison.Ordinal);
+
+        // 订单必须还是待支付（不许拿错金额落账）
+        Assert.Equal(OrderStatus.Pending, _db.Orders.GetDetail(order.Id)!.Order.Status);
+
+        // 流水金额也没被改（它是唯一的对账锚点）
+        var tx = _db.Repositories.PayTransactions.GetByPayNo(payNo)!;
+        Assert.Equal(8000, tx.AmountCent);
     }
 
     // ─────────────────────────── 辅助 ───────────────────────────

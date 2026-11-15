@@ -20,14 +20,17 @@ public static class WeChatErrorCodes
     /// <summary>明确的支付确认失败：不应进入轮询重试</summary>
     public static readonly IReadOnlySet<string> DefiniteFail = new HashSet<string>(StringComparer.Ordinal)
     {
+        // ORDERPAID / ORDERREVERSED / OUT_TRADE_NO_USED 刻意**不在这里**：
+        // 这三个码说明"这一单在微信侧已经有状态了"（已支付/已撤销/单号被用过），
+        // 而它的钱可能已经在微信手里。判成"明确失败"会把这种事实编码成"没收到钱"：
+        // 订单永远停在待支付，而对账的两道网（未决流水 / 已结账单）都覆盖不到它。
+        // 走"结果未知 → 查单"这条路才对：查单会告诉我们真相，是成功就正常结账。
         "PARAM_ERROR",
-        "ORDERPAID",
         "NOAUTH",
         "AUTHCODEEXPIRE",
         "NOTENOUGH",
         "NOTSUPORTCARD",
         "ORDERCLOSED",
-        "ORDERREVERSED",
         "AUTH_CODE_ERROR",
         "AUTH_CODE_INVALID",
         "XML_FORMAT_ERROR",
@@ -38,7 +41,6 @@ public static class WeChatErrorCodes
         "BUYER_MISMATCH",
         "APPID_NOT_EXIST",
         "MCHID_NOT_EXIST",
-        "OUT_TRADE_NO_USED",
         "APPID_MCHID_NOT_MATCH",
         "INVALID_REQUEST",
         "TRADE_ERROR"

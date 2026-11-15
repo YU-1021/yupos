@@ -79,16 +79,41 @@ public class MicropayClassifierTests
     [InlineData("NOTENOUGH")]
     [InlineData("AUTHCODEEXPIRE")]
     [InlineData("AUTH_CODE_INVALID")]
-    [InlineData("ORDERPAID")]
     [InlineData("NOAUTH")]
     [InlineData("PARAM_ERROR")]
     [InlineData("ORDERCLOSED")]
-    [InlineData("ORDERREVERSED")]
     public void 明确失败的错误码不轮询(string errCode)
     {
         var outcome = MicropayClassifier.Classify(Resp(errCode: errCode));
 
         Assert.True(outcome.IsFail);
+    }
+
+    /// <summary>
+    /// **"这一单在微信侧已经有状态了"不能判成明确失败**，必须转查单。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>ORDERPAID</c> / <c>ORDERREVERSED</c> / <c>OUT_TRADE_NO_USED</c> 说明
+    /// 这个商户单号在微信那边已经有结果了 —— 钱<b>可能已经在微信手里</b>。
+    /// 判成"明确失败"会把这件事编码成"没收到钱"：订单永远停在待支付，
+    /// 而对账的两道网（未决流水 / 已结账单）都覆盖不到它。
+    /// </para>
+    /// <para>
+    /// 走"结果未知 → 查单"才对：查单会告诉我们真相，是成功就正常结账。
+    /// 反向验证点：把这三个码放回 <c>DefiniteFail</c>，本用例必红。
+    /// </para>
+    /// </remarks>
+    [Theory]
+    [InlineData("ORDERPAID")]
+    [InlineData("ORDERREVERSED")]
+    [InlineData("OUT_TRADE_NO_USED")]
+    public void 已有交易状态的错误码必须转查单(string errCode)
+    {
+        var outcome = MicropayClassifier.Classify(Resp(errCode: errCode));
+
+        Assert.False(outcome.IsFail);
+        Assert.True(outcome.NeedsQuery);
     }
 
     /// <summary>

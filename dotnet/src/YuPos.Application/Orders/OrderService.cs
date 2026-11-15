@@ -552,15 +552,30 @@ public sealed class OrderService
             throw new DomainValidationException("订单金额为 0，无法结算");
         }
 
+        // 写前意图存在就改成成功，不存在（老路径/测试直接调）才新插一行
+        var intent = payNo is null ? null : _repos.PayTransactions.GetByPayNo(payNo);
+
+        // **实收必须是"当初提交给微信的那个金额"，不是"现在的应收"**。
+        // 收款要查单轮询几十秒，这期间完全可能有人退菜/加菜：
+        // 拿当前应收落账就成了"微信扣 100、账上记 80"（或反过来），
+        // 而事后两套自校验比的都是这两个被改过的数 —— 查不出来。
+        // 这里直接拒绝，交给上层转成"已收款未记账，请人工核对"，不许程序猜。
+        var chargedCent = intent?.AmountCent ?? detail.Order.TotalCent;
+
+        if (chargedCent != detail.Order.TotalCent)
+        {
+            throw new DomainStateException(
+                $"微信实扣 {Money.ToYuanWithSymbol(chargedCent)} 与当前应收 "
+                + $"{Money.ToYuanWithSymbol(detail.Order.TotalCent)} 不一致（收款过程中订单被改过）。"
+                + "按实扣金额记账还是退差额，需要人工确认");
+        }
+
         var now = _now();
         var paidAt = AppTime.ToDbText(now);
 
         using var transaction = _connection.BeginTransaction();
 
-        var order = MarkPaid(orderId, PaymentMethod.WxMicropay, detail.Order.TotalCent, operatorId, paidAt);
-
-        // 写前意图存在就改成成功，不存在（老路径/测试直接调）才新插一行
-        var intent = payNo is null ? null : _repos.PayTransactions.GetByPayNo(payNo);
+        var order = MarkPaid(orderId, PaymentMethod.WxMicropay, chargedCent, operatorId, paidAt);
 
         if (intent is null)
         {
@@ -573,7 +588,7 @@ public sealed class OrderService
                 OutTradeNo = order.OrderNo,
                 TradeType = "MICROPAY",
                 TradeState = "SUCCESS",
-                AmountCent = detail.Order.TotalCent,
+                AmountCent = chargedCent,
                 Status = PayStatus.Success,
                 OperatorId = operatorId,
                 ConfirmedBy = operatorId,
@@ -588,7 +603,7 @@ public sealed class OrderService
             intent.OutTradeNo = order.OrderNo;
             intent.TradeType = "MICROPAY";
             intent.TradeState = "SUCCESS";
-            intent.AmountCent = detail.Order.TotalCent;
+            // **不动 intent.AmountCent**：那是提交给微信的实扣金额，是唯一的对账锚点
             intent.OperatorId = operatorId;
             intent.ConfirmedBy = operatorId;
             intent.ErrCode = null;

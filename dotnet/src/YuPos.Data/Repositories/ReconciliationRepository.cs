@@ -62,7 +62,7 @@ public sealed class ReconciliationRepository
                    SUM(CASE WHEN p.status = 'SUCCESS' THEN 1 ELSE 0 END)                        AS ok_count
               FROM "order" o
               LEFT JOIN "pay_transaction" p ON p.order_id = o.id
-             WHERE o.status = 'PAID'
+             WHERE o.status IN ('PAID', 'MAKING', 'DONE')
                AND o.created_at >= $from
                AND o.created_at <= $to
              GROUP BY o.id
@@ -103,7 +103,7 @@ public sealed class ReconciliationRepository
                     SELECT o.id
                       FROM "order" o
                       LEFT JOIN "pay_transaction" p ON p.order_id = o.id
-                     WHERE o.status = 'PAID'
+                     WHERE o.status IN ('PAID', 'MAKING', 'DONE')
                        AND o.created_at >= $from
                        AND o.created_at <= $to
                      GROUP BY o.id
@@ -117,6 +117,66 @@ public sealed class ReconciliationRepository
                     c.Parameters.AddWithValue("$to", toText);
                 }),
             System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// 找出"钱进了、单没了"的订单：**订单不是已结账状态，却有一条成功流水**。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 这是最值钱的一类账实不符：顾客扫码付了钱 → 收银员误按作废（或收款成功后
+    /// 界面卡住、人又点了作废）→ 订单变 CANCELLED，但 <c>pay_transaction</c> 里
+    /// 躺着一条 SUCCESS。
+    /// </para>
+    /// <para>
+    /// <see cref="ListPaymentMismatches"/> 只查"已结账的单"（PAID/MAKING/DONE），
+    /// 这种单<b>整体在它视野之外</b> —— 所以必须单独查一遍。
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<PaymentMismatch> ListOrphanPayments(
+        string fromText,
+        string toText,
+        int limit = 100)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT o.id                                   AS order_id,
+                   o.order_no                             AS order_no,
+                   o.table_no                             AS table_no,
+                   o.paid_cent                            AS paid_cent,
+                   IFNULL(SUM(CASE WHEN p.status = 'SUCCESS' THEN p.amount_cent ELSE 0 END), 0) AS ok_cent,
+                   SUM(CASE WHEN p.status = 'SUCCESS' THEN 1 ELSE 0 END)                        AS ok_count
+              FROM "order" o
+              JOIN "pay_transaction" p ON p.order_id = o.id
+             WHERE o.status IN ('PENDING', 'CANCELLED')
+               AND p.status = 'SUCCESS'
+               AND p.created_at >= $from
+               AND p.created_at <= $to
+             GROUP BY o.id
+             ORDER BY o.id DESC
+             LIMIT $limit;
+            """;
+
+        command.Parameters.AddWithValue("$from", fromText);
+        command.Parameters.AddWithValue("$to", toText);
+        command.Parameters.AddWithValue("$limit", limit);
+
+        var rows = new List<PaymentMismatch>();
+
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add(new PaymentMismatch(
+                reader.GetInt64(0),
+                reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.GetInt64(3),
+                reader.GetInt64(4),
+                reader.GetInt64(5)));
+        }
+
+        return rows;
+    }
 
     private object? Scalar(string sql, Action<SqliteCommand>? bind)
     {

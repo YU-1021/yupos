@@ -144,6 +144,21 @@ public sealed class ReconciliationService
                 detail,
                 "打开这一单核对金额与支付方式；确认后再决定要不要手工调整（程序不自动改账）");
         }
+
+        // **钱进了、单没了**：订单不是已结账状态，却有一条成功流水。
+        // 最常见的是"收款成功后误按作废"，或界面卡住时人又点了作废 ——
+        // 这类单不在上面那条 SQL 的视野里（它只看已结账的单），必须单独查。
+        foreach (var row in _repos.Reconciliation.ListOrphanPayments(from, to, take))
+        {
+            yield return new ReconciliationProblem(
+                ReconciliationKind.PaymentMismatch,
+                row.OrderId,
+                row.OrderNo,
+                TableNumber.Display(row.TableNo),
+                $"这一单不是已结账状态，但收到了 {Money.ToYuanWithSymbol(row.SuccessCent)}"
+                + $"（{row.SuccessCount} 条成功流水）",
+                "顾客钱已经付了，单却是待支付/已作废。先到微信后台核对，再决定补记账还是退款");
+        }
     }
 
     private IEnumerable<ReconciliationProblem> OpenOrders(DateTime now, int take)

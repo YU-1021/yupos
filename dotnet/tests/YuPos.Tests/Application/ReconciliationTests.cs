@@ -180,6 +180,47 @@ public class ReconciliationTests : IDisposable
         Assert.Empty(Service().Problems());
     }
 
+    /// <summary>
+    /// **钱进了、单没了**：订单不是已结账状态，却有一条成功流水。
+    /// </summary>
+    /// <remarks>
+    /// 最值钱的一类账实不符（顾客付了钱，收银员误按作废 / 界面卡住时又点了作废）。
+    /// "已结账的单对不上流水"那条 SQL 只看 PAID/MAKING/DONE，
+    /// 这种单整体在它视野之外 —— 所以必须单独查一遍。
+    /// </remarks>
+    [Fact]
+    public void 有成功流水但订单没结账要报出来()
+    {
+        var order = _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
+
+        // 钱收到了（流水成功），但订单还停在待支付
+        _db.Repositories.PayTransactions.Insert(new PayTransaction
+        {
+            OrderId = order.Id,
+            PayNo = _db.Orders.NextPayNo(),
+            Method = PaymentMethod.WxMicropay,
+            AmountCent = order.TotalCent,
+            Status = PayStatus.Success,
+            OutTradeNo = order.OrderNo,
+            CreatedAt = AppTime.ToDbText(_db.Now)
+        });
+
+        var problem = Assert.Single(Service().Problems());
+
+        Assert.Equal(ReconciliationKind.PaymentMismatch, problem.Kind);
+        Assert.Contains("不是已结账状态", problem.Message, StringComparison.Ordinal);
+        Assert.Contains("收到了", problem.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>挂单过夜仍要报，但"今天开、今天挂了成功流水"那种才是钱的问题。</summary>
+    [Fact]
+    public void 正常挂单不因为新加的对账项误报()
+    {
+        _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
+
+        Assert.Empty(Service().Problems());
+    }
+
     // ─────────────────────────── 汇总 ───────────────────────────
 
     [Fact]
