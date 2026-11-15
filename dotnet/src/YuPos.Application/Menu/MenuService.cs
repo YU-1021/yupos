@@ -1,13 +1,16 @@
-using System.Globalization;
+using YuPos.Data.Files;
 using YuPos.Data.Repositories;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
-using YuPos.Domain.Runtime;
 
 namespace YuPos.Application.Menu;
 
 /// <summary>
 /// 菜单维护：分类与菜品。
+///
+/// <para><b>数据在哪</b>：菜单文件（<c>menu.json</c>），由 <see cref="MenuCatalog"/> 在内存里持有。
+/// 数据库里的 <c>category</c> / <c>dish</c> 两张表<b>不再是菜单的存放地</b> ——
+/// 那样店主改个价还得开工具写 SQL，而改价是最常做的事。</para>
 ///
 /// <para><b>两条设计原则</b>：</para>
 /// <list type="number">
@@ -17,144 +20,185 @@ namespace YuPos.Application.Menu;
 ///   <item><b>能改就别重建</b>。改价、改名都直接改原行 ——
 ///     菜品 id 不变，历史订单的引用继续有效。</item>
 /// </list>
+///
+/// <para><b>验证与落盘顺序</b>：所有写操作都是"校验 → 写文件 → 成功后才改内存"，
+/// 写盘失败会原样抛出，绝不让界面显示一个没写进去的"已保存"。</para>
 /// </summary>
 public sealed class MenuService
 {
+    private readonly MenuCatalog _catalog;
     private readonly Repositories _repos;
 
-    public MenuService(Repositories repositories) =>
+    public MenuService(MenuCatalog catalog, Repositories repositories)
+    {
+        _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
+    }
+
+    /// <summary>菜单文件的实际路径（界面上要显示出来）</summary>
+    public string FilePath => _catalog.Path;
+
+    /// <summary>重新从磁盘读菜单（有人在记事本里改完保存了，不用重启程序）</summary>
+    public void Reload() => _catalog.ReloadFromDisk();
 
     // ─────────────────────────── 分类 ───────────────────────────
 
     /// <summary>全部分类（按排序号）</summary>
     public IReadOnlyList<Category> Categories(bool includeDisabled = false) =>
-        [.. _repos.Categories.All()
+        [.. _catalog.Categories
             .Where(c => includeDisabled || c.IsEnabled)
             .OrderBy(c => c.SortNo)
-            .ThenBy(c => c.Id)];
+            .ThenBy(c => c.Id)
+            .Select(ToEntity)];
 
     public Category AddCategory(string name)
     {
         var trimmed = RequireName(name, "分类名");
 
-        if (_repos.Categories.All().Any(c => string.Equals(c.Name, trimmed, StringComparison.Ordinal)))
-        {
-            throw new DomainValidationException($"已经有叫「{trimmed}」的分类了");
-        }
+        var row = new CategoryRow(
+            _catalog.NextCategoryId(),
+            trimmed,
+            NextSortNo(_catalog.Categories.Select(c => c.SortNo)),
+            true);
 
-        var category = new Category
+        _catalog.Mutate(document =>
         {
-            Name = trimmed,
-            SortNo = NextSortNo(_repos.Categories.All().Select(c => c.SortNo)),
-            IsEnabled = true,
-            CreatedAt = AppTime.ToDbText(DateTime.Now)
-        };
+            RequireCategoryNameUnique(document, trimmed, excludeId: null);
 
-        category.Id = _repos.Categories.Insert(category);
-        return category;
+            return document with { Categories = [.. document.Categories, row] };
+        });
+
+        return ToEntity(row);
     }
 
     public void RenameCategory(long categoryId, string name)
     {
-        var category = RequireCategory(categoryId);
         var trimmed = RequireName(name, "分类名");
 
-        if (_repos.Categories.All().Any(c =>
-                c.Id != categoryId && string.Equals(c.Name, trimmed, StringComparison.Ordinal)))
+        _catalog.Mutate(document =>
         {
-            throw new DomainValidationException($"已经有叫「{trimmed}」的分类了");
-        }
+            _ = FindCategory(document, categoryId);
+            RequireCategoryNameUnique(document, trimmed, excludeId: categoryId);
 
-        category.Name = trimmed;
-        category.UpdatedAt = AppTime.ToDbText(DateTime.Now);
-        _repos.Categories.Update(category, categoryId);
+            return document with
+            {
+                Categories =
+                [
+                    .. document.Categories.Select(c => c.Id == categoryId ? c with { Name = trimmed } : c)
+                ]
+            };
+        });
     }
 
     /// <summary>停用 / 启用分类（停用后点菜页看不到它下面的菜）</summary>
-    public void SetCategoryEnabled(long categoryId, bool enabled)
-    {
-        var category = RequireCategory(categoryId);
-        category.IsEnabled = enabled;
-        category.UpdatedAt = AppTime.ToDbText(DateTime.Now);
-        _repos.Categories.Update(category, categoryId);
-    }
+    public void SetCategoryEnabled(long categoryId, bool enabled) =>
+        _catalog.Mutate(document =>
+        {
+            var category = FindCategory(document, categoryId);
+
+            return document with
+            {
+                Categories =
+                [
+                    .. document.Categories.Select(c => c.Id == category.Id ? c with { IsEnabled = enabled } : c)
+                ]
+            };
+        });
 
     /// <summary>
     /// 删除分类。
     /// </summary>
     /// <remarks>
-    /// <b>分类下面还有菜就不让删</b>：菜品挂在分类上（外键），
+    /// <b>分类下面还有菜就不让删</b>：菜品挂在分类上，
     /// 也避免"顺手删掉分类、连带一屏菜消失"这种事。
     /// 要腾地方就先把菜移走或停用分类。
     /// </remarks>
-    public void DeleteCategory(long categoryId)
-    {
-        var category = RequireCategory(categoryId);
-
-        var dishes = _repos.Dishes.All().Count(d => d.CategoryId == categoryId);
-        if (dishes > 0)
+    public void DeleteCategory(long categoryId) =>
+        _catalog.Mutate(document =>
         {
-            throw new DomainStateException(
-                $"「{category.Name}」下面还有 {dishes} 道菜，不能删除；请先处理这些菜，或改成停用");
-        }
+            var category = FindCategory(document, categoryId);
 
-        _repos.Categories.Delete(categoryId);
-    }
+            var dishes = document.Dishes.Count(d => d.CategoryId == categoryId);
+            if (dishes > 0)
+            {
+                throw new DomainStateException(
+                    $"「{category.Name}」下面还有 {dishes} 道菜，不能删除；请先处理这些菜，或改成停用");
+            }
+
+            return document with
+            {
+                Categories = [.. document.Categories.Where(c => c.Id != categoryId)]
+            };
+        });
 
     /// <summary>上下移动分类顺序</summary>
-    public void MoveCategory(long categoryId, int delta)
-    {
-        var all = Categories(includeDisabled: true);
-        var index = all.ToList().FindIndex(c => c.Id == categoryId);
-        if (index < 0)
+    public void MoveCategory(long categoryId, int delta) =>
+        _catalog.Mutate(document =>
         {
-            throw new DomainNotFoundException("分类不存在");
-        }
+            var ordered = document.Categories
+                .OrderBy(c => c.SortNo)
+                .ThenBy(c => c.Id)
+                .ToList();
 
-        var target = index + delta;
-        if (target < 0 || target >= all.Count)
-        {
-            return;
-        }
+            var index = ordered.FindIndex(c => c.Id == categoryId);
+            if (index < 0)
+            {
+                throw new DomainNotFoundException("分类不存在");
+            }
 
-        // 交换排序号（写回两行，保证排序稳定）
-        var now = AppTime.ToDbText(DateTime.Now);
-        var current = all[index];
-        var other = all[target];
+            var target = index + delta;
+            if (target < 0 || target >= ordered.Count)
+            {
+                return document;
+            }
 
-        var (a, b) = (current.SortNo, other.SortNo);
-        current.SortNo = b;
-        other.SortNo = a;
+            // 交换排序号（写回两行，保证排序稳定）
+            var current = ordered[index];
+            var other = ordered[target];
 
-        current.UpdatedAt = now;
-        other.UpdatedAt = now;
+            var changed = new Dictionary<long, long>
+            {
+                [current.Id] = other.SortNo,
+                [other.Id] = current.SortNo
+            };
 
-        _repos.Categories.Update(current, current.Id);
-        _repos.Categories.Update(other, other.Id);
+            // 两个排序号相同时交换是无效的，改成按当前位置重排 1,2,3…
+            if (current.SortNo == other.SortNo)
+            {
+                for (var i = 0; i < ordered.Count; i++)
+                {
+                    changed[ordered[i].Id] = i + 1L;
+                }
+            }
 
-        // 两个排序号相同时交换是无效的，补一次重排
-        if (a == b)
-        {
-            Renumber();
-        }
-    }
+            return document with
+            {
+                Categories =
+                [
+                    .. document.Categories.Select(c => changed.TryGetValue(c.Id, out var sortNo)
+                        ? c with { SortNo = sortNo }
+                        : c)
+                ]
+            };
+        });
 
     // ─────────────────────────── 菜品 ───────────────────────────
 
     public IReadOnlyList<Dish> DishesIn(long categoryId, bool includeDisabled = false) =>
-        [.. _repos.Dishes.All()
+        [.. _catalog.Dishes
             .Where(d => d.CategoryId == categoryId && (includeDisabled || d.IsEnabled))
             .OrderBy(d => d.SortNo)
-            .ThenBy(d => d.Id)];
+            .ThenBy(d => d.Id)
+            .Select(ToEntity)];
 
     /// <summary>全部菜品（点菜页与统计用）</summary>
     public IReadOnlyList<Dish> AllDishes(bool includeDisabled = false) =>
-        [.. _repos.Dishes.All()
+        [.. _catalog.Dishes
             .Where(d => includeDisabled || d.IsEnabled)
             .OrderBy(d => d.CategoryId)
             .ThenBy(d => d.SortNo)
-            .ThenBy(d => d.Id)];
+            .ThenBy(d => d.Id)
+            .Select(ToEntity)];
 
     /// <summary>
     /// 新增菜品。
@@ -167,9 +211,8 @@ public sealed class MenuService
     /// <param name="code">助记码 / 条码，可空</param>
     /// <param name="kitchenPrinterId">指定出品口，可空（空=按分类绑定或默认厨房机）</param>
     /// <param name="remark">
-    /// 菜品备注，可空。<b>界面上已不再暴露</b>（用户要求"菜品的默认备注也不需要，
-    /// 备注改成点菜时手输"）。参数与数据库列都保留：一是老数据里可能有值，
-    /// 二是将来若要"默认备注"也还在这里。新录入的菜一律为 null。
+    /// 菜品备注。<b>界面已不再暴露，菜单文件也不存</b>（备注改成点菜时手输）。
+    /// 参数保留只为不改调用方。
     /// </param>
     public Dish AddDish(
         long categoryId,
@@ -181,29 +224,32 @@ public sealed class MenuService
         long? kitchenPrinterId = null,
         string? remark = null)
     {
-        _ = RequireCategory(categoryId);
         var trimmed = RequireName(name, "菜名");
         RequirePrice(priceCent);
         RequireUnit(unit);
-        RequireDishNameUnique(categoryId, trimmed, excludeDishId: null);
+        _ = remark;
 
-        var dish = new Dish
+        var row = new DishRow(
+            _catalog.NextDishId(),
+            categoryId,
+            trimmed,
+            Money.ToYuanText(priceCent),
+            unit.Trim(),
+            string.IsNullOrWhiteSpace(code) ? null : code.Trim(),
+            printKitchen,
+            kitchenPrinterId,
+            true,
+            NextSortNo(_catalog.Dishes.Where(d => d.CategoryId == categoryId).Select(d => d.SortNo)));
+
+        _catalog.Mutate(document =>
         {
-            CategoryId = categoryId,
-            Name = trimmed,
-            Code = string.IsNullOrWhiteSpace(code) ? null : code.Trim(),
-            PriceCent = priceCent,
-            Unit = unit.Trim(),
-            PrintKitchen = printKitchen,
-            KitchenPrinterId = kitchenPrinterId,
-            IsEnabled = true,
-            SortNo = NextSortNo(DishesIn(categoryId, includeDisabled: true).Select(d => d.SortNo)),
-            Remark = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim(),
-            CreatedAt = AppTime.ToDbText(DateTime.Now)
-        };
+            _ = FindCategory(document, categoryId);
+            RequireDishNameUnique(document, categoryId, trimmed, excludeDishId: null);
 
-        dish.Id = _repos.Dishes.Insert(dish);
-        return dish;
+            return document with { Dishes = [.. document.Dishes, row] };
+        });
+
+        return ToEntity(row);
     }
 
     /// <summary>修改菜品（id 不变，历史订单的引用继续有效）</summary>
@@ -217,99 +263,177 @@ public sealed class MenuService
         long? kitchenPrinterId = null,
         string? remark = null)
     {
-        var dish = RequireDish(dishId);
         var trimmed = RequireName(name, "菜名");
-
         RequirePrice(priceCent);
         RequireUnit(unit);
-        RequireDishNameUnique(dish.CategoryId, trimmed, excludeDishId: dishId);
+        _ = remark;
 
-        dish.Name = trimmed;
-        dish.PriceCent = priceCent;
-        dish.Unit = unit.Trim();
-        dish.PrintKitchen = printKitchen;
-        dish.Code = string.IsNullOrWhiteSpace(code) ? null : code.Trim();
-        dish.KitchenPrinterId = kitchenPrinterId;
-        dish.Remark = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim();
-        dish.UpdatedAt = AppTime.ToDbText(DateTime.Now);
+        _catalog.Mutate(document =>
+        {
+            var dish = FindDish(document, dishId);
 
-        _repos.Dishes.Update(dish, dishId);
+            RequireDishNameUnique(document, dish.CategoryId, trimmed, excludeDishId: dishId);
+
+            var updated = dish with
+            {
+                Name = trimmed,
+                PriceYuan = Money.ToYuanText(priceCent),
+                Unit = unit.Trim(),
+                PrintKitchen = printKitchen,
+                Code = string.IsNullOrWhiteSpace(code) ? null : code.Trim(),
+                KitchenPrinterId = kitchenPrinterId
+            };
+
+            return document with { Dishes = ReplaceDish(document.Dishes, updated) };
+        });
     }
 
-    public void SetDishEnabled(long dishId, bool enabled)
-    {
-        var dish = RequireDish(dishId);
-        dish.IsEnabled = enabled;
-        dish.UpdatedAt = AppTime.ToDbText(DateTime.Now);
-        _repos.Dishes.Update(dish, dishId);
-    }
+    public void SetDishEnabled(long dishId, bool enabled) =>
+        _catalog.Mutate(document =>
+        {
+            var dish = FindDish(document, dishId);
+
+            return document with { Dishes = ReplaceDish(document.Dishes, dish with { IsEnabled = enabled }) };
+        });
 
     /// <summary>把菜品移到另一个分类</summary>
-    public void MoveDishToCategory(long dishId, long categoryId)
-    {
-        var dish = RequireDish(dishId);
-        _ = RequireCategory(categoryId);
-
-        if (dish.CategoryId == categoryId)
+    public void MoveDishToCategory(long dishId, long categoryId) =>
+        _catalog.Mutate(document =>
         {
-            return;
-        }
+            var dish = FindDish(document, dishId);
+            _ = FindCategory(document, categoryId);
 
-        // 目标分类里已有同名菜 → 移过去会撞唯一索引，先拦下来给个人话
-        RequireDishNameUnique(categoryId, dish.Name, excludeDishId: dishId);
+            if (dish.CategoryId == categoryId)
+            {
+                return document;
+            }
 
-        dish.CategoryId = categoryId;
-        dish.SortNo = NextSortNo(DishesIn(categoryId, includeDisabled: true).Select(d => d.SortNo));
-        dish.UpdatedAt = AppTime.ToDbText(DateTime.Now);
-        _repos.Dishes.Update(dish, dishId);
-    }
+            // 目标分类里已有同名菜 —— 先拦下来给个人话
+            RequireDishNameUnique(document, categoryId, dish.Name, excludeDishId: dishId);
+
+            var moved = dish with
+            {
+                CategoryId = categoryId,
+                SortNo = NextSortNo(document.Dishes
+                    .Where(d => d.CategoryId == categoryId)
+                    .Select(d => d.SortNo))
+            };
+
+            return document with { Dishes = ReplaceDish(document.Dishes, moved) };
+        });
 
     /// <summary>
     /// 删除菜品。
     /// </summary>
     /// <remarks>
-    /// <b>卖过的菜不能删</b>：订单明细里有 <c>dish_id</c> 外键，
-    /// 删掉会让历史单据引用悬空（虽然明细里存了菜名快照，
+    /// <b>卖过的菜不能删</b>：订单明细里记着 <c>dish_id</c>，
+    /// 删掉会让历史单据的引用悬空（虽然明细里存了菜名快照，
     /// 但"这道菜卖过多少"这类统计就断了）。
     /// 卖过的菜请用停用 —— 点菜页看不到，历史数据完好。
     /// </remarks>
     public void DeleteDish(long dishId)
     {
-        var dish = RequireDish(dishId);
-
-        var used = _repos.OrderItems.All().Count(i => i.DishId == dishId);
+        var used = _repos.OrderItems.CountByDish(dishId);
         if (used > 0)
         {
+            var name = _catalog.Dishes.FirstOrDefault(d => d.Id == dishId)?.Name ?? $"#{dishId}";
+
             throw new DomainStateException(
-                $"「{dish.Name}」已经卖出过 {used} 次，不能删除；请改成停用（点菜页不再显示，历史单据不受影响）");
+                $"「{name}」已经卖出过 {used} 次，不能删除；请改成停用（点菜页不再显示，历史单据不受影响）");
         }
 
-        _repos.Dishes.Delete(dishId);
+        _catalog.Mutate(document =>
+        {
+            _ = FindDish(document, dishId);
+
+            return document with { Dishes = [.. document.Dishes.Where(d => d.Id != dishId)] };
+        });
     }
 
     /// <summary>上下移动菜品顺序</summary>
-    public void MoveDish(long dishId, int delta)
-    {
-        var dish = RequireDish(dishId);
-        var all = DishesIn(dish.CategoryId, includeDisabled: true);
-        var index = all.ToList().FindIndex(d => d.Id == dishId);
-        var target = index + delta;
-
-        if (index < 0 || target < 0 || target >= all.Count)
+    public void MoveDish(long dishId, int delta) =>
+        _catalog.Mutate(document =>
         {
-            return;
+            var dish = FindDish(document, dishId);
+
+            var ordered = document.Dishes
+                .Where(d => d.CategoryId == dish.CategoryId)
+                .OrderBy(d => d.SortNo)
+                .ThenBy(d => d.Id)
+                .ToList();
+
+            var index = ordered.FindIndex(d => d.Id == dishId);
+            if (index < 0)
+            {
+                throw new DomainNotFoundException("菜品不存在");
+            }
+
+            var target = index + delta;
+            if (target < 0 || target >= ordered.Count)
+            {
+                return document;
+            }
+
+            var other = ordered[target];
+
+            var changed = new Dictionary<long, long>
+            {
+                [dish.Id] = other.SortNo,
+                [other.Id] = dish.SortNo
+            };
+
+            if (dish.SortNo == other.SortNo)
+            {
+                for (var i = 0; i < ordered.Count; i++)
+                {
+                    changed[ordered[i].Id] = i + 1L;
+                }
+            }
+
+            return document with
+            {
+                Dishes =
+                [
+                    .. document.Dishes.Select(d => changed.TryGetValue(d.Id, out var sortNo)
+                        ? d with { SortNo = sortNo }
+                        : d)
+                ]
+            };
+        });
+
+    /// <summary>
+    /// 某台打印机被删掉之后，把菜单里指向它的出品口清空。
+    /// </summary>
+    /// <returns>受影响的菜品数</returns>
+    /// <remarks>
+    /// 不清的话菜单文件里会留下一个指向不存在打印机的 id：
+    /// 那几道菜以后要么打不出来，要么被兜底到默认厨房机而不自知。
+    /// </remarks>
+    public int ClearKitchenPrinter(long printerId)
+    {
+        var affected = _catalog.Dishes.Count(d => d.KitchenPrinterId == printerId);
+
+        if (affected == 0)
+        {
+            return 0;
         }
 
-        var other = all[target];
-        (dish.SortNo, other.SortNo) = (other.SortNo, dish.SortNo);
+        _catalog.Mutate(document => document with
+        {
+            Dishes =
+            [
+                .. document.Dishes.Select(d => d.KitchenPrinterId == printerId
+                    ? d with { KitchenPrinterId = null }
+                    : d)
+            ]
+        });
 
-        var now = AppTime.ToDbText(DateTime.Now);
-        dish.UpdatedAt = now;
-        other.UpdatedAt = now;
-
-        _repos.Dishes.Update(dish, dish.Id);
-        _repos.Dishes.Update(other, other.Id);
+        return affected;
     }
+
+    /// <summary>分类是否存在（别的模块要校验分类 id 时用）</summary>
+    public bool CategoryExists(long categoryId) =>
+        _catalog.Categories.Any(c => c.Id == categoryId);
 
     // ─────────────────────────── 校验 ───────────────────────────
 
@@ -348,16 +472,33 @@ public sealed class MenuService
         }
     }
 
+    /// <summary>分类名全局唯一（分类是页签，重名分不清是哪一类）</summary>
+    private static void RequireCategoryNameUnique(MenuDocument document, string name, long? excludeId)
+    {
+        var clash = document.Categories.Any(c =>
+            (excludeId is null || c.Id != excludeId)
+            && string.Equals(c.Name, name, StringComparison.Ordinal));
+
+        if (clash)
+        {
+            throw new DomainValidationException($"已经有叫「{name}」的分类了");
+        }
+    }
+
     /// <summary>
     /// 同一分类里不许有同名菜。
     /// </summary>
     /// <remarks>
-    /// 库里也有唯一索引（<c>ux_dish_name_category</c>）兜底，
-    /// 但那里报出来的是英文的 SQLite 约束错误，界面上没法看，所以这里先拦一道。
+    /// 菜单文件解析也会拦这一条（它是最后一道闸）；这里先拦是因为
+    /// 服务层的报错更贴界面语境，而且能在写盘之前就把话说清楚。
     /// </remarks>
-    private void RequireDishNameUnique(long categoryId, string name, long? excludeDishId)
+    private static void RequireDishNameUnique(
+        MenuDocument document,
+        long categoryId,
+        string name,
+        long? excludeDishId)
     {
-        var clash = _repos.Dishes.All().Any(d =>
+        var clash = document.Dishes.Any(d =>
             d.CategoryId == categoryId
             && (excludeDishId is null || d.Id != excludeDishId)
             && string.Equals(d.Name, name, StringComparison.Ordinal));
@@ -368,11 +509,16 @@ public sealed class MenuService
         }
     }
 
-    private Category RequireCategory(long categoryId) =>
-        _repos.Categories.GetByKey(categoryId) ?? throw new DomainNotFoundException("分类不存在");
+    private static CategoryRow FindCategory(MenuDocument document, long categoryId) =>
+        document.Categories.FirstOrDefault(c => c.Id == categoryId)
+        ?? throw new DomainNotFoundException("分类不存在");
 
-    private Dish RequireDish(long dishId) =>
-        _repos.Dishes.GetByKey(dishId) ?? throw new DomainNotFoundException("菜品不存在");
+    private static DishRow FindDish(MenuDocument document, long dishId) =>
+        document.Dishes.FirstOrDefault(d => d.Id == dishId)
+        ?? throw new DomainNotFoundException("菜品不存在");
+
+    private static IReadOnlyList<DishRow> ReplaceDish(IReadOnlyList<DishRow> dishes, DishRow updated) =>
+        [.. dishes.Select(d => d.Id == updated.Id ? updated : d)];
 
     internal static long NextSortNo(IEnumerable<long> existing)
     {
@@ -380,27 +526,42 @@ public sealed class MenuService
         return max + 1;
     }
 
-    /// <summary>把排序号重排成 1,2,3…（顺序号重复过之后用来恢复）</summary>
-    private void Renumber()
+    // ─────────────────────── 文件行 → 领域实体 ───────────────────────
+
+    /// <remarks>
+    /// 菜单实体如今只是"给界面和订单用的形状"，不再对应数据库行：
+    /// 文件里没有创建/更新时间，所以 <c>CreatedAt</c> 留空、
+    /// <c>UpdatedAt</c> 与 <c>Remark</c> 恒为 null（界面上本来也不再展示）。
+    /// </remarks>
+    private static Category ToEntity(CategoryRow row) => new()
     {
-        var now = AppTime.ToDbText(DateTime.Now);
-        var ordered = Categories(includeDisabled: true);
+        Id = row.Id,
+        Name = row.Name,
+        SortNo = row.SortNo,
+        IsEnabled = row.IsEnabled,
+        CreatedAt = string.Empty
+    };
 
-        for (var i = 0; i < ordered.Count; i++)
-        {
-            var category = ordered[i];
-            var sortNo = i + 1L;
+    private static Dish ToEntity(DishRow row) => new()
+    {
+        Id = row.Id,
+        CategoryId = row.CategoryId,
+        Name = row.Name,
+        Code = row.Code,
+        PriceCent = Cents(row.PriceYuan),
+        Unit = row.Unit,
+        PrintKitchen = row.PrintKitchen,
+        KitchenPrinterId = row.KitchenPrinterId,
+        IsEnabled = row.IsEnabled,
+        SortNo = row.SortNo,
+        CreatedAt = string.Empty
+    };
 
-            if (category.SortNo == sortNo)
-            {
-                continue;
-            }
-
-            category.SortNo = sortNo;
-            category.UpdatedAt = now;
-            _repos.Categories.Update(category, category.Id);
-        }
-    }
+    /// <summary>把文件里的"元"文本读成分（文件解析时已校验过，这里只是翻译）</summary>
+    private static long Cents(string priceYuan) =>
+        Money.TryParseYuan(priceYuan, out var cents)
+            ? cents
+            : throw new DomainValidationException($"价格「{priceYuan}」看不懂（应形如 28.00）");
 
     /// <summary>
     /// 把"元"文本转成分。界面输入用。
@@ -419,7 +580,7 @@ public sealed class MenuService
             return false;
         }
 
-        if (!decimal.TryParse(trimmed, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var yuan))
+        if (!decimal.TryParse(trimmed, System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var yuan))
         {
             return false;
         }

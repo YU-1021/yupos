@@ -28,17 +28,9 @@ public class MenuServiceTests : IDisposable
         // TempDatabase 预置了一份示例菜单（热菜 / 小炒肉 / 米饭）。
         // 这里是"菜单维护"的用例，从空菜单开始才说得清 ——
         // 否则每个用例都得绕开预置数据，断言也会被它带偏。
-        foreach (var dish in _db.Repositories.Dishes.All())
-        {
-            _db.Repositories.Dishes.Delete(dish.Id);
-        }
+        _db.ResetMenu();
 
-        foreach (var category in _db.Repositories.Categories.All())
-        {
-            _db.Repositories.Categories.Delete(category.Id);
-        }
-
-        _menu = new MenuService(_db.Repositories);
+        _menu = _db.CreateMenuService();
     }
 
     public void Dispose()
@@ -201,7 +193,7 @@ public class MenuServiceTests : IDisposable
 
         _menu.UpdateDish(dish.Id, "小炒肉（大份）", 3600, "份", true);
 
-        var after = _db.Repositories.Dishes.GetByKey(dish.Id)!;
+        var after = _menu.AllDishes(includeDisabled: true).Single(d => d.Id == dish.Id);
         Assert.Equal(3600, after.PriceCent);
         Assert.Equal("小炒肉（大份）", after.Name);
     }
@@ -248,7 +240,7 @@ public class MenuServiceTests : IDisposable
         // 卖一次
         var cart = new DraftCart();
         cart.SetTable("6");
-        cart.AddDish(_db.Repositories.Dishes.GetByKey(dish.Id)!, qty: 1, categoryName: "热菜");
+        cart.AddDish(_menu.AllDishes(includeDisabled: true).Single(d => d.Id == dish.Id), qty: 1, categoryName: "热菜");
         _db.Orders.CreateOrder(cart, _db.OperatorId);
 
         var ex = Assert.Throws<DomainStateException>(() => _menu.DeleteDish(dish.Id));

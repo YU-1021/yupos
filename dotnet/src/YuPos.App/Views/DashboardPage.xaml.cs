@@ -52,11 +52,14 @@ public partial class DashboardPage : UserControl
         OperatorText.Text = _services.Session.IsSignedIn ? _services.Session.DisplayName : "未登录";
         DatabaseText.Text = AppServices.DatabaseFile;
         OutputText.Text = _services.OutputDir;
+        MenuFileText.Text = _services.Menu.Path;
 
         var repos = _services.Repositories;
         var tables = repos.DiningTables.All().Count;
-        var dishes = repos.Dishes.All().Count;
-        var categories = repos.Categories.All().Count;
+
+        // 菜单在 menu.json，不在库里 —— 数错来源会让店主以为菜单丢了
+        var dishes = _services.MenuAdmin.AllDishes(includeDisabled: true).Count;
+        var categories = _services.MenuAdmin.Categories(includeDisabled: true).Count;
         var orders = repos.Orders.All().Count;
 
         TableCountText.Text = $"{tables} 张";

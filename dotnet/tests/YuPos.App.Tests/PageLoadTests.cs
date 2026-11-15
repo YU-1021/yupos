@@ -117,7 +117,9 @@ public class PageLoadTests : IDisposable
         }
 
         SqliteConnection.ClearAllPools();
-        return AppServices.Create(_dbFile);
+        // 配置目录也隔离到临时目录：菜单是文件（menu.json），
+        // 不给目录就会写到测试程序的输出目录里，并行跑时互相踩
+        return AppServices.Create(_dbFile, configDirectory: _dir);
     }
 
     /// <summary>

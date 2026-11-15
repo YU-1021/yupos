@@ -311,30 +311,25 @@ public class LayoutHealthTests : IDisposable
     /// <summary>放点数据，让列表真的有项可渲染（空列表什么都暴露不出来）</summary>
     private static void SeedRenderableData(YuPos.App.Services.AppServices services)
     {
-        var repos = services.Repositories;
+        var menu = services.MenuAdmin;
 
-        var categoryId = repos.Categories.Insert(new YuPos.Domain.Entities.Category
+        // 菜单在 menu.json：AppServices 启动时已把库里的示例菜单导出去，
+        // 所以这里改的是文件（改库不会进界面）
+        if (menu.Categories(includeDisabled: true).Count == 0)
         {
-            Name = "酒水饮料",
-            SortNo = 2,
-            IsEnabled = true,
-            CreatedAt = "2026-10-31 12:00:00"
-        });
+            var created = menu.AddCategory("热菜");
+            menu.AddDish(created.Id, "小炒肉", 2800);
+        }
 
-        repos.Dishes.Insert(new YuPos.Domain.Entities.Dish
+        if (!menu.Categories(includeDisabled: true).Any(c => c.Name == "酒水饮料"))
         {
-            CategoryId = categoryId,
-            Name = "冰镇啤酒",
-            PriceCent = 800,
-            IsEnabled = true,
-            PrintKitchen = false,
-            CreatedAt = "2026-10-31 12:00:00"
-        });
+            menu.AddCategory("酒水饮料");
+        }
 
         // 造一张挂单，让收银页的挂单列表与明细都有内容
         var cart = new YuPos.Domain.Orders.DraftCart();
         cart.SetTable("6");
-        var dish = repos.Dishes.All().First();
+        var dish = menu.AllDishes()[0];
         cart.AddDish(dish, categoryName: "热菜");
         services.Orders.CreateOrder(cart, services.Repositories.Operators.All()[0].Id);
     }

@@ -6,6 +6,35 @@
 
 ---
 
+## 零、v2 迁移（2026-11-15）：`order_item` 解绑 `dish` 外键
+
+**起因**：菜单搬到程序目录的 `menu.json`（用户定稿：数据库只放订单）。
+店主在文件里手写一道新菜之后，那行的 id 在 `dish` 表里并不存在 ——
+带着 v1 的外键，这道菜**一点就报** `FOREIGN KEY constraint failed`，
+可菜单文件本身是合法的。
+
+**做了什么**：`order_item.dish_id` 从"外键引用"降级为"历史引用"。
+值仍然保留（"这道菜卖过多少"照样能查），但不再参与完整性约束。
+
+| 项目 | 变化 |
+|---|---|
+| `order_item.dish_id` | 去掉 `REFERENCES dish(id)`，列与数据都保留 |
+| 重建索引 | `ix_item_order` / `ix_item_change_type` / `ix_item_ref` 照旧 |
+| 其它外键 | 全部不动（`order_id`、`ref_item_id`、`changed_by`） |
+
+**怎么做的**：SQLite 删不掉已存在的外键，只能重建表（建新表 → 拷数据 → 删旧表 → 改名 → 重建索引）。
+迁移开头是 `PRAGMA defer_foreign_keys = ON` —— 迁移在事务里跑，
+而 `PRAGMA foreign_keys` 在事务内不生效，只有 `defer_foreign_keys` 能在这个时机把校验推到 COMMIT。
+
+**守门用例**：`OrderItemDishFkMigrationTests`（在 v1 上插一条指向不存在菜品的明细必须失败，
+升级后同样一条必须成功，且 `PRAGMA foreign_key_check` 为空）、
+`MenuExternalizationTests.只在菜单文件里的菜也能下单`。
+
+> `dish` / `category` / `category_printer` 三张表这一版**仍然在**，但菜单已经不再写入它们。
+> 删表与"操作员/打印机外置"一起处理（后续阶段）。
+
+---
+
 ## 一、2026-11-01 的结构重整（重要）
 
 ### 做了什么
@@ -14,7 +43,7 @@
 
 | 项目 | 重整前 | 重整后 |
 |---|---|---|
-| 迁移数量 | 6 个（v1~v6） | **2 个**（v1 基线 + v2 放宽 print_ticket.status） |
+| 迁移数量 | 6 个（v1~v6） | **2 个**（v1 基线 + v2 解绑 dish 外键） |
 | 累计方式 | 逐次 `ALTER TABLE` 加列 | 列直接写在 `CREATE TABLE` 里 |
 | 外键 | `print_ticket` / `print_log` / `pay_log` 没有外键 | 补齐 |
 | 索引 | 缺 `order_item.ref_item_id` | 补齐（共 23 个） |
@@ -107,7 +136,7 @@ $env:UPDATE_SCHEMA_BASELINE = "1"; dotnet test; Remove-Item Env:\UPDATE_SCHEMA_B
 | `pay_transaction.method` | CASH / WX_MICROPAY |
 | `print_ticket.ticket_type` | NORMAL / ADD / VOID |
 | `print_ticket.print_mode` | AUTO / MANUAL / REPRINT |
-| `print_ticket.status` | PENDING / SUCCESS / FAIL / **VOIDED**（v2 新增，人工标记"不再打"） |
+| `print_ticket.status` | PENDING / SUCCESS / FAIL（打印队列已改内存，`VOIDED` 不再需要） |
 | `print_log.job_type` | receipt / kitchen / slip |
 | `print_log.status` | SUCCESS / FAIL |
 | `operator.role` | cashier / manager |

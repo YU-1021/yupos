@@ -1,7 +1,9 @@
 using System.IO;
 using Microsoft.Data.Sqlite;
+using YuPos.Application.Menu;
 using YuPos.Application.Orders;
 using YuPos.Application.Printing;
+using YuPos.Data.Files;
 using YuPos.Data.Repositories;
 using YuPos.Data.Settings;
 using YuPos.Data.Sqlite;
@@ -34,11 +36,21 @@ public sealed class AppServices : IDisposable
     private readonly List<string> _bootWarnings = [];
     private bool _disposed;
 
-    private AppServices(AppSettings settings, SqliteConnection connection)
+    private AppServices(AppSettings settings, SqliteConnection connection, string configDirectory)
     {
         Settings = settings;
         Connection = connection;
         Repositories = new Repositories(connection);
+        ConfigDirectory = configDirectory;
+
+        // 菜单的唯一真相在 menu.json：文件不在就先从库里导出一次（把存量接过来），
+        // 之后文件说了算。解析失败会回退最近一份备份并记一条启动告警。
+        Menu = MenuCatalog.Load(
+            configDirectory,
+            exporter: () => MenuFile.FromDatabase(Repositories),
+            warn: warning => _bootWarnings.Add(warning));
+
+        MenuAdmin = new MenuService(Menu, Repositories);
 
         OutputDir = OutputPaths.Resolve(settings.App.OutputDir);
         Printer = new PrintDispatcher(
@@ -53,6 +65,15 @@ public sealed class AppServices : IDisposable
 
     /// <summary>应用设置（与旧版共用 app.config.json）</summary>
     public AppSettings Settings { get; }
+
+    /// <summary>配置文件目录（menu.json / app-config.json 就在这里）</summary>
+    public string ConfigDirectory { get; }
+
+    /// <summary>菜单的进程内真相（从 menu.json 载入）</summary>
+    public MenuCatalog Menu { get; }
+
+    /// <summary>菜单维护（读写 menu.json 并即时落盘）</summary>
+    public MenuService MenuAdmin { get; }
 
     /// <summary>数据库连接（WAL、外键开、busy_timeout=5000）</summary>
     public SqliteConnection Connection { get; }
@@ -113,8 +134,12 @@ public sealed class AppServices : IDisposable
     /// </summary>
     /// <param name="dbFile">数据库文件；为空则用默认路径（测试可传临时文件）</param>
     /// <param name="log">启动日志回调</param>
+    /// <param name="configDirectory">配置文件目录；为空则用默认解析（程序目录优先，不可写回退 %APPDATA%）</param>
     /// <exception cref="InvalidOperationException">数据库打不开或迁移失败</exception>
-    public static AppServices Create(string? dbFile = null, Action<string>? log = null)
+    public static AppServices Create(
+        string? dbFile = null,
+        Action<string>? log = null,
+        string? configDirectory = null)
     {
         // 热敏打印机的中文编码要先注册；晚了会抛 NotSupportedException
         Gb18030.EnsureRegistered();
@@ -147,7 +172,11 @@ public sealed class AppServices : IDisposable
             // 所以迁移完立刻补齐缺失的初始数据（只补缺的，不覆盖已有的）
             DatabaseSeeder.Seed(connection, log: log);
 
-            var services = new AppServices(settings, connection);
+            var services = new AppServices(
+                settings,
+                connection,
+                string.IsNullOrWhiteSpace(configDirectory) ? ConfigFiles.Directory() : configDirectory);
+
             services._bootWarnings.AddRange(warnings);
             return services;
         }

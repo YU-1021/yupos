@@ -21,9 +21,13 @@ namespace YuPos.Application.Printing;
 public sealed class PrinterSettingsService
 {
     private readonly Repositories _repos;
+    private readonly Menu.MenuService _menu;
 
-    public PrinterSettingsService(Repositories repositories) =>
+    public PrinterSettingsService(Repositories repositories, Menu.MenuService menu)
+    {
         _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
+        _menu = menu ?? throw new ArgumentNullException(nameof(menu));
+    }
 
     // ─────────────────────────── 查询 ───────────────────────────
 
@@ -179,7 +183,8 @@ public sealed class PrinterSettingsService
         }
 
         // 菜品上"指定出品口"的清空（没有历史价值，清掉不亏）
-        Execute("UPDATE dish SET kitchen_printer_id = NULL WHERE kitchen_printer_id = $id;", printerId);
+        // 菜单在 menu.json 里，所以这里走菜单服务改文件，不再写 dish 表
+        _ = _menu.ClearKitchenPrinter(printerId);
 
         // 精确解绑（通用仓储的 Delete 只按 category_id 删，会把该分类的所有绑定一起删掉）
         _repos.CategoryPrinters.UnbindPrintersAll(printerId);
@@ -209,14 +214,6 @@ public sealed class PrinterSettingsService
             System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private void Execute(string sql, long printerId)
-    {
-        using var command = _repos.Connection.CreateCommand();
-        command.CommandText = sql;
-        command.Parameters.AddWithValue("$id", printerId);
-        command.ExecuteNonQuery();
-    }
-
     // ─────────────────────────── 分类绑定 ───────────────────────────
 
     /// <summary>某分类绑定的出品口</summary>
@@ -230,7 +227,11 @@ public sealed class PrinterSettingsService
     /// <summary>绑定 / 解除绑定（分类 → 出品口）。一个分类可以绑多台，实现一菜多打。</summary>
     public void Bind(long categoryId, long printerId, bool bound)
     {
-        _ = _repos.Categories.GetByKey(categoryId) ?? throw new DomainNotFoundException("分类不存在");
+        if (!_menu.CategoryExists(categoryId))
+        {
+            throw new DomainNotFoundException("分类不存在");
+        }
+
         var printer = Require(printerId);
 
         if (string.Equals(printer.Usage, PrinterUsage.Receipt, StringComparison.Ordinal))

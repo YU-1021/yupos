@@ -1,3 +1,4 @@
+using YuPos.Application.Menu;
 using YuPos.Application.Printing;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
@@ -29,7 +30,8 @@ public class PrinterSettingsServiceTests : IDisposable
             _db.Repositories.Printers.Delete(printer.Id);
         }
 
-        _service = new PrinterSettingsService(_db.Repositories);
+        _menu = _db.CreateMenuService();
+        _service = new PrinterSettingsService(_db.Repositories, _menu);
     }
 
     public void Dispose()
@@ -38,6 +40,7 @@ public class PrinterSettingsServiceTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    private readonly MenuService _menu;
     private readonly PrinterSettingsService _service;
 
     // ─────────────────────────── 登记 ───────────────────────────
@@ -261,19 +264,19 @@ public class PrinterSettingsServiceTests : IDisposable
     /// <summary>菜品上"指定出品口"指向它时，删除会把该字段置空而不是被外键挡住。</summary>
     /// <remarks>
     /// 指定出品口只是出单路由，没有历史价值；留着反而会让菜品指向不存在的机器。
+    /// 菜单在 menu.json，所以这里验的是菜单服务改完文件之后读回来是空的。
     /// </remarks>
     [Fact]
     public void 删除打印机时把菜品上的指定出品口置空()
     {
         var kitchen = _service.Add("厨房机", PrinterUsage.Kitchen, 48);
-        var dish = _db.Dish("小炒肉");
+        var dish = _db.Menu.Dishes.First(d => d.Name == "小炒肉");
 
-        dish.KitchenPrinterId = kitchen.Id;
-        _db.Repositories.Dishes.Update(dish, dish.Id);
+        _menu.UpdateDish(dish.Id, dish.Name, 2800, dish.Unit, dish.PrintKitchen, kitchenPrinterId: kitchen.Id);
 
         _service.Delete(kitchen.Id);
 
-        Assert.Null(_db.Repositories.Dishes.GetByKey(dish.Id)!.KitchenPrinterId);
+        Assert.Null(_db.Menu.Dishes.First(d => d.Id == dish.Id).KitchenPrinterId);
     }
 
     // ─────────────────────────── 测试页 ───────────────────────────
@@ -326,17 +329,12 @@ public class PrinterSettingsServiceTests : IDisposable
 
     // ─────────────────────────── 辅助 ───────────────────────────
 
+    /// <summary>取某个分类的 id（菜单在 menu.json，所以从菜单服务取，必要时新建）</summary>
     private long Category(string name)
     {
-        var existing = _db.Repositories.Categories.All()
+        var existing = _menu.Categories(includeDisabled: true)
             .FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal));
 
-        return existing?.Id ?? _db.Repositories.Categories.Insert(new Category
-        {
-            Name = name,
-            SortNo = 1,
-            IsEnabled = true,
-            CreatedAt = "2026-11-01 12:00:00"
-        });
+        return existing?.Id ?? _menu.AddCategory(name).Id;
     }
 }

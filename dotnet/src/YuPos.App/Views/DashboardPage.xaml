@@ -32,6 +32,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <TextBlock Grid.Row="0" Grid.Column="0" Margin="0,2" Text="运行模式" />
@@ -70,6 +71,17 @@
                         <TextBox
                             x:Name="OutputText"
                             Grid.Row="4"
+                            Grid.Column="1"
+                            Margin="0,2"
+                            IsReadOnly="True"
+                            BorderThickness="0"
+                            Background="Transparent" />
+
+                        <!--  菜单在文件里（menu.json），店主改价直接改它  -->
+                        <TextBlock Grid.Row="5" Grid.Column="0" Margin="0,2" Text="菜单文件" />
+                        <TextBox
+                            x:Name="MenuFileText"
+                            Grid.Row="5"
                             Grid.Column="1"
                             Margin="0,2"
                             IsReadOnly="True"

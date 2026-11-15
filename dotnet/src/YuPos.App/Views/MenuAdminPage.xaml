@@ -222,10 +222,27 @@
             Padding="8"
             BorderBrush="{StaticResource Line}"
             BorderThickness="0,1,0,0">
-            <TextBlock
-                Foreground="{StaticResource Muted}"
-                Text="卖过的菜不能删除（历史单据要用），请用「停用」；停用后点菜页不再显示。"
-                TextWrapping="Wrap" />
+            <DockPanel LastChildFill="True">
+                <Button
+                    DockPanel.Dock="Right"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center"
+                    Click="OnReloadFromFile"
+                    Content="重新读取文件"
+                    ToolTip="在记事本里改完 menu.json 保存后点这里 —— 不用重启程序" />
+
+                <StackPanel>
+                    <TextBlock
+                        Foreground="{StaticResource Muted}"
+                        Text="卖过的菜不能删除（历史单据要用），请用「停用」；停用后点菜页不再显示。"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="MenuFileText"
+                        Margin="0,4,0,0"
+                        Foreground="{StaticResource Muted}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </DockPanel>
         </Border>
     </Grid>
 </UserControl>

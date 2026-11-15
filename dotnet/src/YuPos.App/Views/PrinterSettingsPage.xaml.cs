@@ -31,7 +31,7 @@ public partial class PrinterSettingsPage : UserControl
     public PrinterSettingsPage(AppServices services)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
-        _printers = new PrinterSettingsService(services.Repositories);
+        _printers = new PrinterSettingsService(services.Repositories, services.MenuAdmin);
 
         InitializeComponent();
 

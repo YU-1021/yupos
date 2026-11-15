@@ -22,7 +22,6 @@ namespace YuPos.App.Views;
 /// </summary>
 public partial class MenuAdminPage : UserControl
 {
-    private readonly YuPos.Data.Repositories.Repositories _repos;
     private readonly MenuService _menu;
     private readonly ObservableCollection<CategoryRow> _categories = [];
     private readonly ObservableCollection<DishRow> _dishes = [];
@@ -35,8 +34,7 @@ public partial class MenuAdminPage : UserControl
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        _repos = services.Repositories;
-        _menu = new MenuService(services.Repositories);
+        _menu = services.MenuAdmin;
 
         InitializeComponent();
 
@@ -67,6 +65,9 @@ public partial class MenuAdminPage : UserControl
     private void Reload()
     {
         var keep = _currentCategoryId;
+
+        // 菜单的真相在文件里：把路径摊在界面上，店主才知道该改哪个文件
+        MenuFileText.Text = $"菜单文件：{_menu.FilePath}　（用记事本改完保存，点右边「重新读取文件」即可生效，不用重启）";
 
         _categories.Clear();
         foreach (var category in _menu.Categories(includeDisabled: true))
@@ -144,9 +145,21 @@ public partial class MenuAdminPage : UserControl
 
     // ─────────────────────── 分类操作 ───────────────────────
 
+    /// <summary>重新读一遍 menu.json（有人在记事本里改完保存了，不用重启程序）</summary>
+    private void OnReloadFromFile(object sender, RoutedEventArgs e) =>
+        Run(() =>
+        {
+            _menu.Reload();
+
+            // 文件里可能整个分类都没了，选中的那个已经不存在 —— 回到第一个
+            _currentCategoryId = null;
+            Reload();
+
+            ShowMessage("已重新读取菜单文件", isError: false);
+        });
+
     private void OnAddCategory(object sender, RoutedEventArgs e)
-    {
-        var name = Ask("新增分类", "分类名：", string.Empty);
+    {        var name = Ask("新增分类", "分类名：", string.Empty);
         if (name is null)
         {
             return;

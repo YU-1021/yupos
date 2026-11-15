@@ -1,5 +1,7 @@
 using Microsoft.Data.Sqlite;
+using YuPos.Application.Menu;
 using YuPos.Application.Orders;
+using YuPos.Data.Files;
 using YuPos.Data.Repositories;
 using YuPos.Data.Sqlite;
 using YuPos.Domain;
@@ -32,9 +34,24 @@ public sealed class TempDatabase : IDisposable
         Repositories = new Repositories(Connection);
 
         Seed();
+
+        // 配置目录也按实例隔离：菜单是文件，进程级静态目录会让并行跑测试时互相串味
+        ConfigDirectory = Path.Combine(_directory, "config");
+        Directory.CreateDirectory(ConfigDirectory);
+
+        Menu = MenuCatalog.Load(
+            ConfigDirectory,
+            exporter: () => MenuFile.FromDatabase(Repositories),
+            now: () => Now);
     }
 
     public string File { get; }
+
+    /// <summary>本报例自己的配置目录（menu.json 在这里）</summary>
+    public string ConfigDirectory { get; }
+
+    /// <summary>菜单的进程内真相（由本库预置的菜品导出而成）</summary>
+    public MenuCatalog Menu { get; }
 
     public SqliteConnection Connection { get; }
 
@@ -53,6 +70,12 @@ public sealed class TempDatabase : IDisposable
         Orders = new OrderService(Repositories, () => Now);
         return Orders;
     }
+
+    /// <summary>创建菜单服务（读写本实例的 menu.json）</summary>
+    public MenuService CreateMenuService() => new(Menu, Repositories);
+
+    /// <summary>把菜单清空（菜单维护用例要从空菜单开始才说得清）</summary>
+    public void ResetMenu() => Menu.Replace(MenuDocument.Empty);
 
     private void Seed()
     {

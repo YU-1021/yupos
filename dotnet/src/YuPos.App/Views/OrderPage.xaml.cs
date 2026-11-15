@@ -151,10 +151,7 @@ public partial class OrderPage : UserControl
     {
         _categories.Clear();
 
-        var categories = _services.Repositories.Categories.All()
-            .Where(c => c.IsEnabled)
-            .OrderBy(c => c.SortNo)
-            .ThenBy(c => c.Id)
+        var categories = _services.MenuAdmin.Categories()
             .ToArray();
 
         foreach (var category in categories)
@@ -174,10 +171,7 @@ public partial class OrderPage : UserControl
     {
         _dishes.Clear();
 
-        var dishes = _services.Repositories.Dishes.All()
-            .Where(d => d.CategoryId == categoryId && d.IsEnabled)
-            .OrderBy(d => d.SortNo)
-            .ThenBy(d => d.Id)
+        var dishes = _services.MenuAdmin.DishesIn(categoryId)
             .ToArray();
 
         foreach (var dish in dishes)

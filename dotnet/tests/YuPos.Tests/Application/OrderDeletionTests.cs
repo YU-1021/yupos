@@ -146,8 +146,8 @@ public class OrderDeletionTests : IDisposable
         _db.Orders.Cancel(cancelled.Id, "测试作废", _db.OperatorId);
 
         var tablesBefore = _db.Repositories.DiningTables.All().Count;
-        var dishesBefore = _db.Repositories.Dishes.All().Count;
-        var categoriesBefore = _db.Repositories.Categories.All().Count;
+        var dishesBefore = _db.Menu.Dishes.Count;
+        var categoriesBefore = _db.Menu.Categories.Count;
         var operatorsBefore = _db.Repositories.Operators.All().Count;
 
         var deleted = _db.Orders.DeleteAllOrders();
@@ -157,10 +157,10 @@ public class OrderDeletionTests : IDisposable
         Assert.Empty(_db.Repositories.OrderItems.All());
         Assert.Empty(_db.Repositories.PayTransactions.All());
 
-        // 关键：菜单、桌台、操作员一个都不能少
+        // 关键：菜单（menu.json）、桌台、操作员一个都不能少
         Assert.Equal(tablesBefore, _db.Repositories.DiningTables.All().Count);
-        Assert.Equal(dishesBefore, _db.Repositories.Dishes.All().Count);
-        Assert.Equal(categoriesBefore, _db.Repositories.Categories.All().Count);
+        Assert.Equal(dishesBefore, _db.Menu.Dishes.Count);
+        Assert.Equal(categoriesBefore, _db.Menu.Categories.Count);
         Assert.Equal(operatorsBefore, _db.Repositories.Operators.All().Count);
     }
 
