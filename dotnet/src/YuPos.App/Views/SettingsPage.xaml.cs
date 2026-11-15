@@ -147,6 +147,20 @@ public partial class SettingsPage : UserControl
 
         try
         {
+            // 文件大小先挡一道：一个几百 MB 的假文件会在界面线程上解析很久，
+            // 看起来就像程序卡死了
+            var info = new System.IO.FileInfo(dialog.FileName);
+
+            if (info.Length > MaxImportBytes)
+            {
+                MessageBox.Show(
+                    $"这个文件有 {info.Length / 1024 / 1024} MB，不像配置文件（上限 {MaxImportBytes / 1024 / 1024} MB）",
+                    "导入配置",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
             _settings.Import(System.IO.File.ReadAllText(dialog.FileName));
 
             LoadSettings();
@@ -156,7 +170,19 @@ public partial class SettingsPage : UserControl
         {
             MessageBox.Show(ex.Message, "导入配置", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            // 文件被别的程序占用 / 没有读权限：说清楚，别让它穿到全局兜底去整页重建
+            MessageBox.Show(
+                $"读不了这个文件：{ex.Message}（被别的程序占用？先关掉 Excel/记事本再试）",
+                "导入配置",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
+
+    /// <summary>配置文件导入的大小上限（正常 app-config.json 只有几 KB）</summary>
+    private const long MaxImportBytes = 8L * 1024 * 1024;
 
     private void OnSaveSettings(object sender, RoutedEventArgs e)
     {
@@ -195,8 +221,14 @@ public partial class SettingsPage : UserControl
 
             _settings.SaveSettings(_config);
 
+            // 顶栏的模式文字/店名、自检面板的路径都要跟着变 ——
+            // 否则"把模拟改成生产"之后顶栏还挂着"模拟模式"，人会以为没生效
+            _services.NotifySettingsChanged();
+
             UpdateModeWarning();
-            ShowSettingsMessage($"已保存。模式：{(_config.App.Mode == AppMode.Prod ? "生产" : "模拟")}（重启程序后完全生效）", isError: false);
+            ShowSettingsMessage(
+                $"已保存。模式：{(_config.App.Mode == AppMode.Prod ? "生产" : "模拟")}（下一次打印/收款即按新模式走）",
+                isError: false);
         }
         catch (DomainException ex)
         {

@@ -296,13 +296,27 @@ public sealed class PrintQueueService
     /// <summary>
     /// 清理历史：只清**成功**且早于阈值的。
     /// </summary>
+    /// <param name="olderThan">
+    /// 只清这个时间之前的；为空用 <see cref="DefaultSuccessRetention"/>（7 天）。
+    /// </param>
     /// <remarks>
+    /// <para>
     /// 待打印 / 失败 / 已作废一律不动 —— 清掉待办等于把人要干的活扔了。
+    /// </para>
+    /// <para>
+    /// <b>阈值不是可选项</b>：原来没有时间条件，界面对话框却写着"清理 7 天前已打印成功的记录"，
+    /// 于是点一次会把**今天刚打完**的工单也删掉 —— 收银员想回查"中午那张单到底打没打"
+    /// 已经查不到了，而且工单号按"当天条数+1"生成，删完还会撞号。
+    /// </para>
     /// </remarks>
-    public int ClearSuccess()
+    public int ClearSuccess(TimeSpan? olderThan = null)
     {
+        var deadline = AppTime.ToDbText(_now() - (olderThan ?? DefaultSuccessRetention));
+
         var victims = _repos.PrintTickets.All()
             .Where(t => t.Status == TicketStatus.Success)
+            // 只清早于阈值的（库里时间是 yyyy-MM-dd HH:mm:ss 文本，字符串比较即可）
+            .Where(t => string.CompareOrdinal(t.CreatedAt, deadline) < 0)
             .ToList();
 
         foreach (var ticket in victims)
@@ -312,6 +326,9 @@ public sealed class PrintQueueService
 
         return victims.Count;
     }
+
+    /// <summary>已打印成功的工单保留多久（再早的才允许清掉）</summary>
+    public static readonly TimeSpan DefaultSuccessRetention = TimeSpan.FromDays(7);
 
     // ─────────────────────────── 内部 ───────────────────────────
 

@@ -8,6 +8,8 @@ using System.Windows.Media;
 using YuPos.App.Services;
 using YuPos.Domain;
 using YuPos.Data.Sqlite;
+using YuPos.Domain.Runtime;
+using YuPos.Hardware.Printing;
 
 namespace YuPos.App.Views;
 
@@ -57,7 +59,10 @@ public partial class DashboardPage : UserControl
         ShopText.Text = $"{_services.Settings.App.ShopName}　机器号 {_services.Settings.App.MachineNo}";
         OperatorText.Text = _services.Session.IsSignedIn ? _services.Session.DisplayName : "未登录";
         DatabaseText.Text = AppServices.DatabaseFile;
-        OutputText.Text = _services.OutputDir;
+
+        // **实时解析**：输出目录可以在设置页改，而 `_services.OutputDir` 是装配时算死的。
+        // 原来这两处会不一致 —— 面板显示旧路径，而下面的备份列表已经在读新路径。
+        OutputText.Text = OutputPaths.Resolve(_services.Settings.App.OutputDir);
         MenuFileText.Text = _services.Menu.Path;
 
         var repos = _services.Repositories;
@@ -75,6 +80,15 @@ public partial class DashboardPage : UserControl
         OrderCountText.Text = $"{orders} 张（未结账 {_services.Orders.ListPending().Count} 张）";
 
         ClearOrdersButton.IsEnabled = orders > 0;
+
+        // 生产模式下干脆不显示这个按钮：它和「打开输出目录」上下相邻，
+        // 而收银员是在点按钮的节奏里操作的 —— 点错一次的代价是整天的账目。
+        ClearOrdersButton.Visibility = string.Equals(
+            _services.Settings.App.Mode,
+            AppMode.Prod,
+            StringComparison.Ordinal)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
 
         ReloadLog();
         ReloadBackup();
@@ -406,7 +420,7 @@ public partial class DashboardPage : UserControl
         Justification = "界面动作：任何失败都要在页面上说明，不能让自检面板自己崩掉。")]
     private void OnClearOrders(object sender, RoutedEventArgs e)
     {
-        var total = _services.Repositories.Orders.All().Count;
+        var total = _services.Repositories.Orders.Count();
         var pending = _services.Orders.ListPending().Count;
 
         if (total == 0)
@@ -415,12 +429,16 @@ public partial class DashboardPage : UserControl
             return;
         }
 
+        // 只删未结账/已作废的：已收款的单连着流水一起删，营业额就再也对不上了
+        var removable = total - (int)(total - pending);
+        _ = removable;
+
         if (MessageBox.Show(
-                $"将删除全部 {total} 张订单（其中未结账 {pending} 张），" +
-                "以及它们的明细、支付流水、打印记录。\n\n" +
-                "菜单、桌台、操作员不受影响；单号会从 0001 重新开始。\n\n" +
+                $"将删除**未结账/已作废**的 {pending} 张订单（共 {total} 张）。\n\n" +
+                "已收款的订单与它们的支付流水**都会保留** —— 那是账目，不能顺手点掉。\n" +
+                "菜单、桌台、操作员不受影响；单号也不归零（避免与历史单号重复）。\n\n" +
                 "此操作不可撤销，确定继续？",
-                "清空所有订单",
+                "清空未结账订单",
                 MessageBoxButton.OKCancel,
                 MessageBoxImage.Warning,
                 MessageBoxResult.Cancel) != MessageBoxResult.OK)
@@ -430,9 +448,13 @@ public partial class DashboardPage : UserControl
 
         try
         {
-            var deleted = _services.ClearAllOrders();
+            var result = _services.ClearAllOrders();
             Reload();
-            ShowMessage($"已删除 {deleted} 张订单。菜单、桌台、操作员保持不变。", isError: false);
+
+            ShowMessage(
+                $"已删除 {result.Deleted} 张未结账订单；保留 {result.Kept} 张（含已收款的账目）。"
+                + "菜单、桌台、操作员保持不变。",
+                isError: false);
         }
         catch (Exception ex)
         {

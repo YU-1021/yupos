@@ -395,9 +395,13 @@ public class PrintQueueServiceTests : IDisposable
     }
 
     /// <summary>
-    /// 清空只清**成功**的；待打印/失败/作废一条都不能动 ——
-    /// 清掉待办等于把人要干的活扔了。
+    /// 清空只清**成功且早于 7 天**的；待打印/失败/作废、以及最近 7 天的成功记录一条都不能动。
     /// </summary>
+    /// <remarks>
+    /// 原来没有时间条件：界面对话框写"清理 7 天前"，实现却把**今天刚打完**的也删了 ——
+    /// 想回查"中午那张单打没打"已经查不到，而且工单号按"当天条数+1"生成，删完还会撞号。
+    /// 反向验证点：去掉 <c>ClearSuccess</c> 里的时间条件，本用例必红。
+    /// </remarks>
     [Fact]
     public void 清空只清成功的不动待办()
     {
@@ -411,11 +415,14 @@ public class PrintQueueServiceTests : IDisposable
 
         var purged = _queue.ClearSuccess();
 
-        Assert.Equal(2, purged);
+        // 只有那条 10 天前的成功记录被清
+        Assert.Equal(1, purged);
         Assert.Null(_db.Repositories.PrintTickets.GetByKey(oldSuccess));
-        Assert.Null(_db.Repositories.PrintTickets.GetByKey(freshSuccess));
 
-        // 老单在默认 7 天窗口外，所以这里直接查仓储确认"待办一条没少"
+        // 最近 7 天的成功记录必须留着（"这张单当时打没打"的凭据）
+        Assert.NotNull(_db.Repositories.PrintTickets.GetByKey(freshSuccess));
+
+        // 待办一条没少
         var left = _db.Repositories.PrintTickets.All();
         Assert.Contains(left, t => t.Status == TicketStatus.Fail);
         Assert.Contains(left, t => t.Status == TicketStatus.Pending);

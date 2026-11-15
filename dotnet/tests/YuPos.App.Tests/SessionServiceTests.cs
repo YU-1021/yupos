@@ -113,20 +113,38 @@ public class SessionServiceTests : IDisposable
         Assert.Equal(expected.Name, services.Session.DisplayName);
     }
 
+    /// <summary>
+    /// **停用最后一个可用操作员必须被拒绝**。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 原来能停用，然后 <c>SignIn</c> 抛"没有可用的操作员，请重新初始化数据
+    /// （删除数据库文件后重启）"—— 而操作员在配置文件里，删库毫无作用：
+    /// 进不去设置页、也没法自助恢复，现场变成死锁。
+    /// 现在在写入配置时就拦住（<c>AppConfigFile.Parse</c> 的业务不变量），
+    /// 界面上那条"至少留一个启用的人"的规则才算真的兜住。
+    /// </para>
+    /// <para>
+    /// 反向验证点：删掉 <c>AppConfigFile.Parse</c> 里"至少一个启用的操作员"的检查，
+    /// 本用例必红（又变回能停用）。
+    /// </para>
+    /// </remarks>
     [Fact]
-    public void 一个可用的操作员都没有时登录会明确报错()
+    public void 停用最后一个可用操作员会被拒绝()
     {
         using var services = _host.CreateServicesForTest();
 
-        services.Config.Mutate(document => document with
-        {
-            Operators = [.. document.Operators.Select(o => o with { IsEnabled = false })]
-        });
+        var ex = Assert.Throws<DomainValidationException>(() =>
+            services.Config.Mutate(document => document with
+            {
+                Operators = [.. document.Operators.Select(o => o with { IsEnabled = false })]
+            }));
 
-        // 宁可明确报错，也不要凭空造一个操作员 ——
-        // 那样对账时会查不出这张单是谁经手的
-        var ex = Assert.Throws<DomainValidationException>(() => services.Session.SignIn());
-        Assert.Contains("没有可用的操作员", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("没有一个启用的操作员", ex.Message, StringComparison.Ordinal);
+
+        // 原有配置没被改坏：还能正常登录
+        var op = services.Session.SignIn();
+        Assert.True(op.Id > 0);
     }
 
     [Fact]

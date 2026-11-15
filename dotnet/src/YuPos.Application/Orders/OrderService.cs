@@ -11,6 +11,11 @@ namespace YuPos.Application.Orders;
 /// <summary>订单详情：订单头 + 算好有效数量的明细。</summary>
 public sealed record OrderDetail(Order Order, OrderLineSet Lines);
 
+/// <summary>清空订单的结果。</summary>
+/// <param name="Deleted">删掉的张数</param>
+/// <param name="Kept">剩下的张数（默认只删未结账/已作废的，已收款单会留着）</param>
+public sealed record PurgeOrdersResult(int Deleted, int Kept);
+
 /// <summary>出单结果。</summary>
 /// <param name="Plan">本次要出的内容（首单 / 加菜 / 退菜）</param>
 /// <param name="MarkedRowIds">已被标记为"已派发"的明细行 id</param>
@@ -728,26 +733,43 @@ public sealed class OrderService
     }
 
     /// <summary>
-    /// 清空所有订单（开发/测试用）。
+    /// 清空订单（开发/测试用）。
     /// </summary>
-    /// <param name="resetNumbering">
-    /// 是否把单号流水也归零。归零后新单从 <c>-0001</c> 重新开始，
-    /// 测试时更干净；保留则接着之前的序号往后排。
+    /// <param name="includeSettled">
+    /// 是否连**已结账**的单一起删。默认 <c>false</c> —— 只删未结账/已作废的。
     /// </param>
-    /// <returns>删掉的订单数</returns>
-    public int DeleteAllOrders(bool resetNumbering = true)
+    /// <param name="resetNumbering">
+    /// 是否把单号流水也归零。默认 <c>false</c>。
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// <b>默认值为什么翻过来</b>：原来默认"全删 + 单号归零"，而入口只是自检面板上一个
+    /// 与「打开输出目录」上下相邻的按钮。点错一次就会把 <c>pay_transaction</c> /
+    /// <c>pay_log</c> 里**已收款的流水**一起删掉，再把单号归零 ——
+    /// 单号同时是微信的 <c>out_trade_no</c>，复用历史单号会让对账彻底失去锚点。
+    /// </para>
+    /// <para>
+    /// 现在：只删"未结账/已作废"的单（这类单没有成功流水，删了不破坏账目），
+    /// 已结账/制作中/已完成的一律保留并回报数量。真要全删得显式传参。
+    /// </para>
+    /// </remarks>
+    public PurgeOrdersResult DeleteAllOrders(bool includeSettled = false, bool resetNumbering = false)
     {
         using var transaction = _connection.BeginTransaction();
 
-        var deleted = DeleteOrdersCore(null, transaction);
+        var deleted = DeleteOrdersCore(null, transaction, unsettledOnly: !includeSettled);
 
-        if (resetNumbering)
+        // 单号归零只在"真的清空了"时才有意义：还有已结账单留着时归零，
+        // 新旧单号会撞在一起（那是账目，不是测试数据）
+        if (resetNumbering && includeSettled)
         {
             Execute(transaction, "DELETE FROM order_seq;");
         }
 
         transaction.Commit();
-        return deleted;
+
+        var kept = _repos.Orders.Count();
+        return new PurgeOrdersResult(deleted, (int)kept);
     }
 
     /// <summary>
@@ -755,42 +777,58 @@ public sealed class OrderService
     /// </summary>
     /// <param name="orderId">只删这一张；null 表示删全部</param>
     /// <param name="transaction">调用方的事务（保证整批一起成功或一起失败）</param>
-    private int DeleteOrdersCore(long? orderId, SqliteTransaction transaction)
+    /// <param name="unsettledOnly">只删"未结账/已作废"的单（保留已收款账目）</param>
+    private int DeleteOrdersCore(long? orderId, SqliteTransaction transaction, bool unsettledOnly = false)
     {
-        var filter = orderId is null ? string.Empty : " WHERE order_id = $id";
+        var child = ChildPredicate(orderId, unsettledOnly);
+        var own = OwnPredicate(orderId, unsettledOnly);
 
         // ① 断开明细的自引用：退菜行指向"被退的那一行"，
         //    不断开就先删父行会被外键拦住
         Execute(
             transaction,
-            orderId is null
-                ? "UPDATE order_item SET ref_item_id = NULL WHERE ref_item_id IS NOT NULL;"
-                : $"UPDATE order_item SET ref_item_id = NULL WHERE ref_item_id IS NOT NULL AND order_id = $id;",
+            $"UPDATE order_item SET ref_item_id = NULL WHERE ref_item_id IS NOT NULL{child};",
             orderId);
 
         // ② 微信报文留痕挂在流水上，先删它
         Execute(
             transaction,
-            orderId is null
-                ? "DELETE FROM pay_log WHERE transaction_id IN (SELECT id FROM pay_transaction);"
-                : "DELETE FROM pay_log WHERE transaction_id IN (SELECT id FROM pay_transaction WHERE order_id = $id);",
+            $"DELETE FROM pay_log WHERE transaction_id IN (SELECT id FROM pay_transaction WHERE 1 = 1{child});",
             orderId);
 
         // ③ 没有级联的表：支付流水、打印日志、厨房工单
-        Execute(transaction, $"DELETE FROM pay_transaction{filter};", orderId);
-        Execute(transaction, $"DELETE FROM print_log{filter};", orderId);
-        Execute(transaction, $"DELETE FROM print_ticket{filter};", orderId);
+        Execute(transaction, $"DELETE FROM pay_transaction WHERE 1 = 1{child};", orderId);
+        Execute(transaction, $"DELETE FROM print_log WHERE 1 = 1{child};", orderId);
+        Execute(transaction, $"DELETE FROM print_ticket WHERE 1 = 1{child};", orderId);
 
         // ④ 明细（order_item.order_id 有 CASCADE，但显式删更清楚，也便于计数）
-        Execute(transaction, $"DELETE FROM order_item{filter};", orderId);
+        Execute(transaction, $"DELETE FROM order_item WHERE 1 = 1{child};", orderId);
 
         // ⑤ 最后删订单本身。
         //    **注意列名不同**：其它表的外键列叫 order_id，
-        //    而 "order" 自己的主键叫 id —— 复用 $filter 会得到
+        //    而 "order" 自己的主键叫 id —— 复用 $child 会得到
         //    "no such column: order_id"（已踩过一次）。
-        var orderFilter = orderId is null ? string.Empty : " WHERE id = $id";
-        return Execute(transaction, $"DELETE FROM \"order\"{orderFilter};", orderId);
+        return Execute(transaction, $"DELETE FROM \"order\" WHERE 1 = 1{own};", orderId);
     }
+
+    /// <summary>只删"未结账/已作废"时，用来圈定范围的状态集合</summary>
+    private const string UnsettledStatuses = "status IN ('PENDING', 'CANCELLED')";
+
+    /// <summary>子表（按 order_id 关联）的附加条件</summary>
+    private static string ChildPredicate(long? orderId, bool unsettledOnly) =>
+        orderId is not null
+            ? " AND order_id = $id"
+            : unsettledOnly
+                ? $" AND order_id IN (SELECT id FROM \"order\" WHERE {UnsettledStatuses})"
+                : string.Empty;
+
+    /// <summary>订单表自己的附加条件（主键叫 id）</summary>
+    private static string OwnPredicate(long? orderId, bool unsettledOnly) =>
+        orderId is not null
+            ? " AND id = $id"
+            : unsettledOnly
+                ? $" AND {UnsettledStatuses}"
+                : string.Empty;
 
 
     private int Execute(SqliteTransaction transaction, string sql, long? orderId = null)

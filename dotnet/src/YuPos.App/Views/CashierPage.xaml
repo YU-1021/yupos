@@ -47,9 +47,14 @@
                     VerticalAlignment="Center"
                     Foreground="{StaticResource Muted}" />
 
-                <!--  扫码枪是键盘设备：聚焦这里就能扫  -->
+                <!--
+                    扫码枪是键盘设备：聚焦这里就能扫；扫完（或手输后回车）走与
+                    下面「扫码收款」按钮同一条路。**没有 handler 时它是死的** ——
+                    收银员会反复扫、以为扫码枪坏了。
+                -->
                 <TextBox
                     x:Name="ScanInput"
+                    KeyDown="OnScanInputKeyDown"
                     VerticalContentAlignment="Center" />
             </DockPanel>
         </Border>

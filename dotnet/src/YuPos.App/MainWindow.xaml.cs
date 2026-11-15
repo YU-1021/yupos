@@ -75,6 +75,9 @@ public partial class MainWindow : Window
         // 不用等人去点"刷新" —— 这正是"发现了发现不了"的那一环
         _services.Alerts.Changed += OnAlertsChanged;
 
+        // 设置保存之后顶栏要刷新（模式是唯一的安全开关，显示过期会误导人）
+        _services.SettingsChanged += OnSettingsChanged;
+
         RefreshChrome();
         RefreshAlerts();
         ShowDefaultPage();
@@ -145,6 +148,23 @@ public partial class MainWindow : Window
             return;
         }
 
+        RefreshAlerts();
+    }
+
+    /// <summary>设置保存后刷新顶栏（模式/店名/输出目录都可能变了）</summary>
+    private void OnSettingsChanged()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                RefreshChrome();
+                RefreshAlerts();
+            });
+            return;
+        }
+
+        RefreshChrome();
         RefreshAlerts();
     }
 
@@ -278,6 +298,7 @@ public partial class MainWindow : Window
     {
         _services.Session.Changed -= OnSessionChanged;
         _services.Alerts.Changed -= OnAlertsChanged;
+        _services.SettingsChanged -= OnSettingsChanged;
         _loginPage.SignedIn -= OnSignedIn;
         base.OnClosed(e);
     }

@@ -290,8 +290,11 @@ public partial class PrintQueuePage : UserControl
 
     private void OnPurge(object sender, RoutedEventArgs e)
     {
+        var days = (int)PrintQueueService.DefaultSuccessRetention.TotalDays;
+
         if (MessageBox.Show(
-                "清理 7 天前**已打印成功**的记录？\n\n"
+                $"清理 {days} 天前**已打印成功**的记录？\n\n"
+                + $"最近 {days} 天（含今天）的成功记录会保留 —— 那是「这张单当时打没打」的凭据。\n"
                 + "待打印、失败、不再打的记录不会被清掉（那是待办，清了等于把活扔了）。\n\n"
                 + "清理后无法恢复。",
                 "清理历史",
@@ -305,7 +308,7 @@ public partial class PrintQueuePage : UserControl
         Run(() =>
         {
             var count = _queue.ClearSuccess();
-            ShowMessage($"已清理 {count} 条成功记录", isError: false);
+            ShowMessage($"已清理 {count} 条成功记录（{days} 天前的）", isError: false);
         });
     }
 

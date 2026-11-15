@@ -121,8 +121,26 @@ public partial class MenuAdminPage : UserControl
     private void OnCategoryChanged(object sender, SelectionChangedEventArgs e)
     {
         _currentCategoryId = (CategoryList.SelectedItem as CategoryRow)?.Id;
+
+        // **切分类必须放弃编辑中的菜品**：`ReloadDishes` 会清空表格选中，
+        // 但 `_editingDishId` 原来不变 —— 于是"改完小炒肉价格没保存 → 切到酒水 →
+        // 点保存"会改到上一个分类里那道看不见的菜，菜单价错了还很难发现。
+        _editingDishId = null;
+        ResetDishForm();
+
         ReloadDishes();
         HideMessage();
+    }
+
+    /// <summary>把右栏的表单清成"新增"状态</summary>
+    private void ResetDishForm()
+    {
+        FormTitle.Text = "新增菜品";
+        NameBox.Clear();
+        PriceBox.Clear();
+        UnitBox.Text = "份";
+        CodeBox.Clear();
+        KitchenCheck.IsChecked = true;
     }
 
     private void OnDishChanged(object sender, SelectionChangedEventArgs e)
@@ -359,6 +377,14 @@ public partial class MenuAdminPage : UserControl
 
             if (_editingDishId is { } dishId)
             {
+                // 兜一层：表单里的菜必须属于当前分类。正常流程已经保证（切分类会重置），
+                // 但"看不见的那道菜被改掉"这种错代价太大，值得再挡一次。
+                if (!_dishes.Any(d => d.Id == dishId))
+                {
+                    throw new DomainValidationException(
+                        "这张表单对应的是上一个分类里的菜，请重新在右栏选中要改的那道菜再保存");
+                }
+
                 _menu.UpdateDish(
                     dishId,
                     NameBox.Text,
@@ -483,6 +509,13 @@ public partial class MenuAdminPage : UserControl
 
     // ─────────────────────── 辅助 ───────────────────────
 
+    /// <summary>统一的动作包装：业务异常与文件 IO 异常都显示给人看，界面不崩</summary>
+    /// <remarks>
+    /// <b>只接 DomainException 是不够的</b>：导出到被 Excel/记事本占用的文件、
+    /// U 盘被拔、磁盘满，抛的是 <c>IOException</c> / <c>UnauthorizedAccessException</c>。
+    /// 它们会穿到全局兜底 → 弹"刚才有一次操作出错了"并**整页重建**，
+    /// 正在编辑的菜单表单（刚改好的价格）随页面一起丢掉。
+    /// </remarks>
     private void Run(Action action)
     {
         try
@@ -492,6 +525,10 @@ public partial class MenuAdminPage : UserControl
         catch (DomainException ex)
         {
             ShowMessage(ex.Message, isError: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowMessage($"文件操作失败：{ex.Message}（文件被别的程序占用？先关掉 Excel/记事本再试）", isError: true);
         }
     }
 

@@ -214,6 +214,23 @@ public partial class TableAdminPage : UserControl
         }
     }
 
+    /// <summary>
+    /// 选中行变了就刷新"对选中的桌台：xxx"，并按是否有选中决定按钮可用性。
+    /// </summary>
+    /// <remarks>
+    /// 这个事件原来没接：`SelectedText` 只在整页重载时更新，于是点一行桌台后
+    /// 右侧仍写着"（未选中）"—— 人会以为没选上、再点一下，第二下正好落在「删除」上。
+    /// </remarks>
+    private void OnTableSelected(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateSelectedText();
+
+        var has = TableGrid.SelectedItem is TableRow;
+
+        DeleteButton.IsEnabled = has;
+        ToggleButton.IsEnabled = has;
+    }
+
     private void UpdateSelectedText() =>
         SelectedText.Text = TableGrid.SelectedItem is TableRow row
             ? $"{row.Name}（{row.StatusText}）"

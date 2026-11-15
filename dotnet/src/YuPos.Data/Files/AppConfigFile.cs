@@ -1,6 +1,7 @@
 using System.Text.Json;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
+using YuPos.Domain.Orders;
 using YuPos.Domain.Runtime;
 using Repos = YuPos.Data.Repositories.Repositories;
 
@@ -51,6 +52,21 @@ public sealed record AppConfigDocument(
 public static class AppConfigFile
 {
     public const string FileName = "app-config.json";
+
+    /// <summary>桌台 / 操作员 / 打印机名字的长度上限</summary>
+    public const int MaxTextLength = 20;
+
+    /// <summary>打印机名上限（Windows 打印机名可以很长，但不需要无限长）</summary>
+    public const int MaxPrinterNameLength = 64;
+
+    /// <summary>桌台条数上限</summary>
+    public const int MaxTables = 200;
+
+    /// <summary>操作员条数上限</summary>
+    public const int MaxOperators = 50;
+
+    /// <summary>打印机条数上限</summary>
+    public const int MaxPrinters = 20;
 
     /// <summary>配置文件路径（走默认目录解析；生产装配请用 <see cref="PathIn"/> 传目录）</summary>
     public static string Path => ConfigFiles.PathOf(FileName);
@@ -227,9 +243,84 @@ public static class AppConfigFile
                 $"配置文件格式版本 {document.Format} 高于本程序支持的 {AppConfigDocument.CurrentFormat}，请升级程序{where}");
         }
 
+        if (document.Format <= 0)
+        {
+            throw new DomainValidationException($"配置文件格式版本 {document.Format} 不合法（应 ≥ 1）{where}");
+        }
+
         if (document.Settings is null)
         {
             throw new DomainValidationException($"配置文件缺少 settings（店内设置）{where}");
+        }
+
+        // **至少一个启用的操作员**：一个都没有时 SignIn 会抛"没有可用的操作员，
+        // 请删除数据库文件"—— 而操作员在配置文件里，删库毫无作用，
+        // 现场就变成"进不去设置页、也没法自助恢复"的死锁。
+        // 界面上的删除/停用有守门，导入这条路原来完全没有。
+        if (!document.Operators.Any(o => o.IsEnabled))
+        {
+            throw new DomainValidationException(
+                $"配置文件里没有一个启用的操作员 —— 导进去之后谁也登不进来了{where}");
+        }
+
+        // 桌名统一走 TableNumber.Normalize：它拦空格与超长（≤8 字）。
+        // 桌台管理页新增时只 Trim 并允许 20 字，于是"建得出来、点开台报错"，
+        // 那张桌永远开不了台 —— 同一个概念不能有两套规则。
+        foreach (var table in document.Tables)
+        {
+            try
+            {
+                var normalized = TableNumber.Normalize(table.Name);
+
+                if (normalized is null)
+                {
+                    throw new DomainValidationException($"桌台 id {table.Id} 没有名字{where}");
+                }
+            }
+            catch (DomainValidationException ex)
+            {
+                throw new DomainValidationException($"桌台「{table.Name}」不合法：{ex.Message}{where}", ex);
+            }
+
+            if (table.Area.Length > MaxTextLength)
+            {
+                throw new DomainValidationException($"桌台「{table.Name}」的区域名太长{where}");
+            }
+        }
+
+        foreach (var op in document.Operators)
+        {
+            if (op.Name.Trim().Length > MaxTextLength)
+            {
+                throw new DomainValidationException($"操作员名字太长（{op.Name}）{where}");
+            }
+
+            // 不认识的角色会让所有基于角色的判断静默退化成默认值
+            if (!string.Equals(op.Role, OperatorRole.Cashier, StringComparison.Ordinal) &&
+                !string.Equals(op.Role, OperatorRole.Manager, StringComparison.Ordinal))
+            {
+                throw new DomainValidationException(
+                    $"操作员「{op.Name}」的角色「{op.Role}」不认识（只能是 cashier / manager）{where}");
+            }
+        }
+
+        foreach (var printer in document.Printers)
+        {
+            if (printer.Name.Trim().Length > MaxPrinterNameLength)
+            {
+                throw new DomainValidationException($"打印机名字太长（{printer.Name}）{where}");
+            }
+        }
+
+        // 条数上限：导入一个大文件会让界面在 UI 线程上长时间卡死
+        if (document.Tables.Count > MaxTables ||
+            document.Operators.Count > MaxOperators ||
+            document.Printers.Count > MaxPrinters)
+        {
+            throw new DomainValidationException(
+                $"配置条目过多（桌台 {document.Tables.Count}/{MaxTables}、"
+                + $"操作员 {document.Operators.Count}/{MaxOperators}、"
+                + $"打印机 {document.Printers.Count}/{MaxPrinters}）{where}");
         }
 
         RequireUnique(document.Tables.Select(t => t.Name), "桌台", where);

@@ -71,6 +71,25 @@ public static class MenuFile
 {
     public const string FileName = "menu.json";
 
+    /// <summary>菜名长度上限（与界面新增菜品时的校验一致）</summary>
+    public const int MaxDishNameLength = 20;
+
+    /// <summary>单位长度上限（份 / 斤 / 瓶 / 例）</summary>
+    public const int MaxUnitLength = 4;
+
+    /// <summary>助记码长度上限</summary>
+    public const int MaxCodeLength = 16;
+
+    /// <summary>分类条数上限（防"导入一个几万条的假文件把界面卡死"）</summary>
+    public const int MaxCategories = 100;
+
+    /// <summary>菜品条数上限</summary>
+    public const int MaxDishes = 2000;
+
+    /// <summary>报错时截断超长名称，避免错误弹窗本身被撑爆</summary>
+    private static string Cut(string text) =>
+        text.Length <= 12 ? text : text[..12] + "…";
+
     /// <summary>菜单文件路径（走默认目录解析；生产装配请用 <see cref="PathIn"/> 传目录）</summary>
     public static string Path => ConfigFiles.PathOf(FileName);
 
@@ -233,9 +252,22 @@ public static class MenuFile
                 $"菜单文件格式版本 {document.Format} 高于本程序支持的 {MenuDocument.CurrentFormat}，请升级程序{where}");
         }
 
+        if (document.Format <= 0)
+        {
+            throw new DomainValidationException($"菜单文件格式版本 {document.Format} 不合法（应 ≥ 1）{where}");
+        }
+
         if (document.Categories is null || document.Dishes is null)
         {
             throw new DomainValidationException($"菜单文件缺少 categories 或 dishes{where}");
+        }
+
+        // 条数上限：一个几万条的导入文件会让界面在 UI 线程上长时间卡死
+        if (document.Categories.Count > MaxCategories || document.Dishes.Count > MaxDishes)
+        {
+            throw new DomainValidationException(
+                $"菜单条目过多（分类 {document.Categories.Count}/{MaxCategories}、"
+                + $"菜品 {document.Dishes.Count}/{MaxDishes}）{where}");
         }
 
         RequireUniqueIds(document.Categories.Select(c => c.Id), "分类", where);
@@ -297,6 +329,27 @@ public static class MenuFile
             {
                 throw new DomainValidationException(
                     $"菜品「{dish.Name}」的价格是负数（{dish.PriceYuan}）{where}");
+            }
+
+            // **长度与条数上限**：界面新增菜品时是拦着的（菜名 ≤20、单位 ≤4），
+            // 导入这条路原来不做，于是一条一万字的菜名能进菜单并被打上小票/厨房单 ——
+            // 排版崩、纸刷屏，而且下一次任何写操作都会把它写回文件。
+            if (dish.Name.Trim().Length > MaxDishNameLength)
+            {
+                throw new DomainValidationException(
+                    $"菜品「{Cut(dish.Name)}」的名字太长（最多 {MaxDishNameLength} 个字）{where}");
+            }
+
+            if (dish.Unit.Trim().Length > MaxUnitLength)
+            {
+                throw new DomainValidationException(
+                    $"菜品「{dish.Name}」的单位太长（最多 {MaxUnitLength} 个字）{where}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(dish.Code) && dish.Code.Trim().Length > MaxCodeLength)
+            {
+                throw new DomainValidationException(
+                    $"菜品「{dish.Name}」的助记码太长（最多 {MaxCodeLength} 个字符）{where}");
             }
         }
 

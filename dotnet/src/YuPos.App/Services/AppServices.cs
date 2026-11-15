@@ -153,6 +153,20 @@ public sealed class AppServices : IDisposable
     /// <summary>启动过程中的非致命告警（配置损坏、默认值回退等），界面上可查</summary>
     public IReadOnlyList<string> BootWarnings => _bootWarnings;
 
+    /// <summary>店铺设置保存后触发（顶栏的模式/店名、自检面板的路径都跟着变）</summary>
+    public event Action? SettingsChanged;
+
+    /// <summary>
+    /// 通知"设置变了"。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么要这个</b>：模式（生产/模拟）是这套系统唯一的安全开关，而顶栏那行字
+    /// 原来只在切页/登录变化时刷新 —— 把模拟改成生产并保存后，顶栏还写着
+    /// "模拟模式（不会真实扣款与打印）"，颜色还是红的。人会以为没生效、再保存一次，
+    /// 或者干脆按"反正是模拟"去操作一台真打印机。
+    /// </remarks>
+    public void NotifySettingsChanged() => SettingsChanged?.Invoke();
+
     /// <summary>当前模式派生结果</summary>
     public ModeEffects Effects() => AppMode.Derive(Settings.App.Mode);
 
@@ -313,14 +327,19 @@ public sealed class AppServices : IDisposable
     }
 
     /// <summary>
-    /// 清空所有订单（开发/测试用）。
+    /// 清空订单（开发/测试用）。
     /// </summary>
     /// <remarks>
     /// 只删订单与它的关联记录（明细、支付流水、打印日志、厨房工单），
     /// <b>不动菜单、桌台、操作员</b> —— 所以比 <c>--reset-db</c> 温和得多：
     /// 反复测试点单/收款/打印时不必重新录一遍菜单。
+    /// <para>
+    /// <b>默认只删未结账/已作废的单</b>：已收款的账目留着（连流水一起）。
+    /// 顺手点一下就把营业额删掉、把单号归零，是这套系统里最贵的误操作。
+    /// </para>
     /// </remarks>
-    public int ClearAllOrders() => Orders.DeleteAllOrders(resetNumbering: true);
+    public PurgeOrdersResult ClearAllOrders(bool includeSettled = false) =>
+        Orders.DeleteAllOrders(includeSettled);
 
     public void Dispose()
     {

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 // 弹窗统一走 HandyControl（与其余界面同一套外观与按钮顺序）
 using MessageBox = HandyControl.Controls.MessageBox;
 using System.Windows.Media;
@@ -475,6 +476,27 @@ public partial class CashierPage : UserControl
     {
         // 扫码收款走微信 v2 客户端（后续阶段）；在此之前给明确说明而不是静默无反应
         ShowMessage("扫码收款（微信付款码）在后续阶段接上，当前请用现金收款", isError: true);
+    }
+
+    /// <summary>
+    /// 扫码框里按回车（扫码枪扫完会自带回车）。
+    /// </summary>
+    /// <remarks>
+    /// 这个框原来**没有任何 handler**：收银员对着它扫、或手输后回车，界面毫无反应
+    /// （而旁边「扫码收款」按钮反倒有提示），于是人会反复扫、以为扫码枪坏了。
+    /// 现在走同一个入口、给同一句话。
+    /// </remarks>
+    private void OnScanInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        OnScanCollected(sender, e);
+        ScanInput.Clear();
+        ScanInput.Focus();
     }
 
     // ─────────────────────── 辅助 ───────────────────────

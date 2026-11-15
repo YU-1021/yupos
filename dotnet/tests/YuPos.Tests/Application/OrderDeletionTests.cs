@@ -135,8 +135,16 @@ public class OrderDeletionTests : IDisposable
 
     // ─────────────────────────── 清空全部 ───────────────────────────
 
+    /// <summary>
+    /// **清空只删未结账/已作废的单**：已收款的账目（订单 + 流水）必须留着。
+    /// </summary>
+    /// <remarks>
+    /// 默认值原来是"全删 + 单号归零"，而入口只是自检面板上一个按钮 ——
+    /// 点错一次就把营业额与 <c>pay_log</c>（对账唯一证据）一起删掉，
+    /// 还把单号归零（单号同时是微信 <c>out_trade_no</c>）。
+    /// </remarks>
     [Fact]
-    public void 清空订单会删掉全部订单但保留菜单桌台操作员()
+    public void 清空订单只删未结账单_已收款的留着()
     {
         // 造三张单：一张已结账、一张挂单、一张作废
         var paid = _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
@@ -151,13 +159,20 @@ public class OrderDeletionTests : IDisposable
         var dishesBefore = _db.Menu.Dishes.Count;
         var categoriesBefore = _db.Menu.Categories.Count;
         var operatorsBefore = _db.Config.Operators.Count;
+        var paidTxBefore = _db.Repositories.PayTransactions.ListByOrder(paid.Id).Count;
 
-        var deleted = _db.Orders.DeleteAllOrders();
+        var result = _db.Orders.DeleteAllOrders();
 
-        Assert.Equal(3, deleted);
-        Assert.Empty(_db.Repositories.Orders.All());
-        Assert.Empty(_db.Repositories.OrderItems.All());
-        Assert.Empty(_db.Repositories.PayTransactions.All());
+        // 删掉的是挂单 + 作废那两张；已结账那张留着
+        Assert.Equal(2, result.Deleted);
+        Assert.Equal(1, result.Kept);
+
+        var survivor = Assert.Single(_db.Repositories.Orders.All());
+        Assert.Equal(paid.Id, survivor.Id);
+
+        // 它的支付流水与明细也都在（账目完整）
+        Assert.Equal(paidTxBefore, _db.Repositories.PayTransactions.ListByOrder(paid.Id).Count);
+        Assert.NotEmpty(_db.Repositories.OrderItems.ListByOrder(paid.Id));
 
         // 关键：菜单（menu.json）、桌台（app-config.json）、操作员一个都不能少
         Assert.Equal(tablesBefore, _db.Config.Tables.Count);
@@ -166,37 +181,44 @@ public class OrderDeletionTests : IDisposable
         Assert.Equal(operatorsBefore, _db.Config.Operators.Count);
     }
 
+    /// <summary>显式要求全删时（开发/测试）才连已收款的一起删，并可归零单号。</summary>
     [Fact]
-    public void 清空后订单还能正常开且单号重新从0001开始()
+    public void 显式要求全删时连已收款的一起删()
+    {
+        var paid = _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
+        _db.Orders.CheckoutCash(paid.Id, _db.OperatorId);
+
+        var result = _db.Orders.DeleteAllOrders(includeSettled: true, resetNumbering: true);
+
+        Assert.Equal(1, result.Deleted);
+        Assert.Equal(0, result.Kept);
+        Assert.Empty(_db.Repositories.Orders.All());
+
+        var fresh = _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
+        Assert.EndsWith("-0001", fresh.OrderNo, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 清空后订单还能正常开且单号不再从0001重来()
     {
         _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
         var second = _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
         Assert.EndsWith("-0002", second.OrderNo, StringComparison.Ordinal);
 
-        _db.Orders.DeleteAllOrders(resetNumbering: true);
+        _db.Orders.DeleteAllOrders();
 
+        // 单号**不归零**（默认）：避免与已经打给客人、报给微信的历史单号重复
         var fresh = _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
 
-        Assert.EndsWith("-0001", fresh.OrderNo, StringComparison.Ordinal);
+        Assert.EndsWith("-0003", fresh.OrderNo, StringComparison.Ordinal);
         Assert.Single(_db.Repositories.Orders.All());
-    }
-
-    [Fact]
-    public void 可以选择保留单号流水()
-    {
-        _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
-        _db.Orders.DeleteAllOrders(resetNumbering: false);
-
-        var next = _db.Orders.CreateOrder(_db.CartWithStandardDish(), _db.OperatorId);
-
-        Assert.EndsWith("-0002", next.OrderNo, StringComparison.Ordinal);
     }
 
     [Fact]
     public void 空库清空返回零且不报错()
     {
-        Assert.Equal(0, _db.Orders.DeleteAllOrders());
-        Assert.Equal(0, _db.Orders.DeleteAllOrders());
+        Assert.Equal(0, _db.Orders.DeleteAllOrders().Deleted);
+        Assert.Equal(0, _db.Orders.DeleteAllOrders().Deleted);
     }
 
     /// <summary>清空后桌台必须恢复"空闲"（占用状态由挂单推导，单没了自然空闲）。</summary>
