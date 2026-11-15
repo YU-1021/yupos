@@ -1,9 +1,10 @@
+using Microsoft.Data.Sqlite;
 using System.Text.Json;
+using YuPos.Data.Sqlite;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
 using YuPos.Domain.Orders;
 using YuPos.Domain.Runtime;
-using Repos = YuPos.Data.Repositories.Repositories;
 
 namespace YuPos.Data.Files;
 
@@ -130,9 +131,9 @@ public static class AppConfigFile
     /// 那时候要靠 <see cref="DefaultDocument"/> 起步。
     /// 先查 <c>sqlite_master</c> 而不是 try/catch，是为了让"表没了"与"查询出错"不混为一谈。
     /// </remarks>
-    public static AppConfigDocument FromDatabase(Repos repositories, AppSettings settings)
+    public static AppConfigDocument FromDatabase(SqliteConnection connection, AppSettings settings)
     {
-        ArgumentNullException.ThrowIfNull(repositories);
+        ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(settings);
 
         var fallback = DefaultDocument();
@@ -141,24 +142,26 @@ public static class AppConfigFile
         IReadOnlyList<OperatorRow> operators = fallback.Operators;
         IReadOnlyList<PrinterRow> printers = [];
 
-        if (TableExists(repositories, "dining_table"))
+        // 这三张表在 v3 已经删了，所以它们**不进** Repositories（那里只留现有的 7 张）：
+        // 留着那些仓储等于给"读同一件事"留两条路，读到旧值与配置文件打架。
+        if (TableExists(connection, "dining_table"))
         {
-            tables = [.. repositories.DiningTables.All()
+            tables = [.. new SqliteRepository<DiningTable>(connection, "dining_table", "id").All()
                 .OrderBy(t => t.SortNo)
                 .ThenBy(t => t.Id)
                 .Select(t => new TableRow(t.Id, t.Name, t.Area, t.SortNo, t.IsEnabled))];
         }
 
-        if (TableExists(repositories, "operator"))
+        if (TableExists(connection, "operator"))
         {
-            operators = [.. repositories.Operators.All()
+            operators = [.. new SqliteRepository<Operator>(connection, "operator", "id").All()
                 .OrderBy(o => o.Id)
                 .Select(o => new OperatorRow(o.Id, o.Name, o.PwdHash, o.Role, o.IsEnabled))];
         }
 
-        if (TableExists(repositories, "printer"))
+        if (TableExists(connection, "printer"))
         {
-            printers = [.. repositories.Printers.All()
+            printers = [.. new SqliteRepository<Printer>(connection, "printer", "id").All()
                 .OrderBy(p => p.Id)
                 .Select(p => new PrinterRow(
                     p.Id, p.Name, p.Usage, p.PaperCols, p.CutMode, p.IsDefault, p.IsEnabled, p.Remark))];
@@ -196,9 +199,9 @@ public static class AppConfigFile
         CreatedAt = string.Empty
     };
 
-    private static bool TableExists(Repos repositories, string table)
+    private static bool TableExists(SqliteConnection connection, string table)
     {
-        using var command = repositories.Connection.CreateCommand();
+        using var command = connection.CreateCommand();
         command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1;";
         command.Parameters.AddWithValue("$name", table);
 
@@ -346,7 +349,7 @@ public static class AppConfigFile
     /// 读取配置文件；不存在时**从数据库导出一次**并落盘。
     /// </summary>
     public static AppConfigDocument LoadOrCreateFromDatabase(
-        Repos repositories,
+        SqliteConnection connection,
         AppSettings settings,
         string directory,
         string stamp)
@@ -356,7 +359,7 @@ public static class AppConfigFile
 
         if (raw is null)
         {
-            var exported = FromDatabase(repositories, settings);
+            var exported = FromDatabase(connection, settings);
 
             Save(directory, exported, stamp);
 

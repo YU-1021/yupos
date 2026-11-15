@@ -32,9 +32,17 @@ v2 摘掉 `dish` 外键之后，连 SQLite 自动建的那条索引也没了 —
 `order_item` 的 CASCADE 清空明细，v3 踩过）；外键自检在每个迁移事务内、提交之前跑，
 违规就回滚，库停在 v3 仍能开张。
 
-**已知覆盖盲区**：结构基准快照读的是 `PRAGMA table_info`，**看不到 CHECK 约束**。
-所以"有人顺手改了 CHECK"这类改动不会让基线报红 —— 目前靠
-`MoneyGuardsMigrationTests` 的正负用例守着；把 `sqlite_master.sql` 纳入基线是后续工作。
+**盲区已补**：`PRAGMA table_info` 看不到 CHECK 约束（它只看列名/类型/默认值）。
+所以结构基准现在**同时**记录 `sqlite_master` 里的原始建表语句（`ddl|table|…` 段，空白已压平），
+CHECK / DEFAULT / 外键写法一旦变化，基线立刻报红。
+反向验证过：删掉 `order_item.qty` 的 `CHECK (qty >= 0)`，
+`空库迁移后结构与基准一致` 立刻失败，并直接指出是哪一行 DDL。
+
+**仓储面也收干净了**：v3 删掉的那 7 张配置表不再有仓储
+（`Repositories` 只留当前 7 张表）。留着它们的仓储等于给"读同一件事"留两条路，
+谁哪天顺手用 `Repositories.Operators` 读一次，就会拿到"表不存在"或迁移前的旧值。
+需要读旧表的地方（`MenuFile.FromDatabase` / `AppConfigFile.FromDatabase`）
+改为直接收一条 `SqliteConnection`，并只在表真的存在时临时建仓储 —— 那才是它们的真实语义。
 
 ---
 

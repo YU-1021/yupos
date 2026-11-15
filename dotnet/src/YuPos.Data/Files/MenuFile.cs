@@ -1,6 +1,9 @@
+using Microsoft.Data.Sqlite;
 using System.Text.Json;
-using Repos = YuPos.Data.Repositories.Repositories;
+using YuPos.Data.Repositories;
+using YuPos.Data.Sqlite;
 using YuPos.Domain;
+using YuPos.Domain.Entities;
 
 namespace YuPos.Data.Files;
 
@@ -104,12 +107,12 @@ public static class MenuFile
     /// <c>category_printer</c> 删掉之后，"全新安装"的库里根本没有这三张表。
     /// 先查 <c>sqlite_master</c> 而不是 try/catch，是为了让"表没了"与"查询出错"不混为一谈。
     /// </remarks>
-    public static MenuDocument FromDatabase(Repos repositories)
+    public static MenuDocument FromDatabase(SqliteConnection connection)
     {
-        ArgumentNullException.ThrowIfNull(repositories);
+        ArgumentNullException.ThrowIfNull(connection);
 
-        var hasCategories = TableExists(repositories, "category");
-        var hasDishes = TableExists(repositories, "dish");
+        var hasCategories = TableExists(connection, "category");
+        var hasDishes = TableExists(connection, "dish");
 
         if (!hasCategories && !hasDishes)
         {
@@ -117,13 +120,15 @@ public static class MenuFile
             return DefaultDocument();
         }
 
-        var categories = repositories.Categories.All()
+        // 这几张表在 v3 已经删了，所以它们**不进** Repositories（那里只留现有的 7 张）。
+        // 这里按需临时建仓储，只为了把旧库里的数据读出来 —— 读不到就说明没表。
+        var categories = new SqliteRepository<Category>(connection, "category", "id").All()
             .OrderBy(c => c.SortNo)
             .ThenBy(c => c.Id)
             .Select(c => new CategoryRow(c.Id, c.Name, c.SortNo, c.IsEnabled))
             .ToList();
 
-        var dishes = repositories.Dishes.All()
+        var dishes = new SqliteRepository<Dish>(connection, "dish", "id").All()
             .OrderBy(d => d.SortNo)
             .ThenBy(d => d.Id)
             .Select(d => new DishRow(
@@ -141,9 +146,9 @@ public static class MenuFile
 
         IReadOnlyList<CategoryPrinterRow> bindings = [];
 
-        if (TableExists(repositories, "category_printer"))
+        if (TableExists(connection, "category_printer"))
         {
-            bindings = [.. repositories.CategoryPrinters.All()
+            bindings = [.. new CategoryPrinterRepository(connection).All()
                 .OrderBy(link => link.CategoryId)
                 .ThenBy(link => link.PrinterId)
                 .Select(link => new CategoryPrinterRow(link.CategoryId, link.PrinterId))];
@@ -201,9 +206,9 @@ public static class MenuFile
     }
 
     /// <summary>某张表在不在（迁移删表之后要靠它决定"导出存量"还是"给默认值"）</summary>
-    private static bool TableExists(Repos repositories, string table)
+    private static bool TableExists(SqliteConnection connection, string table)
     {
-        using var command = repositories.Connection.CreateCommand();
+        using var command = connection.CreateCommand();
         command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1;";
         command.Parameters.AddWithValue("$name", table);
 
@@ -384,14 +389,14 @@ public static class MenuFile
     /// 首次升级上来时库里还有菜单，文件还没有 —— 这一步把存量接过去，
     /// 之后文件就是权威源。
     /// </remarks>
-    public static MenuDocument LoadOrCreateFromDatabase(Repos repositories, string directory, string stamp)
+    public static MenuDocument LoadOrCreateFromDatabase(SqliteConnection connection, string directory, string stamp)
     {
         var path = PathIn(directory);
         var raw = ConfigFiles.Read(path);
 
         if (raw is null)
         {
-            var exported = FromDatabase(repositories);
+            var exported = FromDatabase(connection);
 
             Save(directory, exported, stamp);
 

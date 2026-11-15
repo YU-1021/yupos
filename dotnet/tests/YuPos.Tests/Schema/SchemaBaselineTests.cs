@@ -54,7 +54,11 @@ public class SchemaBaselineTests : IDisposable
     {
         await using var connection = MigrateFresh();
 
-        var snapshot = SchemaSnapshot.Capture(connection);
+        // 快照 = 结构（table_info 视角）+ 原始 DDL（sqlite_master 视角）。
+        // 后者才能看见 CHECK 约束 —— 前者看不见，等于给"约束被删了"留了盲区。
+        var snapshot = SchemaSnapshot.Capture(connection)
+            + "\n"
+            + SchemaSnapshot.CaptureDdl(connection);
 
         if (SchemaBaseline.Verify(snapshot))
         {

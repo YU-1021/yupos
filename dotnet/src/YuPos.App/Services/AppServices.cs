@@ -50,7 +50,7 @@ public sealed class AppServices : IDisposable
         // 之后文件说了算。解析失败会回退最近一份备份并记一条启动告警。
         Menu = MenuCatalog.Load(
             configDirectory,
-            exporter: () => MenuFile.FromDatabase(Repositories),
+            exporter: () => MenuFile.FromDatabase(connection),
             warn: warning => _bootWarnings.Add(warning));
 
         MenuAdmin = new MenuService(Menu, Repositories);
@@ -59,7 +59,7 @@ public sealed class AppServices : IDisposable
         // settings 段仍以老配置文件为准，所以落盘时把当前生效的设置填进去。
         Config = AppConfigStore.Load(
             configDirectory,
-            exporter: () => AppConfigFile.FromDatabase(Repositories, Settings),
+            exporter: () => AppConfigFile.FromDatabase(connection, Settings),
             warn: warning => _bootWarnings.Add(warning),
             liveSettings: () => Settings);
 
@@ -293,19 +293,18 @@ public sealed class AppServices : IDisposable
         }
 
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
-        var repositories = new Repositories(connection);
 
         try
         {
             if (!File.Exists(menuPath))
             {
-                MenuFile.Save(configDirectory, MenuFile.FromDatabase(repositories), stamp);
+                MenuFile.Save(configDirectory, MenuFile.FromDatabase(connection), stamp);
                 log?.Invoke($"已把库里的菜单导出到 {menuPath}");
             }
 
             if (!File.Exists(configPath))
             {
-                AppConfigFile.Save(configDirectory, AppConfigFile.FromDatabase(repositories, settings), stamp);
+                AppConfigFile.Save(configDirectory, AppConfigFile.FromDatabase(connection, settings), stamp);
                 log?.Invoke($"已把库里的桌台/操作员/打印机导出到 {configPath}");
             }
         }

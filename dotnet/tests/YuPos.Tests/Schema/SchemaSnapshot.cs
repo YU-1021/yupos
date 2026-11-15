@@ -104,6 +104,51 @@ internal static class SchemaSnapshot
         return builder.ToString();
     }
 
+    /// <summary>
+    /// 抓 <c>sqlite_master</c> 里的原始 DDL 文本（表 / 索引 / 视图 / 触发器）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么需要它</b>：<see cref="Capture"/> 读的是 <c>PRAGMA table_info</c>，
+    /// 而它<b>看不到 CHECK 约束</b>。v4 给六个金额列加的"不许为负"就在这个盲区里 ——
+    /// 有人顺手删掉一个 <c>CHECK</c>，基准快照完全不会红。
+    /// </para>
+    /// <para>
+    /// 这里按 <c>type|name|sql</c> 原样记录，并把换行与连续空白压成单个空格：
+    /// 让 SQL 的排版改动不制造假失败，而"约束少了一条"一定是真 diff。
+    /// </para>
+    /// </remarks>
+    public static string CaptureDdl(SqliteConnection connection)
+    {
+        var builder = new StringBuilder();
+
+        foreach (var row in Query(connection,
+                     """
+                     SELECT type, name, IFNULL(sql, '')
+                       FROM sqlite_master
+                      WHERE name NOT LIKE 'sqlite_%'
+                      ORDER BY type, name
+                     """))
+        {
+            var sql = Normalize(Convert.ToString(row[2], CultureInfo.InvariantCulture));
+
+            builder.Append("ddl|").Append(row[0])
+                .Append('|').Append(row[1])
+                .Append('|').Append(sql)
+                .Append('\n');
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>把 SQL 压成单行：排版变了不算漂移，约束变了才算</summary>
+    private static string Normalize(string? sql) =>
+        string.IsNullOrWhiteSpace(sql)
+            ? string.Empty
+            : string.Join(
+                ' ',
+                sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     private static object Scalar(SqliteConnection connection, string sql)
     {
         using var command = connection.CreateCommand();

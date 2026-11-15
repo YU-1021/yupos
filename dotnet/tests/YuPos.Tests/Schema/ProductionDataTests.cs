@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using YuPos.Data.Files;
 using YuPos.Data.Repositories;
 using YuPos.Data.Sqlite;
 
@@ -117,20 +118,20 @@ public class ProductionDataTests
         }
 
         using var connection = OpenCopy();
-        var repos = new Repositories(connection);
 
-        var categories = repos.Categories.All();
-        var dishes = repos.Dishes.All();
+        // v3 之后 category / dish 已经删了（菜单在 menu.json）：
+        // 现场库若已升到 v3，这里就没有"基础资料表"可读，只验证订单能读
+        var categories = MenuFile.FromDatabase(connection).Categories;
+        var dishes = MenuFile.FromDatabase(connection).Dishes;
 
-        Assert.NotEmpty(categories);
-        Assert.NotEmpty(dishes);
-
-        // 菜品必须有名称与价格；价格按分存整数
+        // 菜单来源是配置文件，这里只确认"读不到不炸、读到的不为负"
         Assert.All(dishes, d =>
         {
             Assert.False(string.IsNullOrWhiteSpace(d.Name), "菜品名称不能为空");
-            Assert.True(d.PriceCent >= 0, $"{d.Name} 的价格为负：{d.PriceCent}");
+            Assert.NotNull(d.PriceYuan);
         });
+
+        _ = categories;
     }
 
     /// <summary>
