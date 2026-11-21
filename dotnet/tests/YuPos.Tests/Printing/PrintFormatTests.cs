@@ -236,7 +236,7 @@ public class PrintFormatTests
     // ─────────────────────────── 厨房单 ───────────────────────────
 
     /// <summary>
-    /// 厨房单版式：标题 / 桌台名 / 分隔线 / <c>菜名  x数量单位</c> / <c>※ 备注</c>。
+    /// 厨房单版式：标题 / 桌台名 / 分隔线 / <c>菜名  x数量单位</c> / 切纸标记。
     /// </summary>
     [Theory]
     [InlineData(KitchenSlipKind.First, "首菜单")]
@@ -251,7 +251,8 @@ public class PrintFormatTests
         Assert.Equal(TextLayout.CenterLeft("6 号桌", 48), lines[1]);
         Assert.Equal(TextLayout.Divider(48), lines[2]);
         Assert.Equal("小炒肉  x2份", lines[3]);
-        Assert.Equal(4, lines.Length);
+        Assert.EndsWith("切纸", lines[4], StringComparison.Ordinal);
+        Assert.Equal(5, lines.Length);
     }
 
     /// <summary>菜名 + 数量 + 备注：三样都要出现在纸上。</summary>
@@ -264,28 +265,34 @@ public class PrintFormatTests
 
         Assert.Equal("小炒肉  x3份", lines[3]);
         Assert.Equal("※ 少辣", lines[4]);
-        Assert.Equal(5, lines.Length);
+        Assert.EndsWith("切纸", lines[5], StringComparison.Ordinal);
+        Assert.Equal(6, lines.Length);
     }
 
-    /// <summary>按斤卖的数量也要带上单位：只写"x1"厨师不知道是一斤还是一份。</summary>
+    /// <summary>按份的数量也要带上单位：只写"x1"厨师不知道是一份还是一瓶。</summary>
     [Fact]
     public void 厨房单数量带单位()
     {
-        var slip = new KitchenSlip(KitchenSlipKind.First, "6 号桌", "蒜蓉小龙虾", 1, "斤");
+        var slip = new KitchenSlip(KitchenSlipKind.First, "6 号桌", "冰镇啤酒", 1, "瓶");
 
-        Assert.Contains("蒜蓉小龙虾  x1斤", KitchenSlipTemplate.RenderText(slip, 48), StringComparison.Ordinal);
+        Assert.Contains("冰镇啤酒  x1瓶", KitchenSlipTemplate.RenderText(slip, 48), StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// 一张纸 = 一个打印任务，且**字节流里没有切纸指令**。
+    /// **每张纸都必须显式发切纸指令**，且一张纸 = 一个打印任务。
     /// </summary>
     /// <remarks>
-    /// 用户 2026-11-01 明确两点：
-    /// 「把每一样菜分别放在不同的打印任务里」+「不需要你写切线」。
-    /// 80mm 机每完成一个任务自己切一刀，我们再发切纸指令只会多切一刀、白费一段纸。
+    /// <para>
+    /// 原来这里断言"字节流里**没有**切纸指令"，理由是"80mm 机每完成一个任务自己切一刀"。
+    /// 现场这台佳博并不切 —— 一晚上的单连成一条纸带（店主 2026-11-21 报的）。
+    /// </para>
+    /// <para>
+    /// 现在：每张末尾 <c>走纸 3 行 + GS V A 00</c>（全切）。
+    /// 反向验证点：把 <c>BuildBuffer</c> 末尾的 <c>Cut</c> 删掉，本用例必红。
+    /// </para>
     /// </remarks>
     [Fact]
-    public void 厨房单不写切纸指令且一张纸一个任务()
+    public void 厨房单每张都发切纸指令()
     {
         var slips = new[]
         {
@@ -298,7 +305,7 @@ public class PrintFormatTests
         {
             var buffer = KitchenSlipTemplate.BuildBuffer(slip, 48);
 
-            Assert.Equal(0, CountCuts(buffer));
+            Assert.Equal(1, CountCuts(buffer));
             Assert.Contains(slip.DishName, KitchenSlipTemplate.RenderText(slip, 48), StringComparison.Ordinal);
         }
 
@@ -308,6 +315,51 @@ public class PrintFormatTests
         Assert.DoesNotContain("米饭", texts[0], StringComparison.Ordinal);
         Assert.Contains("米饭  x3份", texts[1], StringComparison.Ordinal);
         Assert.Contains("冰镇啤酒  x2瓶", texts[2], StringComparison.Ordinal);
+    }
+
+    /// <summary>切纸方式可配：半切 / 不切。</summary>
+    [Fact]
+    public void 切纸方式可配()
+    {
+        var slip = new KitchenSlip(KitchenSlipKind.First, "6 号桌", "小炒肉", 1, "份");
+
+        // 默认全切
+        Assert.Equal(1, CountCuts(KitchenSlipTemplate.BuildBuffer(slip, 48)));
+
+        // 半切：GS V B 00
+        var half = KitchenSlipTemplate.BuildBuffer(slip, 48, cutMode: "partial");
+        Assert.Equal(0, CountCuts(half));
+        Assert.Equal(1, CountSeq(half, [0x1D, 0x56, 0x42, 0x00]));
+
+        // 不切：一条切纸指令都没有
+        var none = KitchenSlipTemplate.BuildBuffer(slip, 48, cutMode: "none");
+        Assert.Equal(0, CountCuts(none));
+        Assert.Equal(0, CountSeq(none, [0x1D, 0x56, 0x42, 0x00]));
+
+        // 旧配置里的数字也认：1 = 半切
+        Assert.Equal(0, CountCuts(KitchenSlipTemplate.BuildBuffer(slip, 48, cutMode: "1")));
+    }
+
+    /// <summary>
+    /// **菜名用双倍字**（店主 2026-11-21：菜名太小），且长菜名按双倍宽折行、不超纸宽。
+    /// </summary>
+    [Fact]
+    public void 厨房单菜名用双倍字且长菜名折行()
+    {
+        var slip = new KitchenSlip(KitchenSlipKind.First, "6 号桌", "招牌蒜蓉小龙虾（大份）", 2, "份");
+
+        var buffer = KitchenSlipTemplate.BuildBuffer(slip, 48);
+
+        // GS ! 0x11 = 双宽双高；出现在菜名之前（标题、桌台、菜名都用它）
+        Assert.True(CountSeq(buffer, [0x1D, 0x21, 0x11]) >= 3);
+
+        // 文本预览里菜名按双倍宽（48/2 = 24 列）折行
+        var lines = KitchenSlipTemplate.RenderText(slip, 48).Split('\n');
+
+        foreach (var line in lines)
+        {
+            Assert.True(TextLayout.Width(line) <= 48, $"超宽行：{line}");
+        }
     }
 
     /// <summary>三种标题必须能按变更类型取到 —— 厨师靠它判断正常做/插单/停做。</summary>
@@ -334,13 +386,25 @@ public class PrintFormatTests
         }
     }
 
-    /// <summary>数一遍字节流里的全切指令（1B 56 41 00 是 half-cut，全切是 1D 56 41 00）</summary>
-    private static int CountCuts(byte[] buffer)
+    /// <summary>数一遍字节流里的全切指令（<c>1D 56 41 00</c> = GS V A 0，全切）</summary>
+    private static int CountCuts(byte[] buffer) => CountSeq(buffer, [0x1D, 0x56, 0x41, 0x00]);
+
+    private static int CountSeq(byte[] haystack, byte[] needle)
     {
         var count = 0;
-        for (var i = 0; i + 3 < buffer.Length; i++)
+        for (var i = 0; i + needle.Length <= haystack.Length; i++)
         {
-            if (buffer[i] == 0x1D && buffer[i + 1] == 0x56 && buffer[i + 2] == 0x41 && buffer[i + 3] == 0x00)
+            var hit = true;
+            for (var j = 0; j < needle.Length; j++)
+            {
+                if (haystack[i + j] != needle[j])
+                {
+                    hit = false;
+                    break;
+                }
+            }
+
+            if (hit)
             {
                 count++;
             }

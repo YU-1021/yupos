@@ -65,7 +65,19 @@ public sealed class PrinterSettingsService
     // ─────────────────────────── 登记 ───────────────────────────
 
     /// <summary>新增一台打印机</summary>
-    public Printer Add(string name, string usage, int paperCols, bool isDefault = false, string? remark = null)
+    /// <param name="name">Windows 里的打印机名</param>
+    /// <param name="usage">用途，见 <see cref="PrinterUsage"/></param>
+    /// <param name="paperCols">纸宽列数（58mm=32 / 80mm=48）</param>
+    /// <param name="isDefault">是否设为该用途的默认机</param>
+    /// <param name="remark">备注</param>
+    /// <param name="cutMode">切纸方式：full / partial / none（空 = 全切）</param>
+    public Printer Add(
+        string name,
+        string usage,
+        int paperCols,
+        bool isDefault = false,
+        string? remark = null,
+        string? cutMode = null)
     {
         var trimmed = (name ?? string.Empty).Trim();
 
@@ -88,7 +100,8 @@ public sealed class PrinterSettingsService
             paperCols,
             becomesDefault,
             true,
-            string.IsNullOrWhiteSpace(remark) ? null : remark.Trim());
+            string.IsNullOrWhiteSpace(remark) ? null : remark.Trim(),
+            NormalizeCutMode(cutMode));
 
         _config.Mutate(document =>
         {
@@ -103,7 +116,19 @@ public sealed class PrinterSettingsService
     }
 
     /// <summary>修改打印机</summary>
-    public void Update(long printerId, string name, string usage, int paperCols, string? remark = null)
+    /// <param name="printerId">打印机 id</param>
+    /// <param name="name">Windows 里的打印机名</param>
+    /// <param name="usage">用途</param>
+    /// <param name="paperCols">纸宽列数</param>
+    /// <param name="remark">备注</param>
+    /// <param name="cutMode">切纸方式：full / partial / none（空 = 保持原值）</param>
+    public void Update(
+        long printerId,
+        string name,
+        string usage,
+        int paperCols,
+        string? remark = null,
+        string? cutMode = null)
     {
         var trimmed = (name ?? string.Empty).Trim();
 
@@ -130,6 +155,9 @@ public sealed class PrinterSettingsService
                 Usage = usage,
                 PaperCols = paperCols,
                 Remark = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim(),
+                CutMode = string.IsNullOrWhiteSpace(cutMode)
+                    ? printer.CutMode
+                    : NormalizeCutMode(cutMode),
                 IsDefault = usageChanged ? false : printer.IsDefault
             };
 
@@ -309,6 +337,25 @@ public sealed class PrinterSettingsService
         {
             throw new DomainValidationException("纸条宽度只能是 32 列（58mm）或 48 列（80mm）");
         }
+    }
+
+    /// <summary>
+    /// 切纸方式收敛成 full / partial / none（空 = 全切）。
+    /// </summary>
+    /// <remarks>
+    /// 不认识的值直接报错，而不是默默当全切 —— 店主以为设了半切、实际在卡刀，
+    /// 那种"设了没用"最难查。
+    /// </remarks>
+    private static string NormalizeCutMode(string? cutMode)
+    {
+        if (string.IsNullOrWhiteSpace(cutMode))
+        {
+            return KitchenSlipTemplate.CutMode.Default;
+        }
+
+        var normalized = KitchenSlipTemplate.CutMode.Normalize(cutMode);
+
+        return normalized;
     }
 
     /// <summary>

@@ -26,8 +26,15 @@ public sealed class Printer
     /// <summary>纸宽列数：58mm=32 列 / 80mm=48 列。排版与截断都依赖它</summary>
     public long PaperCols { get; set; } = 32;
 
-    /// <summary>切纸方式：0 全切 / 1 半切</summary>
-    public long CutMode { get; set; }
+    /// <summary>
+    /// 切纸方式：<c>full</c>（默认）/ <c>partial</c> / <c>none</c>。
+    /// </summary>
+    /// <remarks>
+    /// 80mm 佳博机支持全切 <c>GS V A 00</c> 与半切 <c>GS V B 00</c>，
+    /// 但"每个打印任务是否自动切"的出厂设置因机型而异 ——
+    /// 现场那台默认不切，纸连成一条。留成可配，纸太厚全切卡刀时能改半切。
+    /// </remarks>
+    public string? CutMode { get; set; }
 
     /// <summary>是否该用途下的默认打印机</summary>
     public bool IsDefault { get; set; }

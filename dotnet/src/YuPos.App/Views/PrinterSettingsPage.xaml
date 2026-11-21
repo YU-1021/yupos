@@ -130,6 +130,11 @@
                     <TextBlock Margin="0,10,0,4" Text="纸条宽度" />
                     <ComboBox x:Name="PaperBox" />
 
+                    <TextBlock Margin="0,10,0,4" Text="厨房单切纸方式" />
+                    <ComboBox
+                        x:Name="CutBox"
+                        ToolTip="默认全切。纸太厚、切刀卡住时改成半切；机器本身不支持切刀就选「不切」" />
+
                     <CheckBox
                         x:Name="DefaultCheck"
                         Margin="0,12,0,0"

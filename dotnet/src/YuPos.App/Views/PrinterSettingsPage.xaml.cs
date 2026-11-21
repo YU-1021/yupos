@@ -7,6 +7,7 @@ using System.Windows.Media;
 using YuPos.App.Services;
 using YuPos.Application.Printing;
 using YuPos.Domain;
+using YuPos.Hardware.Printing.Templates;
 using YuPos.Domain.Entities;
 using YuPos.Hardware.Printing;
 
@@ -38,6 +39,7 @@ public partial class PrinterSettingsPage : UserControl
 
         PrinterGrid.ItemsSource = _rows;
         PaperBox.ItemsSource = new[] { "32 列（58mm）", "48 列（80mm）" };
+        CutBox.ItemsSource = new[] { "全切（默认）", "半切（纸厚时用）", "不切（手动撕）" };
 
         Reload();
     }
@@ -84,6 +86,7 @@ public partial class PrinterSettingsPage : UserControl
         ReceiptRadio.IsChecked = row.Printer.Usage == PrinterUsage.Receipt;
         KitchenRadio.IsChecked = row.Printer.Usage == PrinterUsage.Kitchen;
         PaperBox.SelectedIndex = row.Printer.PaperCols == 48 ? 1 : 0;
+        CutBox.SelectedIndex = CutIndexOf(row.Printer.CutMode);
         DefaultCheck.IsChecked = row.Printer.IsDefault;
         RemarkBox.Text = row.Printer.Remark ?? string.Empty;
 
@@ -98,6 +101,7 @@ public partial class PrinterSettingsPage : UserControl
         ReceiptRadio.IsChecked = true;
         KitchenRadio.IsChecked = false;
         PaperBox.SelectedIndex = 0;
+        CutBox.SelectedIndex = 0;
         DefaultCheck.IsChecked = false;
         RemarkBox.Text = string.Empty;
         HideMessage();
@@ -112,10 +116,11 @@ public partial class PrinterSettingsPage : UserControl
 
             // 选厨房机但纸宽还停在 58mm，多半是忘了改 —— 直接按用途给合理默认
             var paperCols = PaperBox.SelectedIndex == 1 ? 48 : 32;
+            var cutMode = CutModeOf(CutBox.SelectedIndex);
     
             if (_editingId is { } id)
             {
-                _printers.Update(id, NameBox.Text, usage, paperCols, RemarkBox.Text);
+                _printers.Update(id, NameBox.Text, usage, paperCols, RemarkBox.Text, cutMode);
 
                 if (DefaultCheck.IsChecked == true)
                 {
@@ -132,7 +137,8 @@ public partial class PrinterSettingsPage : UserControl
                 usage,
                 paperCols,
                 DefaultCheck.IsChecked == true,
-                RemarkBox.Text);
+                RemarkBox.Text,
+                cutMode);
 
             Reload();
             _editingId = printer.Id;
@@ -250,6 +256,22 @@ public partial class PrinterSettingsPage : UserControl
             ShowMessage(ex.Message, isError: true);
         }
     }
+
+    /// <summary>下拉下标 ↔ 切纸方式字符串</summary>
+    private static int CutIndexOf(string? cutMode) =>
+        KitchenSlipTemplate.CutMode.Normalize(cutMode) switch
+        {
+            KitchenSlipTemplate.CutMode.Partial => 1,
+            KitchenSlipTemplate.CutMode.None => 2,
+            _ => 0
+        };
+
+    private static string CutModeOf(int index) => index switch
+    {
+        1 => KitchenSlipTemplate.CutMode.Partial,
+        2 => KitchenSlipTemplate.CutMode.None,
+        _ => KitchenSlipTemplate.CutMode.Full
+    };
 
     private void ShowMessage(string message, bool isError)
     {

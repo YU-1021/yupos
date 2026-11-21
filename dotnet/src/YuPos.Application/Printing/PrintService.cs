@@ -273,7 +273,7 @@ public sealed class PrintService
         foreach (var slip in slips)
         {
             var text = KitchenSlipTemplate.RenderText(slip, cols, _settings.Kitchen.PrintRemark);
-            var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols, _settings.Kitchen.PrintRemark);
+            var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols, _settings.Kitchen.PrintRemark, printer?.CutMode);
 
             // 标签带上"首菜单/加菜单"，诊断文件名就成了 kitchen-first-小炒肉 / kitchen-add-小炒肉。
             // 同一样菜在首菜单与加菜单里各一张时，光看文件名也能分清是哪一张
@@ -632,7 +632,7 @@ public sealed class PrintService
         foreach (var slip in slips)
         {
             var text = KitchenSlipTemplate.RenderText(slip, cols, _settings.Kitchen.PrintRemark);
-            var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols, _settings.Kitchen.PrintRemark);
+            var buffer = KitchenSlipTemplate.BuildBuffer(slip, cols, _settings.Kitchen.PrintRemark, printer?.CutMode);
             var one = Dispatch(
                 JobKitchen, printer, buffer, text, $"补打 {ticket.TicketNo}", cols, files, VerifyFor(deadline));
 

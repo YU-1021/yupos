@@ -85,6 +85,36 @@ public static class KitchenSlipTemplate
     /// <summary>厨房单默认纸宽：80mm = 48 列（用户指定用 80mm 机）</summary>
     public const int DefaultCols = 48;
 
+    /// <summary>
+    /// 切纸方式（写在打印机配置里的字符串）。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么要做成可配</b>：80mm 的佳博机支持全切（<c>GS V A 00</c>）与半切（<c>GS V B 00</c>）
+    /// （厂商 <c>POSDLL</c> 里 <c>POS_CUT_MODE_FULL/PARTIAL</c> 就是这两个值），
+    /// 但**不同机型对"是否每个打印任务自动切"的默认设置不一样** ——
+    /// 现场这台就没切，纸连成一条。写死全切对绝大多数机器是对的，
+    /// 可一旦某台只认半切（纸太厚时全切会卡刀），就得能改，而不是重新编译。
+    /// </remarks>
+    public static class CutMode
+    {
+        public const string Full = "full";
+        public const string Partial = "partial";
+        public const string None = "none";
+
+        /// <summary>默认：全切</summary>
+        public const string Default = Full;
+
+        /// <summary>把配置里的值收敛成三个之一（兼容旧的数字 0/1）</summary>
+        public static string Normalize(string? mode) => mode?.Trim().ToLowerInvariant() switch
+        {
+            None => None,
+            Partial => Partial,
+            "1" => Partial,       // 旧配置里 cutMode 是数字：1 = 半切
+            "0" or "" or null => Full,
+            _ => Default
+        };
+    }
+
     /// <summary>渲染一张厨房单的文本</summary>
     /// <param name="slip">要出的一张（一道菜）</param>
     /// <param name="cols">纸宽列数</param>
@@ -101,9 +131,12 @@ public static class KitchenSlipTemplate
         {
             TextLayout.CenterLeft(slip.Kind, width),
             TextLayout.CenterLeft(slip.TableText, width),
-            TextLayout.Divider(width),
-            QtyLine(slip)
+            TextLayout.Divider(width)
         };
+
+        // 菜名在纸上是双倍字（见 BuildBuffer），文本预览按同样的可用宽度折行，
+        // 这样 txt 里看到的分行与实机一致
+        lines.AddRange(DishLines(slip, width / 2));
 
         // 备注打在菜名下方 —— 这是这张纸存在的另一半理由
         if (printRemark)
@@ -114,6 +147,11 @@ public static class KitchenSlipTemplate
             }
         }
 
+        // 切纸标记：txt 里看不出实机有没有切，至少标出"这里应该断"。
+        // 用短横填满剩余宽度，保证整行不超过纸宽（超了会被打印机折在随机位置）
+        var marker = " 切纸";
+        lines.Add(new string('-', Math.Max(0, width - TextLayout.Width(marker))) + marker);
+
         return string.Join('\n', lines);
     }
 
@@ -121,8 +159,8 @@ public static class KitchenSlipTemplate
     /// 渲染一批厨房单（模拟打印写 .txt 时用）。
     /// </summary>
     /// <remarks>
-    /// 每张之间插一行"✂"标记，让 txt 能看出打印机在哪儿切纸 ——
-    /// 不然三张纸的文本会连成一片，看不出是一道菜一张。
+    /// 每张自己的文本末尾已经带了"切纸"标记（实机也会切），
+    /// 所以这里只是首尾相接，不再额外插分隔行 —— 否则会出现两条切纸标记。
     /// </remarks>
     public static string RenderBatchText(IReadOnlyList<KitchenSlip> slips, int cols = DefaultCols)
     {
@@ -131,7 +169,7 @@ public static class KitchenSlipTemplate
         var width = cols > 0 ? cols : DefaultCols;
         var blocks = slips.Select(s => RenderText(s, width));
 
-        return string.Join($"\n{new string('=', width)} 切纸\n", blocks);
+        return string.Join('\n', blocks);
     }
 
     /// <summary>
@@ -151,7 +189,12 @@ public static class KitchenSlipTemplate
     /// <param name="slip">要出的那一张（一道菜）</param>
     /// <param name="cols">纸宽列数</param>
     /// <param name="printRemark">是否把菜品备注打上去（设置里的「备注打到厨房单」）</param>
-    public static byte[] BuildBuffer(KitchenSlip slip, int cols = DefaultCols, bool printRemark = true)
+    /// <param name="cutMode">切纸方式，见 <see cref="CutMode"/>；默认全切</param>
+    public static byte[] BuildBuffer(
+        KitchenSlip slip,
+        int cols = DefaultCols,
+        bool printRemark = true,
+        string? cutMode = null)
     {
         ArgumentNullException.ThrowIfNull(slip);
 
@@ -168,9 +211,14 @@ public static class KitchenSlipTemplate
 
         builder.Divider('-');
 
-        // 菜名正常字号：双倍会把长菜名截掉，而菜名恰恰是这张纸的内容。
-        // 圈号（① ② …）跟着菜名一起打，与点菜页上那一份对得上
-        builder.Text(QtyLine(slip), boldOn: true);
+        // **菜名双倍字**：这张纸存在的理由就是让厨师看清"要做什么菜"，
+        // 正常字号在 80mm 纸上离一米远就看不清（店主的原话：菜名太小）。
+        // 双倍之后可用宽度只有一半，所以按 width/2 折行，最多 2 行 ——
+        // 直接丢一整行给打印机会在纸边被硬切掉，反而更难认。
+        foreach (var line in DishLines(slip, width / 2))
+        {
+            builder.Text(line, size: 0x11, boldOn: true);
+        }
 
         // 备注加粗放大一档：厨师最容易漏的就是它（漏了就得回锅）
         if (printRemark)
@@ -181,8 +229,34 @@ public static class KitchenSlipTemplate
             }
         }
 
+        // **必须显式切纸**：原来注释写"80mm 机每完成一个任务自己切一刀"，
+        // 现场这台佳博并没有切 —— 一晚上的单连成一条纸带，撕都撕不开。
+        // 先走 3 行让最后一行离开打印头（切刀在打印头前面一点），再发切纸指令。
+        builder.Blank(3);
+
+        var mode = CutMode.Normalize(cutMode);
+        if (mode == CutMode.Full)
+        {
+            builder.Cut(0);
+        }
+        else if (mode == CutMode.Partial)
+        {
+            builder.Cut(1);
+        }
+
         return builder.Build();
     }
+
+    /// <summary>
+    /// 菜名（含数量）按"双倍字可用宽度"折行，最多 2 行。
+    /// </summary>
+    /// <remarks>
+    /// 双倍字一行只能放 <c>width/2</c> 个汉字宽。长菜名（"招牌蒜蓉小龙虾"）
+    /// 不折行就会被打印机在纸边硬切；折成两行，厨师至少能读全。
+    /// 超过两行时用省略号收口，并在备注里能看到完整要求。
+    /// </remarks>
+    private static IReadOnlyList<string> DishLines(KitchenSlip slip, int doubleWidth) =>
+        TextLayout.Wrap(QtyLine(slip), Math.Max(4, doubleWidth), maxLines: 2);
 
     /// <summary>菜名与数量一行：<c>小炒肉  x2份</c></summary>
     private static string QtyLine(KitchenSlip slip) =>

@@ -1,5 +1,7 @@
 using Microsoft.Data.Sqlite;
+using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using YuPos.Data.Sqlite;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
@@ -22,7 +24,44 @@ public sealed record PrinterRow(
     long PaperCols,
     bool IsDefault,
     bool IsEnabled,
-    string? Remark = null);
+    string? Remark = null,
+    [property: JsonConverter(typeof(LenientStringConverter))] string? CutMode = null);
+
+/// <summary>
+/// 宽容读取"可能写成数字的字符串字段"。
+/// </summary>
+/// <remarks>
+/// <b>为什么需要</b>：<c>cutMode</c> 早先是 <c>long</c>（0 全切 / 1 半切），
+/// 现场配置文件里就是 <c>"cutMode": 0</c>。现在它是字符串，
+/// 直接 <c>JsonSerializer</c> 读到数字会抛 <c>JsonException</c> ——
+/// 整个 <c>app-config.json</c> 解析失败 → 回退默认值 → 店主登记的打印机全丢。
+/// 所以数字按字符串读（"0"/"1"），语义由 <c>KitchenSlipTemplate.CutMode.Normalize</c> 再收敛。
+/// </remarks>
+public sealed class LenientStringConverter : JsonConverter<string?>
+{
+    public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.TokenType switch
+        {
+            JsonTokenType.String => reader.GetString(),
+            JsonTokenType.Number => reader.TryGetInt64(out var number)
+                ? number.ToString(CultureInfo.InvariantCulture)
+                : null,
+            JsonTokenType.True => "1",
+            JsonTokenType.False => "0",
+            _ => null
+        };
+
+    public override void Write(Utf8JsonWriter writer, string? value, JsonSerializerOptions options)
+    {
+        if (value is null)
+        {
+            writer.WriteNullValue();
+            return;
+        }
+
+        writer.WriteStringValue(value);
+    }
+}
 
 /// <summary><c>app-config.json</c> 的结构：除菜单以外的一切配置</summary>
 public sealed record AppConfigDocument(
@@ -163,7 +202,7 @@ public static class AppConfigFile
             printers = [.. new SqliteRepository<Printer>(connection, "printer", "id").All()
                 .OrderBy(p => p.Id)
                 .Select(p => new PrinterRow(
-                    p.Id, p.Name, p.Usage, p.PaperCols, p.IsDefault, p.IsEnabled, p.Remark))];
+                    p.Id, p.Name, p.Usage, p.PaperCols, p.IsDefault, p.IsEnabled, p.Remark, p.CutMode))];
         }
 
         return new AppConfigDocument(AppConfigDocument.CurrentFormat, settings, tables, operators, printers);
@@ -194,6 +233,7 @@ public static class AppConfigFile
         IsDefault = row.IsDefault,
         IsEnabled = row.IsEnabled,
         Remark = row.Remark,
+        CutMode = row.CutMode,
         CreatedAt = string.Empty
     };
 
