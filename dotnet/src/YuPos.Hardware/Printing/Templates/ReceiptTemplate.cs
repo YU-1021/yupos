@@ -132,15 +132,18 @@ public static class ReceiptTemplate
         {
             totalCent += row.AmountCent;
 
-            lines.Add(TextLayout.FourCols(
-                // 单位跟着菜名（小炒肉【份】），数量列只留阿拉伯数字 ——
-                // 用户 2026-11-01 要求：数量里混着"份/斤"会让这一列看起来长短不一，
-                // 单位本来就是跟着菜走的，放在名称里更整齐。
-                $"{row.Name}【{row.Unit}】",
-                Money.ToYuanText(row.PriceCent),
-                row.Qty.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                Money.ToYuanText(row.AmountCent),
-                cols));
+            // **小票不印单位**（店主 2026-11-21）：单位一挂上去名称列就更挤，
+            // 58mm 纸上长菜名几乎必被截。数量列本身只有阿拉伯数字，已经够清楚。
+            // 菜名放不下时折行（见 ItemRows），不再用省略号。
+            foreach (var line in TextLayout.ItemRows(
+                         row.Name,
+                         Money.ToYuanText(row.PriceCent),
+                         row.Qty.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                         Money.ToYuanText(row.AmountCent),
+                         cols))
+            {
+                lines.Add(line);
+            }
         }
 
         lines.Add(TextLayout.Divider(cols));

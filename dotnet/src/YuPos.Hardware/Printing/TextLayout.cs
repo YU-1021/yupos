@@ -236,6 +236,61 @@ public static class TextLayout
             + PadLeft(amount, amountWidth);
     }
     /// <summary>
+    /// 小票明细行：菜名放得下就一行；**放不下就折行，绝不省略**。
+    /// </summary>
+    /// <param name="name">菜名（不再带单位，见 <see cref="FourCols"/> 的说明）</param>
+    /// <param name="price">单价文本</param>
+    /// <param name="qty">数量文本</param>
+    /// <param name="amount">金额文本</param>
+    /// <param name="width">纸宽列数</param>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么要折行而不是截断</b>（店主 2026-11-21）：58mm 纸的名称列只有十几列，
+    /// 菜名一被省略号截掉，顾客与小票对不上账："蒜蓉小龙…"到底是哪道菜？
+    /// 金额挤一行也放不下，所以折行时把数字三列留在**最后一行**，前面几行只印菜名，
+    /// 顾客仍然能一眼把菜和钱对上。
+    /// </para>
+    /// <para>
+    /// 数字列宽度仍按内容取（<see cref="FourCols"/> 的规矩）：宁可挤窄菜名列，
+    /// 也不能让金额少一位。
+    /// </para>
+    /// </remarks>
+    public static IReadOnlyList<string> ItemRows(
+        string? name,
+        string? price,
+        string? qty,
+        string? amount,
+        int width)
+    {
+        const int qtyWidth = 5;
+
+        var priceWidth = Math.Max(7, Width(price ?? string.Empty));
+        var amountWidth = Math.Max(7, Width(amount ?? string.Empty));
+        var nameWidth = Math.Max(4, width - qtyWidth - priceWidth - amountWidth);
+
+        // 不设 maxLines：菜名宁可多占一行，也要完整印出来
+        var parts = Wrap(name, nameWidth);
+
+        if (parts.Count <= 1)
+        {
+            return [FourCols(name, price, qty, amount, width)];
+        }
+
+
+        var rows = new List<string>(parts.Count);
+        var trailing = new string(' ', priceWidth + qtyWidth + amountWidth);
+
+        for (var i = 0; i < parts.Count - 1; i++)
+        {
+            rows.Add(PadRight(parts[i], nameWidth) + trailing);
+        }
+
+        rows.Add(FourCols(parts[^1], price, qty, amount, width));
+
+        return rows;
+    }
+
+    /// <summary>
     /// 优惠标注的固定前缀。
     /// </summary>
     /// <remarks>

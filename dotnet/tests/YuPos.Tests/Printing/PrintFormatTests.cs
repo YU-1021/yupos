@@ -87,9 +87,10 @@ public class PrintFormatTests
 
         Assert.Equal(TextLayout.FourCols("名称", "单价", "数量", "金额", 32), lines[9]);
 
-        // 单位跟着菜名（小炒肉【份】），数量列只留阿拉伯数字
-        Assert.Equal(TextLayout.FourCols("小炒肉【份】", "28.00", "2", "56.00", 32), lines[10]);
-        Assert.Equal(TextLayout.FourCols("蒜蓉小龙虾【斤】", "128.00", "1", "128.00", 32), lines[11]);
+        // **小票不印单位**（店主 2026-11-21：带单位名字太长）；
+        // 数量列只有阿拉伯数字，菜名放不下时折行（不省略）
+        Assert.Equal(TextLayout.FourCols("小炒肉", "28.00", "2", "56.00", 32), lines[10]);
+        Assert.Equal(TextLayout.FourCols("蒜蓉小龙虾", "128.00", "1", "128.00", 32), lines[11]);
 
         Assert.Equal(TextLayout.Divider(32), lines[12]);
         // 用 Money 生成金额文本，测试就不必重复"用哪个货币符号"这个决定
@@ -100,22 +101,53 @@ public class PrintFormatTests
     }
 
     /// <summary>
-    /// 单位写在名称里（<c>小炒肉【份】</c>），数量列只有数字。
+    /// 小票**不印单位**，数量列只有数字（店主 2026-11-21）。
     /// </summary>
     /// <remarks>
-    /// 用户 2026-11-01 要求。按斤卖的菜单位尤其重要 ——
-    /// 只写"1"顾客看不懂是一斤还是一份，所以单位不能丢，只是换了位置放。
+    /// 原来单位跟在菜名后面（<c>小炒肉【份】</c>），58mm 纸的名称列本来就窄，
+    /// 挂上单位后长菜名几乎必被截断。店主定稿：小票不用打单位。
     /// </remarks>
     [Fact]
-    public void 小票名称带单位而数量只有数字()
+    public void 小票不打单位()
     {
         var text = ReceiptTemplate.RenderText(Receipt());
 
-        Assert.Contains("小炒肉【份】", text, StringComparison.Ordinal);
-
-        // 数量列干净：不再出现"2份"这种数字带单位的写法
+        Assert.DoesNotContain("【份】", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("【斤】", text, StringComparison.Ordinal);
         Assert.DoesNotContain("2份", text, StringComparison.Ordinal);
         Assert.DoesNotContain("1斤", text, StringComparison.Ordinal);
+
+        // 菜名本身完整在
+        Assert.Contains("小炒肉", text, StringComparison.Ordinal);
+        Assert.Contains("蒜蓉小龙虾", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// **长菜名折行，不省略**（店主 2026-11-21："实在打不下的菜名换行不要省略"）。
+    /// </summary>
+    /// <remarks>
+    /// 被省略号截掉的菜名，顾客对不上账："蒜蓉小龙…"到底是哪道菜？
+    /// 折行时数字三列留在最后一行，顾客仍能把菜和钱对上。
+    /// 反向验证点：把 <c>ItemRows</c> 改回只调 <c>FourCols</c>（截断），本用例必红。
+    /// </remarks>
+    [Fact]
+    public void 长菜名折行不省略()
+    {
+        var longName = "招牌蒜蓉小龙虾（大份）";
+
+        var rows = TextLayout.ItemRows(longName, "128.00", "1", "128.00", 32);
+
+        // 折成多行
+        Assert.True(rows.Count > 1, "长菜名应该折行");
+
+        // 拼起来菜名一个字符都不少，也没有省略号
+        var joined = string.Concat(rows).Replace(" ", string.Empty, StringComparison.Ordinal);
+        Assert.Contains(longName, joined, StringComparison.Ordinal);
+        Assert.DoesNotContain('…', string.Join(string.Empty, rows));
+
+        // 每行都不超纸宽，金额完整出现在最后一行
+        Assert.All(rows, r => Assert.True(TextLayout.Width(r) <= 32, $"超宽行：{r}"));
+        Assert.Contains("128.00", rows[^1], StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -133,18 +165,33 @@ public class PrintFormatTests
     /// 想让菜名完整，登记一台 80mm 的小票机即可。
     /// </para>
     /// </remarks>
+    /// <summary>
+    /// 窄纸上的长菜名：**折行，不再截断**（店主 2026-11-21）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 原来这里断言"58mm 会截断、80mm 放得下"，那是"四列 + 窄纸"的妥协。
+    /// 店主定稿：实在打不下的菜名换行、不要省略 —— 被截掉的菜名顾客对不上账。
+    /// </para>
+    /// <para>
+    /// <b>仍然不为了塞下菜名去压缩金额列</b>：金额列要放得下 9999.99，
+    /// 压窄了遇到大额就串列，那比菜名多占一行严重得多。
+    /// </para>
+    /// </remarks>
     [Fact]
-    public void 长菜名在58mm会截断而在80mm放得下()
+    public void 窄纸长菜名折行而不是截断()
     {
         var narrow = ReceiptTemplate.RenderText(Receipt(32));
         var wide = ReceiptTemplate.RenderText(Receipt(48));
 
-        // 58mm：截断了（带省略号），但行宽仍然守规矩
-        Assert.DoesNotContain("蒜蓉小龙虾【斤】", narrow, StringComparison.Ordinal);
-        Assert.All(narrow.Split('\n'), l => Assert.True(TextLayout.Width(l) <= 32, $"超宽行：{l}"));
+        // 两种纸宽都完整出现菜名，都没有省略号
+        foreach (var text in new[] { narrow, wide })
+        {
+            Assert.Contains("蒜蓉小龙虾", text.Replace(" ", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
+            Assert.DoesNotContain('…', text);
+        }
 
-        // 80mm：完整显示
-        Assert.Contains("蒜蓉小龙虾【斤】", wide, StringComparison.Ordinal);
+        Assert.All(narrow.Split('\n'), l => Assert.True(TextLayout.Width(l) <= 32, $"超宽行：{l}"));
         Assert.All(wide.Split('\n'), l => Assert.True(TextLayout.Width(l) <= 48, $"超宽行：{l}"));
     }
 
@@ -250,7 +297,7 @@ public class PrintFormatTests
         Assert.Equal(TextLayout.CenterLeft(expectedTitle, 48), lines[0]);
         Assert.Equal(TextLayout.CenterLeft("6 号桌", 48), lines[1]);
         Assert.Equal(TextLayout.Divider(48), lines[2]);
-        Assert.Equal("小炒肉  x2份", lines[3]);
+        Assert.Equal("小炒肉  x2份", lines[3].Trim());
         Assert.EndsWith("切纸", lines[4], StringComparison.Ordinal);
         Assert.Equal(5, lines.Length);
     }
@@ -263,7 +310,7 @@ public class PrintFormatTests
 
         var lines = KitchenSlipTemplate.RenderText(slip, 48).Split('\n').Select(l => l.TrimEnd()).ToArray();
 
-        Assert.Equal("小炒肉  x3份", lines[3]);
+        Assert.Equal("小炒肉  x3份", lines[3].Trim());
         Assert.Equal("※ 少辣", lines[4]);
         Assert.EndsWith("切纸", lines[5], StringComparison.Ordinal);
         Assert.Equal(6, lines.Length);
@@ -360,6 +407,30 @@ public class PrintFormatTests
         {
             Assert.True(TextLayout.Width(line) <= 48, $"超宽行：{line}");
         }
+    }
+
+    /// <summary>
+    /// **标题比菜名小一档、菜名居中**（店主 2026-11-21）。
+    /// </summary>
+    /// <remarks>
+    /// 标题（首菜单/加菜单）原来是双倍宽，把半张纸撑满；
+    /// 店主说"「菜单」两个字可以调小" —— 改成双高不双宽。
+    /// 菜名反倒要醒目、并且居中。
+    /// </remarks>
+    [Fact]
+    public void 厨房单标题比菜名小且菜名居中()
+    {
+        var slip = new KitchenSlip(KitchenSlipKind.First, "6 号桌", "小炒肉", 2, "份");
+
+        // 文本预览：菜名那一行居中
+        var lines = KitchenSlipTemplate.RenderText(slip, 48).Split('\n');
+        Assert.Equal(TextLayout.CenterLeft("小炒肉  x2份", 48), lines[3]);
+
+        // 字节流：标题用 0x01（双高），菜名用 0x11（双倍）
+        var buffer = KitchenSlipTemplate.BuildBuffer(slip, 48);
+
+        Assert.True(CountSeq(buffer, [0x1D, 0x21, 0x01]) >= 1, "标题应该用双高字号");
+        Assert.True(CountSeq(buffer, [0x1D, 0x21, 0x11]) >= 2, "桌台与菜名应该用双倍字号");
     }
 
     /// <summary>三种标题必须能按变更类型取到 —— 厨师靠它判断正常做/插单/停做。</summary>

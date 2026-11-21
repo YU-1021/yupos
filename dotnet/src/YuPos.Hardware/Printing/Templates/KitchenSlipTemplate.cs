@@ -129,14 +129,18 @@ public static class KitchenSlipTemplate
         var width = cols > 0 ? cols : DefaultCols;
         var lines = new List<string>
         {
+            // 标题缩一档（双高、正常宽）：店主 2026-11-21 "「菜单」两个字可以调小"。
+            // 菜名才是厨师真正要看的，标题不需要和它抢纸面
             TextLayout.CenterLeft(slip.Kind, width),
             TextLayout.CenterLeft(slip.TableText, width),
             TextLayout.Divider(width)
         };
 
-        // 菜名在纸上是双倍字（见 BuildBuffer），文本预览按同样的可用宽度折行，
-        // 这样 txt 里看到的分行与实机一致
-        lines.AddRange(DishLines(slip, width / 2));
+        // 菜名在纸上是双倍字且居中（见 BuildBuffer），文本预览照同样规则折行、居中
+        foreach (var line in DishLines(slip, width / 2))
+        {
+            lines.Add(TextLayout.CenterLeft(line, width));
+        }
 
         // 备注打在菜名下方 —— 这是这张纸存在的另一半理由
         if (printRemark)
@@ -203,21 +207,22 @@ public static class KitchenSlipTemplate
 
         builder.Blank(1);
 
-        // 标题（首菜单/加菜单）双倍居中：厨师一眼看到是新菜还是插单
-        builder.Text(slip.Kind, TextAlign.Center, size: 0x11, boldOn: true);
+        // 标题（首菜单/加菜单/退菜单）**双高不双宽**：店主 2026-11-21 让标题小一点。
+        // 双倍宽会把"首菜单"撑满半张纸，而厨师真正要认的是下面的菜名
+        builder.Text(slip.Kind, TextAlign.Center, size: 0x01, boldOn: true);
 
-        // 桌台名也双倍：服务员撕下纸就能对上桌
+        // 桌台名仍双倍：服务员撕下纸就能对上桌
         builder.Text(slip.TableText, TextAlign.Center, size: 0x11, boldOn: true);
 
         builder.Divider('-');
 
-        // **菜名双倍字**：这张纸存在的理由就是让厨师看清"要做什么菜"，
+        // **菜名双倍字且居中**：这张纸存在的理由就是让厨师看清"要做什么菜"，
         // 正常字号在 80mm 纸上离一米远就看不清（店主的原话：菜名太小）。
-        // 双倍之后可用宽度只有一半，所以按 width/2 折行，最多 2 行 ——
+        // 双倍之后可用宽度只有一半，所以按 width/2 折行 ——
         // 直接丢一整行给打印机会在纸边被硬切掉，反而更难认。
         foreach (var line in DishLines(slip, width / 2))
         {
-            builder.Text(line, size: 0x11, boldOn: true);
+            builder.Text(line, TextAlign.Center, size: 0x11, boldOn: true);
         }
 
         // 备注加粗放大一档：厨师最容易漏的就是它（漏了就得回锅）
