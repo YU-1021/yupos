@@ -17,6 +17,24 @@ public enum SpoolDecision
 }
 
 /// <summary>
+/// "事后复核"的结论（不是轮询等待，而是过一段时间回来问一次）。
+/// </summary>
+public enum RecheckVerdict
+{
+    /// <summary>作业已离开队列、期间没有错误位 —— 可以认定打出来了</summary>
+    Delivered,
+
+    /// <summary>还在队列里排队/正在打</summary>
+    StillPrinting,
+
+    /// <summary>作业带着错误位（缺纸/脱机/暂停/被删…），打不出来了</summary>
+    Failed,
+
+    /// <summary>这次查不动（权限不足 / 后台重启 / RPC 断）—— 既不算成功也不算失败</summary>
+    Unknown
+}
+
+/// <summary>
 /// 判定"这一张纸到底出没出来"的纯函数。
 /// </summary>
 /// <remarks>
@@ -85,6 +103,49 @@ public static class SpoolJobProbe
         }
 
         return waitedMs >= timeoutMs ? SpoolDecision.Unverified : SpoolDecision.KeepWaiting;
+    }
+
+    /// <summary>
+    /// 事后复核一次作业状态（用于"已提交未确认"的工单过一会儿回来问一次）。
+    /// </summary>
+    /// <param name="stillQueued">作业还在队列里吗（<c>GetJob</c> 找得到）</param>
+    /// <param name="jobStatus">作业状态位；不在队列里时传 0</param>
+    /// <param name="lookupFailed">这次查询本身失败了（权限不足 / RPC 断 / 句柄失效）</param>
+    /// <remarks>
+    /// <para>
+    /// <b>和 <see cref="Judge"/> 的区别</b>：<c>Judge</c> 是"投递后原地等"，
+    /// 等不到就说"未确认"；这里是"过几秒再问"，所以
+    /// 「还在队列里」是 <see cref="RecheckVerdict.StillPrinting"/>（继续等下一次），
+    /// 而不是"没打出来"。
+    /// </para>
+    /// <para>
+    /// <b>查不动绝不能算成功</b>：这是整条链上最贵的一个错误 ——
+    /// 权限不足或打印后台重启时判成"打出来了"，厨房那张纸就永远不会有人去补。
+    /// 所以 <paramref name="lookupFailed"/> 优先于其它一切条件。
+    /// </para>
+    /// </remarks>
+    public static RecheckVerdict Recheck(bool stillQueued, uint jobStatus, bool lookupFailed = false)
+    {
+        if (lookupFailed)
+        {
+            return RecheckVerdict.Unknown;
+        }
+
+        // 有些驱动会保留已打完的作业并置上 PRINTED/COMPLETE：先认它，别让人白补一张
+        if (stillQueued &&
+            (jobStatus & (SpoolJobStatusBits.Printed | SpoolJobStatusBits.Complete)) != 0)
+        {
+            return RecheckVerdict.Delivered;
+        }
+
+        if (!stillQueued)
+        {
+            return RecheckVerdict.Delivered;
+        }
+
+        return HasFatalJobStatus(jobStatus, out _)
+            ? RecheckVerdict.Failed
+            : RecheckVerdict.StillPrinting;
     }
 
     /// <summary>

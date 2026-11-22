@@ -59,7 +59,7 @@ public class DiscountBackfillTests : IDisposable
 
         DatabaseMigrator.Migrate(connection);
 
-        Assert.Equal(5, DatabaseMigrator.GetSchemaVersion(connection));
+        Assert.Equal(Migrations.LatestVersion, DatabaseMigrator.GetSchemaVersion(connection));
 
         // 已收款的单：让价 = 2800 - 2500
         Assert.Equal(300, Scalar(connection, "SELECT discount_cent FROM \"order\" WHERE id = 1;"));

@@ -81,6 +81,19 @@ public static class DatabaseMigrator
                 "用 YuPos.App --reset-db 重建（会先自动备份），或直接删除数据库文件。");
         }
 
+        // **版本号撞车**：旧谱系（Node 版）的库 user_version 恰好也是 6
+        // （2026-11-01 把 6 个迁移合并成了 v1 基线，所以那时现场的库标着 v6）。
+        // 现在本程序自己也走到 v6 了 —— 光比版本号会把旧库当成"已经是最新"，
+        // 然后在缺列的表上乱写。所以再看一眼结构：
+        // 旧谱系有 dish/category 这些**v3 已删除**的配置表，且没有 order_seq。
+        if (from > 0 && from == Migrations.LatestVersion && LooksLikeForeignLineage(connection))
+        {
+            throw new InvalidOperationException(
+                $"这个库看起来是旧版程序（Node 版）建的：版本号 v{from} 与本程序当前版本相同，" +
+                "但结构完全不同（还留着 dish/category 等配置表）。" +
+                "请用 YuPos.App --reset-db 重建（会先自动备份），或直接删除数据库文件。");
+        }
+
         var applied = new List<string>();
 
         // 有存量数据要升级时，先在线备份整库（SQLite backup API 会连 WAL 一起处理，
@@ -175,6 +188,30 @@ public static class DatabaseMigrator
         using var command = connection.CreateCommand();
         command.CommandText = $"PRAGMA foreign_keys = {(enabled ? "ON" : "OFF")};";
         command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// 这个库是不是"旧谱系"（Node 版）的结构。
+    /// </summary>
+    /// <remarks>
+    /// 判据取两条<b>结构性</b>事实，而不是版本号（版本号会撞车）：
+    /// 旧谱系还留着 <c>dish</c>/<c>category</c> 这些 v3 已经删掉的配置表，
+    /// 而本程序的库一定有 <c>order_seq</c>（单号流水）。
+    /// </remarks>
+    private static bool LooksLikeForeignLineage(SqliteConnection connection) =>
+        HasTable(connection, "dish") ||
+        HasTable(connection, "category") ||
+        !HasTable(connection, "order_seq");
+
+    /// <summary>某张表在不在（只看用户表）</summary>
+    private static bool HasTable(SqliteConnection connection, string name)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1;";
+        command.Parameters.AddWithValue("$name", name);
+
+        return command.ExecuteScalar() is not null;
     }
 
     /// <summary>

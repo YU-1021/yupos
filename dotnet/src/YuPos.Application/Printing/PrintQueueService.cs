@@ -70,7 +70,18 @@ public sealed record PrintQueueRow(
     string? ErrMsg,
     bool CanReprint,
     bool CanVoid,
-    string? ReprintBlockedReason);
+    string? ReprintBlockedReason)
+{
+    /// <summary>
+    /// 是不是"已提交、还没确认"（而不是明确失败）。
+    /// </summary>
+    /// <remarks>
+    /// 界面上这两种要说不同的话：未确认意味着纸可能已经出来了，
+    /// 说成"失败"会让人补打一张，厨房就收到两份同样的单。
+    /// 程序会在几秒后回打印后台核对，出来就自动转成"已打印"。
+    /// </remarks>
+    public bool IsUnconfirmed => string.Equals(Status, TicketStatus.Unconfirmed, StringComparison.Ordinal);
+}
 
 /// <summary>队列查询结果（分页）。</summary>
 public sealed record PrintQueueResult(

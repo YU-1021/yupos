@@ -40,19 +40,45 @@ public readonly record struct PrintVerifyOptions(bool Enabled, int TimeoutMs)
 /// <param name="FilePath">模拟模式下写出的 txt 路径</param>
 /// <param name="BinaryPath">模拟模式下写出的 bin 路径</param>
 /// <param name="CostMs">耗时（毫秒）</param>
+/// <param name="JobId">
+/// 打印后台的作业号（<b>事后复核靠它</b>）。
+/// 没有作业号就没法回答"过一会儿纸出来了没"，只能一直显示失败。
+/// </param>
+/// <param name="PrinterName">投给的打印机名（复核时要按名字重新打开）</param>
 public readonly record struct PrintResult(
     PrintDelivery Delivery,
     bool Simulated,
     string Message,
     string? FilePath = null,
     string? BinaryPath = null,
-    long CostMs = 0)
+    long CostMs = 0,
+    uint? JobId = null,
+    string? PrinterName = null)
 {
     /// <summary>是否**已确认**出纸（只有这一档算成功）</summary>
     public bool Confirmed => Delivery == PrintDelivery.Confirmed;
 
     /// <summary>是否明确失败</summary>
     public bool Failed => Delivery == PrintDelivery.Failed;
+}
+
+/// <summary>
+/// 一次"事后复核"的原始观测结果（判定在 <see cref="SpoolJobProbe.Recheck"/>）。
+/// </summary>
+/// <param name="Completed">作业已不在队列且查询没出错</param>
+/// <param name="StillQueued">作业还在队列里</param>
+/// <param name="Status">作业状态位</param>
+/// <param name="LookupFailed">这次查询本身失败了</param>
+/// <param name="LastError">失败时的 Win32 错误码</param>
+public readonly record struct SpoolRecheck(
+    bool Completed,
+    bool StillQueued,
+    uint Status,
+    bool LookupFailed,
+    int LastError)
+{
+    /// <summary>本机不支持复核（非 Windows / 没作业号）：按"查不动"处理，绝不当作成功</summary>
+    public static SpoolRecheck NotSupported => new(false, false, 0, true, 0);
 }
 
 /// <summary>
@@ -261,7 +287,8 @@ public static class RawPrinter
                     PrintDelivery.Failed,
                     false,
                     $"打印机现在打不出纸：{string.Join("；", before.Problems)}",
-                    CostMs: Environment.TickCount64 - started);
+                    CostMs: Environment.TickCount64 - started,
+                    PrinterName: printerName);
             }
 
             var docInfo = new DocInfo
@@ -311,8 +338,14 @@ public static class RawPrinter
             EndDocPrinter(handle);
             documentStarted = false;
 
-            // ③ 确认：作业离开队列且期间没有错误位才算"打出来了"
-            return Verify(handle, jobId, options, started);
+            // ③ 确认：作业离开队列且期间没有错误位才算"打出来了"。
+            // **把作业号带回去**：过几秒还要凭它回来复核（打印机预热慢时，
+            // 这里往往只能得出"已提交未确认"，纸是后来才出来的）
+            return Verify(handle, jobId, options, started) with
+            {
+                JobId = jobId == 0 ? null : jobId,
+                PrinterName = printerName
+            };
         }
         finally
         {
@@ -335,6 +368,46 @@ public static class RawPrinter
     }
 
     // ─────────────────────────── 送达确认 ───────────────────────────
+
+    /// <summary>
+    /// 事后复核一个作业（不投递，只查）。
+    /// </summary>
+    /// <param name="printerName">打印机名</param>
+    /// <param name="jobId">当初 <see cref="Send"/> 拿到的作业号</param>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么需要它</b>：打印机预热慢时，投递后 3 秒内作业还在队列里，
+    /// 程序只能报"已提交未确认"，然后这个"未确认"就一直挂着 ——
+    /// 纸其实过一会儿就出来了，但界面上还写着失败。
+    /// 有了这个入口，程序可以过几秒回来问一次，纸出来了就把状态改成"已打印"。
+    /// </para>
+    /// <para>
+    /// <b>只有"作业确实离队"才算完成</b>：<see cref="ReadJob"/> 已把
+    /// 87/1784（作业不在）与其它错误（权限/RPC）分开，这里不重复判断。
+    /// </para>
+    /// </remarks>
+    public static SpoolRecheck Probe(string printerName, uint jobId)
+    {
+        if (!IsSupported || string.IsNullOrWhiteSpace(printerName) || jobId == 0)
+        {
+            return SpoolRecheck.NotSupported;
+        }
+
+        if (!OpenPrinter(printerName, out var handle, IntPtr.Zero))
+        {
+            return new SpoolRecheck(false, false, 0, true, Marshal.GetLastWin32Error());
+        }
+
+        try
+        {
+            var job = ReadJob(handle, jobId);
+            return new SpoolRecheck(!job.LookupFailed && !job.StillQueued, job.StillQueued, job.Status, job.LookupFailed, job.LastError);
+        }
+        finally
+        {
+            ClosePrinter(handle);
+        }
+    }
 
     /// <summary>轮询作业状态直到有结论（判定规则在 <see cref="SpoolJobProbe"/>）。</summary>
     private static PrintResult Verify(IntPtr handle, uint jobId, PrintVerifyOptions options, long started)

@@ -118,15 +118,35 @@ public sealed record FailedPrintJob(
     string CreatedAt,
     string Status = TicketStatus.Fail)
 {
-    // ↓ 界面直接绑这三个：模板里写绑定表达式容易漏字段，
-    //   之前这里绑的是不存在的 TitleText / DetailText，列表于是显示一片空白。
-    public string TitleText => $"{TicketNo}　{TableText}　{ItemCount} 张　{StatusText}";
+    /// <summary>
+    /// 是不是"已提交、还没确认"（而不是明确失败）。
+    /// </summary>
+    /// <remarks>
+    /// <b>两者要分开说</b>：未确认意味着"纸可能已经出来了，只是当时没等到证据"，
+    /// 界面上说成"打印失败"会让人去补打一张 —— 结果厨房收到两张同样的单。
+    /// </remarks>
+    public bool IsUnconfirmed => string.Equals(Status, TicketStatus.Unconfirmed, StringComparison.Ordinal);
+}
 
-    public string DetailText => $"{PrinterName}　{OrderNo}　{CreatedAt}";
-
-    public string ErrorText => Error;
-
-    public string StatusText => Status == TicketStatus.Unconfirmed ? "已提交未确认" : "未送达";
+/// <summary>
+/// 与打印后台核对一次的结果。
+/// </summary>
+/// <param name="Checked">这次核对的工单数</param>
+/// <param name="Promoted">被改成"已打印"的工单数</param>
+/// <param name="StillPrinting">还在队列里、继续等的工单数</param>
+/// <param name="Failed">作业带错误位、确认没打出来的工单数</param>
+/// <param name="Unknown">查不动（权限/RPC）的工单数 —— 状态未改</param>
+public sealed record SpoolSyncResult(
+    int Checked,
+    int Promoted,
+    int StillPrinting,
+    int Failed,
+    int Unknown)
+{
+    /// <summary>一句话汇报（界面上直接用）</summary>
+    public string Text => Checked == 0
+        ? "没有需要核对的工单"
+        : $"核对了 {Checked} 张：确认出纸 {Promoted}·仍在排队 {StillPrinting}·确认失败 {Failed}·查不动 {Unknown}";
 }
 
 /// <summary>
@@ -177,6 +197,9 @@ public sealed class PrintService
     private readonly Func<DateTime> _now;
     private readonly CriticalSink? _sink;
 
+    /// <summary>事后复核打印作业的探针（生产传 <c>RawPrinter.Probe</c>，测试可换假的）</summary>
+    private readonly Func<string, uint, SpoolRecheck> _probe;
+
     /// <summary>正在补打的工单（防双击 / 防两个入口同时打同一张）</summary>
     private readonly Lock _reprintingGate = new();
 
@@ -190,7 +213,8 @@ public sealed class PrintService
         MenuCatalog menu,
         AppConfigStore config,
         Func<DateTime>? now = null,
-        CriticalSink? sink = null)
+        CriticalSink? sink = null,
+        Func<string, uint, SpoolRecheck>? probe = null)
     {
         _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
         _orders = orders ?? throw new ArgumentNullException(nameof(orders));
@@ -198,6 +222,7 @@ public sealed class PrintService
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _now = now ?? (() => AppTime.Now);
         _sink = sink;
+        _probe = probe ?? RawPrinter.Probe;
         _printers = new PrinterResolver(
             config ?? throw new ArgumentNullException(nameof(config)),
             menu ?? throw new ArgumentNullException(nameof(menu)));
@@ -267,6 +292,11 @@ public sealed class PrintService
         var confirmed = 0;
         var submitted = 0;
 
+        // **把每张纸的作业号攒起来**：打印机预热慢时这里只能得出"已提交未确认"，
+        // 过几秒要靠这些作业号回打印后台问"还在不在"（见 SyncSpoolerStatuses）。
+        // 没有作业号，那个"未确认"就会永远挂着 —— 而纸其实已经出来了。
+        var jobIds = new List<uint>();
+
         // 整批共用一份"确认预算"（见 VerifyFor）：打印机离线时不至于每张各卡 2 秒
         var deadline = Environment.TickCount64 + BatchVerifyBudgetMs;
 
@@ -278,6 +308,11 @@ public sealed class PrintService
             // 标签带上"首菜单/加菜单"，诊断文件名就成了 kitchen-first-小炒肉 / kitchen-add-小炒肉。
             // 同一样菜在首菜单与加菜单里各一张时，光看文件名也能分清是哪一张
             var one = Dispatch(JobKitchen, printer, buffer, text, SlipLabel(slip), cols, files, VerifyFor(deadline));
+
+            if (one.JobId is { } id)
+            {
+                jobIds.Add(id);
+            }
 
             switch (one.Delivery)
             {
@@ -305,7 +340,7 @@ public sealed class PrintService
         // 就会留下"纸已经出来了、但明细还是待出单"的状态 —— 收银员再点一次就重复出纸。
         _orders.MarkKitchenDispatched(orderId, plan.RowIds, ticketId);
 
-        UpdateTicketStatus(ticketId, TicketStatusOf(confirmed, submitted, slips.Count), message);
+        UpdateTicketStatus(ticketId, TicketStatusOf(confirmed, submitted, slips.Count), message, jobIds);
 
         // 日志是旁路：写不进去也要把结论带回界面并上报，不许反过来打断主流程
         TryRecordLog(orderId, JobKitchen, printer, cols, slips.Count, verdict, message, operatorId);
@@ -321,12 +356,38 @@ public sealed class PrintService
             failures.Count == 0 ? null : failuresText,
             _now);
 
+        // 出单结束顺手核对一次：上一批"已提交未确认"的纸很可能正好在这时候出来
+        SyncQuietly();
+
         return new PrintOutcome(
             JobKitchen,
             verdict,
             $"{message}（{kinds}）",
             [ticketId],
             files);
+    }
+
+    /// <summary>
+    /// 顺手核对一次打印后台；任何异常都吞掉。
+    /// </summary>
+    /// <remarks>
+    /// 核对是旁路：查不动（权限/RPC）或本机没打印机时，绝不能让一次已经完成的出单失败。
+    /// 真正的"要不要继续查"由界面上的计时器决定，这里只是尽量早地清掉"未确认"。
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "打印后台核对是旁路动作：失败只能下次再查，不能让已完成的出单失败。")]
+    private void SyncQuietly()
+    {
+        try
+        {
+            SyncSpoolerStatuses();
+        }
+        catch (Exception)
+        {
+            // 见注释
+        }
     }
 
     /// <summary>
@@ -741,6 +802,196 @@ public sealed class PrintService
         ];
     }
 
+    /// <summary>
+    /// 与 Windows 打印后台核对"已提交未确认"的工单 —— 纸出来了就把状态改成成功。
+    /// </summary>
+    /// <param name="since">只核对这个时间之后创建的工单（默认 24 小时）</param>
+    /// <remarks>
+    /// <para>
+    /// <b>解决的是真实现场问题</b>（店主 2026-11-22）：打印机预热慢，投递后 3 秒内
+    /// 作业还在队列里，程序只能报"已提交未确认"，界面就显示成失败；
+    /// 过一会儿纸出来了，可那个失败提示一直挂着 —— 因为程序从来没回头再看一眼。
+    /// </para>
+    /// <para>
+    /// <b>判定交给纯函数</b>（<see cref="SpoolJobProbe.Recheck"/>）：
+    /// 作业离队 → 打出来了；还在队列 → 继续等；带错误位 → 真失败；
+    /// <b>查不动（权限/RPC）→ 什么都不改</b>，绝不能把"查不动"当成"打完了"。
+    /// </para>
+    /// <para>
+    /// <b>不补纸、只改状态</b>：店主定稿"机器不许偷偷重打"，这里只把已经出来的纸
+    /// 记成成功，不投递任何东西。
+    /// </para>
+    /// <para>
+    /// 幂等：成功的工单不再查；没有作业号的（模拟打印 / 关掉送达确认）跳过。
+    /// </para>
+    /// </remarks>
+    public SpoolSyncResult SyncSpoolerStatuses(TimeSpan? since = null)
+    {
+        var from = AppTime.ToDbText(_now() - (since ?? TimeSpan.FromHours(24)));
+
+        var checkedCount = 0;
+        var promoted = 0;
+        var stillPrinting = 0;
+        var failed = 0;
+        var unknown = 0;
+
+        var candidates = _repos.PrintTickets.All()
+            .Where(t => t.Status is TicketStatus.Unconfirmed or TicketStatus.Fail)
+            .Where(t => string.CompareOrdinal(t.CreatedAt, from) >= 0)
+            .Where(t => ParseJobIds(t.JobIds).Count > 0)
+            .ToArray();
+
+        foreach (var ticket in candidates)
+        {
+            checkedCount++;
+
+            var verdict = RecheckTicket(ticket);
+
+            switch (verdict)
+            {
+                case RecheckVerdict.Delivered:
+                    PromoteToSuccess(ticket);
+                    promoted++;
+                    break;
+
+                case RecheckVerdict.Failed:
+                    MarkStillFailed(ticket);
+                    failed++;
+                    break;
+
+                case RecheckVerdict.StillPrinting:
+                    stillPrinting++;
+                    break;
+
+                default:
+                    unknown++;
+                    break;
+            }
+        }
+
+        if (promoted > 0)
+        {
+            _sink.Report(
+                Steps.PrintKitchen,
+                StepVerdict.Ok,
+                $"与打印后台核对：{promoted} 张纸已确认出来（原来的「未确认」已改正）",
+                orderId: null,
+                orderNo: null,
+                detail: null,
+                _now);
+        }
+
+        return new SpoolSyncResult(checkedCount, promoted, stillPrinting, failed, unknown);
+    }
+
+    /// <summary>
+    /// 一张工单的所有作业一起判：有一个没离队就还在打，有一个带错误位就是失败。
+    /// </summary>
+    /// <remarks>
+    /// 顺序：<b>失败优先于仍在打印</b>（缺纸/脱机的作业不会自己好，先说出来人才能去处理），
+    /// <b>查不动优先于一切</b>（不知道就不能改状态）。
+    /// </remarks>
+    private RecheckVerdict RecheckTicket(PrintTicket ticket)
+    {
+        var jobIds = ParseJobIds(ticket.JobIds);
+        var printerName = ticket.PrinterName ?? string.Empty;
+
+        var anyFailed = false;
+        var anyStill = false;
+        var anyUnknown = false;
+
+        foreach (var jobId in jobIds)
+        {
+            var probe = _probe(printerName, jobId);
+            var one = SpoolJobProbe.Recheck(probe.StillQueued, probe.Status, probe.LookupFailed);
+
+            switch (one)
+            {
+                case RecheckVerdict.Failed:
+                    anyFailed = true;
+                    break;
+
+                case RecheckVerdict.StillPrinting:
+                    anyStill = true;
+                    break;
+
+                case RecheckVerdict.Unknown:
+                    anyUnknown = true;
+                    break;
+            }
+        }
+
+        if (anyUnknown)
+        {
+            return RecheckVerdict.Unknown;
+        }
+
+        if (anyFailed)
+        {
+            return RecheckVerdict.Failed;
+        }
+
+        return anyStill ? RecheckVerdict.StillPrinting : RecheckVerdict.Delivered;
+    }
+
+    /// <summary>把"其实已经打出来"的工单改成成功，并留一条日志</summary>
+    private void PromoteToSuccess(PrintTicket ticket)
+    {
+        var verifiedAt = AppTime.ToDbText(_now());
+
+        ticket.Status = TicketStatusSuccess;
+        ticket.ErrMsg = null;
+        ticket.VerifiedAt = verifiedAt;
+        _repos.PrintTickets.Update(ticket, ticket.Id);
+
+        TryRecordLog(
+            ticket.OrderId,
+            JobKitchen,
+            OriginalPrinter(ticket),
+            (int)(ticket.PaperCols ?? KitchenSlipTemplate.DefaultCols),
+            (int)ticket.ItemCount,
+            PrintVerdict.AllDelivered,
+            $"与打印后台核对确认：纸已出（工单 {ticket.TicketNo}）",
+            ticket.OperatorId ?? 0);
+    }
+
+    /// <summary>核对发现作业确实带错误位：保持/改成失败，并把原因写清</summary>
+    /// <remarks>
+    /// 只在本来就失败或未确认的工单上调用；原因不清空，避免把"缺纸"的信息抹掉。
+    /// </remarks>
+    private void MarkStillFailed(PrintTicket ticket)
+    {
+        var reason = string.IsNullOrWhiteSpace(ticket.ErrMsg)
+            ? "与打印后台核对：作业带错误位（缺纸/脱机/暂停），没打出来"
+            : ticket.ErrMsg;
+
+        ticket.Status = TicketStatus.Fail;
+        ticket.ErrMsg = reason;
+        _repos.PrintTickets.Update(ticket, ticket.Id);
+    }
+
+    /// <summary>解析工单里的作业号（逗号分隔）；坏数据当作没有</summary>
+    private static List<uint> ParseJobIds(string? jobIds)
+    {
+        if (string.IsNullOrWhiteSpace(jobIds))
+        {
+            return [];
+        }
+
+        var result = new List<uint>();
+
+        foreach (var part in jobIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (uint.TryParse(part, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var id) &&
+                id > 0)
+            {
+                result.Add(id);
+            }
+        }
+
+        return result;
+    }
+
     /// <summary>工单里记的明细行 id（旧格式：JSON 数组）</summary>
     private static IReadOnlyList<long> ParseTicketRows(string? itemsJson) =>
         ParseTicketContent(itemsJson).Rows;
@@ -1047,7 +1298,10 @@ public sealed class PrintService
 
         if (submitted > 0)
         {
-            parts.Add($"已提交未确认 {submitted} 张（请看一眼机器）");
+            // **不说"失败"**：这几张多半已经在队列里等着出纸了，
+            // 说成失败会有人去补打一张，厨房就收到两份同样的单。
+            // 程序会在几秒后回打印后台核对，出来就自动改成成功。
+            parts.Add($"已提交待确认 {submitted} 张（正在与打印队列核对，纸出来了会自动转成已打印）");
         }
 
         if (missing > 0)
@@ -1060,7 +1314,16 @@ public sealed class PrintService
         return string.IsNullOrWhiteSpace(failuresText) ? summary : $"{summary}。原因：{failuresText}";
     }
 
-    private void UpdateTicketStatus(long ticketId, string status, string? message)
+    /// <summary>更新工单状态，并（可选）记下这一批的打印作业号。</summary>
+    /// <remarks>
+    /// 作业号只在"已提交未确认/失败"时有意义：它们是事后复核的唯一线索。
+    /// 已确认出纸的工单不需要复核，但一起记下来也无害（复核时按状态跳过）。
+    /// </remarks>
+    private void UpdateTicketStatus(
+        long ticketId,
+        string status,
+        string? message,
+        IReadOnlyList<uint>? jobIds = null)
     {
         var ticket = _repos.PrintTickets.GetByKey(ticketId);
         if (ticket is null)
@@ -1070,6 +1333,12 @@ public sealed class PrintService
 
         ticket.Status = status;
         ticket.ErrMsg = status == TicketStatusSuccess ? null : message;
+
+        if (jobIds is { Count: > 0 })
+        {
+            ticket.JobIds = string.Join(',', jobIds);
+        }
+
         _repos.PrintTickets.Update(ticket, ticketId);
     }
 

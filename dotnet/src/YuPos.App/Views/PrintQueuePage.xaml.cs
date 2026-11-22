@@ -62,6 +62,10 @@ public partial class PrintQueuePage : UserControl
         StatusBox.ItemsSource = StatusOptions.Select(o => o.Text).ToList();
         StatusBox.SelectedIndex = 0;
 
+        // 打开队列页时先与打印后台对一次表：人来看的时候必须是最新状态
+        // （"已提交未确认"的纸可能早就出来了，界面不能还挂着"未确认"）
+        Run(() => _services.Printing.SyncSpoolerStatuses());
+
         // 默认近 7 天（服务层也会兜这个窗口，界面把它显示出来免得人以为"全部时间"）
     }
 
@@ -147,6 +151,26 @@ public partial class PrintQueuePage : UserControl
         }
     }
 
+    /// <summary>
+    /// 手动与 Windows 打印队列核对一次。
+    /// </summary>
+    /// <remarks>
+    /// 程序会在打印后、切回窗口时、以及存在待确认工单时每 3 秒自动核对；
+    /// 这个按钮是显式入口 —— 出问题时店主自己点一下，立刻知道结果。
+    /// </remarks>
+    private void OnSync(object sender, RoutedEventArgs e)
+    {
+        Run(() =>
+        {
+            var result = _services.Printing.SyncSpoolerStatuses();
+
+            Reload();
+            _services.Alerts.NotifyChanged();
+
+            ShowMessage(result.Text, isError: result.Failed > 0);
+        });
+    }
+
     private void OnReset(object sender, RoutedEventArgs e)
     {
         _loading = true;
@@ -185,7 +209,13 @@ public partial class PrintQueuePage : UserControl
 
         DetailTitle.Text = $"{row.TicketNo}　{row.OrderNo}　{row.TableText}　{row.TypeText}　{row.StatusText}";
 
-        DetailErrText.Text = string.IsNullOrWhiteSpace(row.ErrMsg) ? string.Empty : $"失败原因：{row.ErrMsg}";
+        // **"已提交未确认"不说成失败**：那几张多半已经在打印机里等着出纸了，
+        // 说成失败会有人去补打一张，厨房就收到两份同样的单。
+        DetailErrText.Text = string.IsNullOrWhiteSpace(row.ErrMsg)
+            ? string.Empty
+            : row.IsUnconfirmed
+                ? $"尚未确认（正在与打印队列核对）：{row.ErrMsg}"
+                : $"失败原因：{row.ErrMsg}";
         DetailErrText.Visibility = string.IsNullOrWhiteSpace(row.ErrMsg) ? Visibility.Collapsed : Visibility.Visible;
 
         // 不能重打时把原因直接写出来 —— 只置灰不解释，等于让人猜

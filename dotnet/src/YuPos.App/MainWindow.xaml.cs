@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
+using YuPos.App.Diagnostics;
 using YuPos.App.Input;
 using YuPos.App.Navigation;
 using YuPos.App.Services;
@@ -37,6 +39,9 @@ public partial class MainWindow : Window
 
     private string _currentPageKey = AppPages.DefaultPage;
     private UserControl? _currentPage;
+
+    /// <summary>定时与打印后台核对的计时器（见构造函数里的说明）</summary>
+    private readonly DispatcherTimer _syncTimer;
 
     public MainWindow(AppServices services)
     {
@@ -81,10 +86,85 @@ public partial class MainWindow : Window
         // 设置保存之后顶栏要刷新（模式是唯一的安全开关，显示过期会误导人）
         _services.SettingsChanged += OnSettingsChanged;
 
+        // **与 Windows 打印队列对表**：打印机预热慢时投递只能得出"已提交未确认"，
+        // 纸过一会儿才出来。这里定时回来问一次，出来就把工单改成已打印 ——
+        // 否则界面上那个"未确认/失败"会一直挂着，人会去补打一张造成重复。
+        //
+        // 说明：这是全项目唯一的 DispatcherTimer。它只在 UI 线程上跑探针与仓储写入，
+        // 不启线程、不 async、不 Task.Run —— "SQLite 单连接只在 UI 线程"的约束没被打破。
+        _syncTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(3)
+        };
+        _syncTimer.Tick += OnSyncTimerTick;
+
+        Activated += OnWindowActivated;
+        Closed += (_, _) => _syncTimer?.Stop();
+
         RefreshChrome();
         RefreshAlerts();
         ShowDefaultPage();
     }
+
+    // ─────────────────────── 打印对表 ───────────────────────
+
+    /// <summary>
+    /// 切回程序时立刻核对一次（人回来了就该看到最新状态）。
+    /// </summary>
+    private void OnWindowActivated(object? sender, EventArgs e) => SyncPrintStatus();
+
+    /// <summary>
+    /// 每 3 秒核对一次；**没有待确认的工单时不开计时器**，省得空转。
+    /// </summary>
+    private void OnSyncTimerTick(object? sender, EventArgs e)
+    {
+        SyncPrintStatus();
+
+        // 待办清零就停：核对的目的是把"未确认"消掉，不是常驻后台轮询
+        if (HasPendingConfirmation())
+        {
+            return;
+        }
+
+        _syncTimer.Stop();
+    }
+
+    /// <summary>
+    /// 问一次打印后台：已经打完的工单转成"已打印"。
+    /// </summary>
+    /// <remarks>
+    /// 失败只记日志，绝不打断界面 —— 核对是旁路，不能因为它把收银页弄崩。
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "与打印后台对表是旁路动作：查不动就下次再查，不能让界面挂掉。")]
+    private void SyncPrintStatus()
+    {
+        try
+        {
+            var result = _services.Printing.SyncSpoolerStatuses();
+
+            if (result.Promoted > 0)
+            {
+                RefreshAlerts();
+                ReloadCurrentPage();
+            }
+
+            if (result.StillPrinting + result.Failed > 0)
+            {
+                _syncTimer.Start();
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"与打印后台核对失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>还有"已提交未确认"的工单吗（决定要不要开计时器）</summary>
+    private bool HasPendingConfirmation() =>
+        _services.Printing.PendingReprints().Any(t => t.IsUnconfirmed);
 
     // ─────────────────────── 页面切换 ───────────────────────
 

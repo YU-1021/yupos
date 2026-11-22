@@ -39,7 +39,7 @@ namespace YuPos.Data.Sqlite;
 internal static class Migrations
 {
     /// <summary>最新结构版本（v1 基线 / v2 菜单解绑 / v3 配置搬文件 / v4 金额与数量约束）</summary>
-    public const int LatestVersion = 5;
+    public const int LatestVersion = 6;
 
     /// <summary>
     /// 全部迁移。
@@ -55,7 +55,8 @@ internal static class Migrations
         new(2, "order_item 解绑 dish 外键", M002OrderItemDishFkRemoved),
         new(3, "配置搬出数据库：重建 5 表去外键、删除 7 张配置表", M003ConfigOutOfDatabase),
         new(4, "金额与数量非负 + dish_id 索引 + 历史支付方式", M004MoneyGuards),
-        new(5, "订单优惠金额 discount_cent", M005DiscountCent)
+        new(5, "订单优惠金额 discount_cent", M005DiscountCent),
+        new(6, "print_ticket 记住打印作业号与核实时刻", M006PrintTicketJobId)
     ];
 
     /// <summary>
@@ -613,6 +614,29 @@ internal static class Migrations
         CREATE INDEX IF NOT EXISTS ix_order_table ON "order"(table_no);
         CREATE INDEX IF NOT EXISTS ix_order_created_status ON "order"(created_at, status);
         CREATE INDEX IF NOT EXISTS ix_order_status_created ON "order"(status, created_at);
+        """;
+
+    /// <summary>
+    /// v6：<c>print_ticket</c> 加"打印作业号"与"核实时刻"两列。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么要这两列</b>：打印机预热慢时，投递只能得出"已提交未确认"；
+    /// 过几秒要凭 spooler 的作业号回打印后台问一句"作业还在不在" ——
+    /// 不在了就说明纸出来了，工单该改成成功。作业号不记下来，那个"未确认"会永远挂着。
+    /// </para>
+    /// <para>
+    /// <b>为什么用 ALTER 而不是重建表</b>：两列都是可空、无约束、无默认值，
+    /// SQLite 的 <c>ADD COLUMN</c> 完全够用，且不用搬数据 —— 重建表要重放索引与外键，
+    /// 风险比收益大得多。
+    /// </para>
+    /// <para>
+    /// 注：工单队列当前是内存实现，表这里保持与实体一致（有结构守卫盯着）。
+    /// </para>
+    /// </remarks>
+    private const string M006PrintTicketJobId = """
+        ALTER TABLE print_ticket ADD COLUMN job_ids TEXT;
+        ALTER TABLE print_ticket ADD COLUMN verified_at TEXT;
         """;
 
     /// <summary>

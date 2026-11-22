@@ -82,16 +82,19 @@ public class PrintOutcomeVerdictTests
         var allConfirmed = PrintService.Describe(3, 0, 3, string.Empty);
         Assert.Contains("已确认出纸", allConfirmed, StringComparison.Ordinal);
 
+        // 未确认的一律说成"待确认"，并说清程序会自己核对；
+        // **不许说成失败** —— 那会让人去补打一张，厨房就收到两份同样的单
         var allSubmitted = PrintService.Describe(0, 3, 3, string.Empty);
-        Assert.Contains("已提交未确认 3 张", allSubmitted, StringComparison.Ordinal);
-        Assert.Contains("看一眼", allSubmitted, StringComparison.Ordinal);
+        Assert.Contains("已提交待确认 3 张", allSubmitted, StringComparison.Ordinal);
+        Assert.Contains("核对", allSubmitted, StringComparison.Ordinal);
+        Assert.DoesNotContain("失败", allSubmitted, StringComparison.Ordinal);
 
         // **不许出现"已出 3 张（已确认）"这种把未确认说成成功的措辞**
         Assert.DoesNotContain("已确认出纸", allSubmitted, StringComparison.Ordinal);
 
         var mixed = PrintService.Describe(1, 1, 3, "小炒肉（缺纸）");
         Assert.Contains("已确认 1 张", mixed, StringComparison.Ordinal);
-        Assert.Contains("已提交未确认 1 张", mixed, StringComparison.Ordinal);
+        Assert.Contains("已提交待确认 1 张", mixed, StringComparison.Ordinal);
         Assert.Contains("未送达 1 张", mixed, StringComparison.Ordinal);
         Assert.Contains("小炒肉（缺纸）", mixed, StringComparison.Ordinal);
     }

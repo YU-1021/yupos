@@ -1,4 +1,4 @@
-schema-version=5
+schema-version=6
 tables=7
 table|order
   column|cid=0|name=id|type=INTEGER|notnull=0|default=NULL|pk=1
@@ -132,6 +132,8 @@ table|print_ticket
   column|cid=12|name=err_msg|type=TEXT|notnull=0|default=NULL|pk=0
   column|cid=13|name=operator_id|type=INTEGER|notnull=0|default=NULL|pk=0
   column|cid=14|name=created_at|type=TEXT|notnull=1|default=NULL|pk=0
+  column|cid=15|name=job_ids|type=TEXT|notnull=0|default=NULL|pk=0
+  column|cid=16|name=verified_at|type=TEXT|notnull=0|default=NULL|pk=0
   fk|id=0|seq=0|table=order|from=order_id|to=id|on_update=NO ACTION|on_delete=NO ACTION|match=NONE
   index|name=ix_ticket_order|unique=0|origin=c|partial=0|columns=0:order_id,1:id
   index|name=ix_ticket_status|unique=0|origin=c|partial=0|columns=0:status
@@ -161,4 +163,4 @@ ddl|table|order_seq|CREATE TABLE order_seq ( biz_date TEXT PRIMARY KEY, seq INTE
 ddl|table|pay_log|CREATE TABLE pay_log ( id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id INTEGER REFERENCES pay_transaction(id), out_trade_no TEXT, api TEXT NOT NULL, -- micropay | orderquery | reverse | unifiedorder request_xml TEXT, response_xml TEXT, http_status INTEGER, cost_ms INTEGER, ok INTEGER CHECK (ok IS NULL OR ok IN (0, 1)), err_code TEXT, created_at TEXT NOT NULL )
 ddl|table|pay_transaction|CREATE TABLE "pay_transaction" ( id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES "order"(id), pay_no TEXT NOT NULL UNIQUE, method TEXT NOT NULL CHECK (method IN ('CASH', 'WX_MICROPAY', 'WX_STATIC_MANUAL')), amount_cent INTEGER NOT NULL CHECK (amount_cent >= 0), status TEXT NOT NULL DEFAULT 'INIT' CHECK (status IN ('INIT', 'WAITING', 'SUCCESS', 'FAIL', 'TIMEOUT', 'REVERSED')), out_trade_no TEXT, transaction_id TEXT, trade_type TEXT, code_url TEXT, trade_state TEXT, err_code TEXT, err_code_des TEXT, auth_code_tail TEXT, operator_id INTEGER, -- 快照 confirmed_by INTEGER, -- 快照 created_at TEXT NOT NULL, finished_at TEXT, updated_at TEXT )
 ddl|table|print_log|CREATE TABLE "print_log" ( id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER REFERENCES "order"(id), job_type TEXT NOT NULL CHECK (job_type IN ('receipt', 'kitchen', 'slip')), printer_id INTEGER, -- 快照 printer_name TEXT, paper_cols INTEGER, item_count INTEGER, status TEXT NOT NULL CHECK (status IN ('SUCCESS', 'FAIL')), err_msg TEXT, operator_id INTEGER, -- 快照 created_at TEXT NOT NULL )
-ddl|table|print_ticket|CREATE TABLE "print_ticket" ( id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES "order"(id), ticket_no TEXT NOT NULL UNIQUE, ticket_type TEXT NOT NULL CHECK (ticket_type IN ('NORMAL', 'ADD', 'VOID')), printer_id INTEGER, -- 快照 printer_name TEXT, paper_cols INTEGER, item_count INTEGER NOT NULL DEFAULT 0, items_json TEXT NOT NULL DEFAULT '[]', content TEXT, print_mode TEXT NOT NULL DEFAULT 'AUTO' CHECK (print_mode IN ('AUTO', 'MANUAL', 'REPRINT')), status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUCCESS', 'FAIL')), err_msg TEXT, operator_id INTEGER, -- 快照 created_at TEXT NOT NULL )
+ddl|table|print_ticket|CREATE TABLE "print_ticket" ( id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES "order"(id), ticket_no TEXT NOT NULL UNIQUE, ticket_type TEXT NOT NULL CHECK (ticket_type IN ('NORMAL', 'ADD', 'VOID')), printer_id INTEGER, -- 快照 printer_name TEXT, paper_cols INTEGER, item_count INTEGER NOT NULL DEFAULT 0, items_json TEXT NOT NULL DEFAULT '[]', content TEXT, print_mode TEXT NOT NULL DEFAULT 'AUTO' CHECK (print_mode IN ('AUTO', 'MANUAL', 'REPRINT')), status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUCCESS', 'FAIL')), err_msg TEXT, operator_id INTEGER, -- 快照 created_at TEXT NOT NULL , job_ids TEXT, verified_at TEXT)

@@ -126,28 +126,40 @@ public class SchemaBaselineTests : IDisposable
     }
 
     /// <summary>
-    /// 旧谱系的库（v6）必须被明确拒绝，且提示里要给出可操作的处置办法。
+    /// 旧谱系的库必须被明确拒绝，且提示里要给出可操作的处置办法。
     /// </summary>
     /// <remarks>
-    /// 这是一次性但真实会遇到的场景：用户机器上还留着旧版建的 v6 库。
+    /// <para>
+    /// 真实会遇到的场景：用户机器上还留着旧版（Node）建的库。
     /// 报错要能让人知道"删掉它重建"或"用 --reset-db"，而不是一句版本不符。
+    /// </para>
+    /// <para>
+    /// <b>版本号会撞车</b>：旧谱系标的是 v6，而本程序现在自己也走到 v6 了，
+    /// 光比版本号会把旧库当成"已经是最新"。所以判据改成看结构
+    /// （旧库有 <c>dish</c>/<c>category</c>，且没有 <c>order_seq</c>）。
+    /// 反向验证点：把 <c>LooksLikeForeignLineage</c> 的判断删掉，本用例必红。
+    /// </para>
     /// </remarks>
     [Fact]
     public async Task 旧谱系的v6库被明确拒绝并给出处置办法()
     {
         await using var connection = SqliteDatabaseFactory.OpenReadWrite(_tempDbPath);
-        DatabaseMigrator.Migrate(connection);
 
-        await using (var bump = connection.CreateCommand())
+        // 造一份"旧谱系"：user_version = 6（与本程序当前版本相同），但结构是旧的
+        await using (var create = connection.CreateCommand())
         {
-            bump.CommandText = "PRAGMA user_version = 6;";
-            bump.ExecuteNonQuery();
+            create.CommandText = """
+                CREATE TABLE dish (id INTEGER PRIMARY KEY, name TEXT);
+                CREATE TABLE category (id INTEGER PRIMARY KEY, name TEXT);
+                PRAGMA user_version = 6;
+                """;
+            create.ExecuteNonQuery();
         }
 
         var ex = Assert.Throws<InvalidOperationException>(() => DatabaseMigrator.Migrate(connection));
 
-        Assert.Contains("v6", ex.Message, StringComparison.Ordinal);
-        Assert.Contains($"v{Migrations.LatestVersion}", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("旧版程序", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("--reset-db", ex.Message, StringComparison.Ordinal);
     }
 
     /// <summary>表数量与索引数量钉住：增删表必须是有意识的动作。</summary>

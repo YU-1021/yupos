@@ -108,6 +108,26 @@ public sealed class PrintTicket
 
     public string? ErrMsg { get; set; }
 
+    /// <summary>
+    /// 打印后台的作业号（Windows spooler job id），逗号分隔。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>事后复核靠它</b>：打印机预热慢时投递只能得出"已提交未确认"，
+    /// 过几秒凭这些作业号回 spooler 问一句"作业还在不在" ——
+    /// 全都不在了就说明纸出来了，把工单改成已打印。没有它，那个"未确认"会永远挂着。
+    /// </para>
+    /// <para>
+    /// <b>为什么是"多个"</b>：一张厨房工单对应好几道菜、每道菜一个独立打印任务
+    /// （一张纸 = 一个任务），所以一张工单会拿到多个作业号。
+    /// 模拟打印、或关掉送达确认时为空。
+    /// </para>
+    /// </remarks>
+    public string? JobIds { get; set; }
+
+    /// <summary>哪一次核对把状态改成了成功（可空）</summary>
+    public string? VerifiedAt { get; set; }
+
     public long? OperatorId { get; set; }
 
     public string CreatedAt { get; set; } = string.Empty;

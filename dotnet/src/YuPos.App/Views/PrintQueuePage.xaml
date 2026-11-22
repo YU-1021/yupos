@@ -50,7 +50,12 @@
                 Margin="0,0,6,0"
                 Click="OnReset"
                 Content="重置" />
-            <Button Click="OnRefresh" Content="刷新" />
+            <Button Margin="0,0,6,0" Click="OnRefresh" Content="刷新" />
+            <Button
+                x:Name="SyncButton"
+                Click="OnSync"
+                Content="与打印队列核对"
+                ToolTip="问一次 Windows 打印队列：已经打完的单自动转成「已打印」，不再显示未确认" />
         </WrapPanel>
 
         <!--  ══ 汇总 + 批量操作 ══  -->
