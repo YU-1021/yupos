@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace YuPos.Domain.Runtime;
 
 /// <summary>
@@ -10,10 +12,18 @@ namespace YuPos.Domain.Runtime;
 /// </para>
 ///
 /// <para>
+/// <b>键名由属性上的 <see cref="JsonPropertyNameAttribute"/> 定死，不再手写映射</b>：
+/// 这里曾经有两份 JSON 映射 —— <c>AppConfigFile</c> 走 <c>JsonSerializer</c>（camelCase），
+/// <c>SettingsStore</c> 走一段手写的逐字段读写。两边对同一份数据用了不同的键名
+/// （<c>wxPay</c> 与 <c>wxpay</c>、<c>appId</c> 与 <c>appid</c>），于是
+/// 文件里长期并存两套键、而读只认其中一套 —— 谁先写谁赢，随写入顺序翻转。
+/// 现在只有属性这一处定义：加一个设置项，读写自动一起跟上。
+/// </para>
+///
+/// <para>
 /// <b>读取必须宽容</b>：现场的配置文件可能是几个版本前写的 ——
 /// 有已经被移除的字段（如 <c>pay.defaultMode</c>），也缺后来新增的字段
-/// （如 <c>app.mode</c>）。读取方（<c>YuPos.Data.Settings.SettingsStore</c>）
-/// 只认识的字段才覆盖默认值，其余一律忽略，绝不允许因为多一个不认识的键就启动失败。
+/// （如 <c>app.mode</c>）。多出来的键一律忽略，绝不允许因为多一个不认识的键就启动失败。
 /// </para>
 /// </summary>
 public sealed class AppSettings
@@ -126,7 +136,26 @@ public sealed class AppSettings
         /// <summary>缺少商户证书时撤销是否降级为人工处理（建议 true）</summary>
         public bool AllowReverseFallback { get; set; } = true;
 
-        public WxPaySection WxPay { get; init; } = new();
+        /// <summary>
+        /// 微信支付配置。
+        /// </summary>
+        /// <remarks>
+        /// <b>键名是小写 <c>wxpay</c>，不是 camelCase 的 <c>wxPay</c></b>：
+        /// 旧版 Node 写的就是这个键，现场的 <c>app-config.json</c> 里已经有它。
+        /// 改掉就等于"升级一次、微信支付配置全丢"，所以用标注钉死。
+        /// </remarks>
+        [JsonPropertyName("wxpay")]
+        public WxPaySection WxPay
+        {
+            get => _wxPay;
+
+            // 文件里写成 "wxpay": null 时反序列化会送一个 null 进来。
+            // 反序列化不校验非空注解，放进来就是 Normalize() 里的 NRE ——
+            // 界面上只会看到"程序出错了"，看不出是配置里一个 null 造成的。
+            init => _wxPay = value ?? new WxPaySection();
+        }
+
+        private WxPaySection _wxPay = new();
     }
 
     /// <summary>微信支付（v2 普通商户）</summary>
@@ -138,6 +167,15 @@ public sealed class AppSettings
 
         public string ApiBaseStandby { get; set; } = "https://api2.mch.weixin.qq.com";
 
+        /// <summary>
+        /// 微信支付 AppID。
+        /// </summary>
+        /// <remarks>
+        /// <b>键名是小写 <c>appid</c></b>：同 <see cref="PaySection.WxPay"/>，
+        /// 旧版就写这个键。<c>JsonSerializer</c> 默认会写成 <c>appId</c> ——
+        /// 那样文件里会同时躺着一个读得到和一个读不到的键。
+        /// </remarks>
+        [JsonPropertyName("appid")]
         public string AppId { get; set; } = string.Empty;
 
         public string MchId { get; set; } = string.Empty;
@@ -161,6 +199,11 @@ public sealed class AppSettings
         public bool Mock { get; set; }
 
         /// <summary>是否已配置密钥（用于界面回显，不泄露密钥本身）</summary>
+        /// <remarks>
+        /// <b>不写进配置</b>：它是从 <see cref="ApiKey"/> 算出来的派生值。
+        /// 写进去既没用，又会在文件里多出一个"改不了、也不该看的"键。
+        /// </remarks>
+        [JsonIgnore]
         public bool HasApiKey => !string.IsNullOrWhiteSpace(ApiKey);
     }
 
@@ -174,6 +217,13 @@ public sealed class AppSettings
     /// </remarks>
     public AppSettings Normalize()
     {
+        // 营业日切点：越界值在这里就收敛（0~23 之外回落默认）。
+        // 一个手抖写成的 25 会让"凌晨的单算哪天"变成另一套口径，
+        // 而营业额、单号流水、对账区间全都跟着变 —— 界面上看不出任何异常。
+        // 这条以前只在 SettingsStore 的手写读取里做，一旦读取改走反序列化就会漏掉，
+        // 所以把它挪进 Normalize：凡是加载过的设置都必须经过这里。
+        App.BizDayCutHour = BizCalendar.NormalizeCutHour(App.BizDayCutHour);
+
         var effects = AppMode.Derive(AppMode.Infer(App.Mode, Pay.WxPay.Mock, Printer.Simulate));
 
         App.Mode = effects.Mode;

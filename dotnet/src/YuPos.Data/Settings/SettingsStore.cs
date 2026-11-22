@@ -70,69 +70,58 @@ public static class SettingsStore
     }
 
     /// <summary>从 JSON 文本解析设置（供测试直接喂字符串）</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>不再逐字段手写</b>：这里原来有 37 行 <c>settings.App.ShopName = String(app, "shopName", …)</c>
+    /// 这样的映射，与写出端的 30 行逐字段映射各写一遍。字段名全靠人肉同步，
+    /// 加一个设置项漏改一处，就是"设置页显示已保存、重启后还是旧值"，
+    /// 而且编译器一个字都不会说。现在字段名只由 <see cref="AppSettings"/> 上的
+    /// <c>JsonPropertyName</c> 决定，读写自动一致。
+    /// </para>
+    /// <para>
+    /// <b>宽容读</b>：缺失的字段保留默认值；多出来的键忽略；
+    /// 数字写成字符串也能读（见 <see cref="ConfigFiles.Json"/>）。
+    /// </para>
+    /// </remarks>
+    /// <exception cref="JsonException">文本不是合法 JSON —— 由调用方决定回退默认值</exception>
     public static AppSettings Parse(string json)
     {
-        var settings = new AppSettings();
-        var root = JsonNode.Parse(json) as JsonObject;
-        if (root is null)
+        if (JsonNode.Parse(json) is not JsonObject root)
         {
-            return settings;
+            return new AppSettings();
         }
 
-        var app = Object(root, "app");
-        settings.App.ShopName = String(app, "shopName", settings.App.ShopName);
-        settings.App.ShopPhone = String(app, "shopPhone", settings.App.ShopPhone);
-        settings.App.MachineNo = String(app, "machineNo", settings.App.MachineNo);
-        settings.App.OrderNoPrefix = String(app, "orderNoPrefix", settings.App.OrderNoPrefix);
-        settings.App.Mode = String(app, "mode", settings.App.Mode);
-        settings.App.OutputDir = String(app, "outputDir", settings.App.OutputDir);
+        // **逐段解析**，不是整份一次性反序列化。
+        // 一次性反序列化的问题：`"paperCols": "三十二"` 这样一个手改错的字
+        // 会让整份文件抛 JsonException，于是店名、打印机、微信配置全回默认值 ——
+        // 一个错字换来"重填一遍配置"。分段之后，坏的只是那一段。
+        return new AppSettings
+        {
+            App = Section<AppSettings.AppSection>(root, "app"),
+            Receipt = Section<AppSettings.ReceiptSection>(root, "receipt"),
+            Kitchen = Section<AppSettings.KitchenSection>(root, "kitchen"),
+            Printer = Section<AppSettings.PrinterSection>(root, "printer"),
+            Pay = Section<AppSettings.PaySection>(root, "pay")
+        };
+    }
 
-        // 营业日切点：越界值在读取处就收敛（0~23 之外回落默认），
-        // 不然一个手抖写成的 25 会让"凌晨的单算哪天"变成另一套口径
-        settings.App.BizDayCutHour = BizCalendar.NormalizeCutHour(
-            Int(app, "bizDayCutHour", settings.App.BizDayCutHour));
+    /// <summary>解析一个段；缺失或段内有读不动的值就给默认段</summary>
+    private static T Section<T>(JsonObject root, string name)
+        where T : new()
+    {
+        if (root[name] is not JsonObject node)
+        {
+            return new T();
+        }
 
-        // **登录口令哈希必须读回来**。原来读写两端都漏了这个键，
-        // 于是"设了口令 → 重启 → HasPassword 为 false → 免口令放行"，
-        // 入口保护整体归零，而设置页还回"已设置口令：下次启动需要输入口令"。
-        settings.App.LoginPasswordHash = String(app, "loginPasswordHash", settings.App.LoginPasswordHash);
-
-        var receipt = Object(root, "receipt");
-        settings.Receipt.Title = String(receipt, "title", settings.Receipt.Title);
-        settings.Receipt.Footer = String(receipt, "footer", settings.Receipt.Footer);
-        settings.Receipt.PaperCols = Int(receipt, "paperCols", settings.Receipt.PaperCols);
-        settings.Receipt.PrintTwoCopies = Bool(receipt, "printTwoCopies", settings.Receipt.PrintTwoCopies);
-
-        var kitchen = Object(root, "kitchen");
-        settings.Kitchen.PaperCols = Int(kitchen, "paperCols", settings.Kitchen.PaperCols);
-        settings.Kitchen.PrintRemark = Bool(kitchen, "printRemark", settings.Kitchen.PrintRemark);
-
-        var printer = Object(root, "printer");
-        settings.Printer.Simulate = Bool(printer, "simulate", settings.Printer.Simulate);
-        settings.Printer.SimulateDir = String(printer, "simulateDir", settings.Printer.SimulateDir);
-
-        // 送达确认的两项同理：定义了却读不回来就是"哑开关"，改配置毫无作用
-        settings.Printer.VerifyDelivery = Bool(printer, "verifyDelivery", settings.Printer.VerifyDelivery);
-        settings.Printer.VerifyTimeoutMs = Int(printer, "verifyTimeoutMs", settings.Printer.VerifyTimeoutMs);
-
-        var pay = Object(root, "pay");
-        settings.Pay.AllowReverseFallback = Bool(pay, "allowReverseFallback", settings.Pay.AllowReverseFallback);
-
-        var wx = Object(pay, "wxpay");
-        settings.Pay.WxPay.Enabled = Bool(wx, "enabled", settings.Pay.WxPay.Enabled);
-        settings.Pay.WxPay.ApiBase = String(wx, "apiBase", settings.Pay.WxPay.ApiBase);
-        settings.Pay.WxPay.ApiBaseStandby = String(wx, "apiBaseStandby", settings.Pay.WxPay.ApiBaseStandby);
-        settings.Pay.WxPay.AppId = String(wx, "appid", settings.Pay.WxPay.AppId);
-        settings.Pay.WxPay.MchId = String(wx, "mchId", settings.Pay.WxPay.MchId);
-        settings.Pay.WxPay.DeviceInfo = String(wx, "deviceInfo", settings.Pay.WxPay.DeviceInfo);
-        settings.Pay.WxPay.ApiKey = String(wx, "apiKey", settings.Pay.WxPay.ApiKey);
-        settings.Pay.WxPay.SignType = String(wx, "signType", settings.Pay.WxPay.SignType);
-        settings.Pay.WxPay.CertFile = String(wx, "certFile", settings.Pay.WxPay.CertFile);
-        settings.Pay.WxPay.KeyFile = String(wx, "keyFile", settings.Pay.WxPay.KeyFile);
-        settings.Pay.WxPay.SpbillCreateIp = String(wx, "spbillCreateIp", settings.Pay.WxPay.SpbillCreateIp);
-        settings.Pay.WxPay.Mock = Bool(wx, "mock", settings.Pay.WxPay.Mock);
-
-        return settings;
+        try
+        {
+            return node.Deserialize<T>(ConfigFiles.Json) ?? new T();
+        }
+        catch (JsonException)
+        {
+            return new T();
+        }
     }
 
     /// <summary>
@@ -254,54 +243,37 @@ public static class SettingsStore
     }
 
     /// <summary>把设置摊平进一个 JSON 对象（老文件与 app-config.json 的 settings 段共用）</summary>
-    private static void Apply(JsonObject root, AppSettings settings)
+    /// <remarks>
+    /// <b>一次序列化 + 递归合并，不再逐字段写 30 行</b>：键名来自
+    /// <see cref="AppSettings"/> 上的标注，与 <see cref="Parse"/> 天然一致。
+    /// 合并语义必须保留 —— 目标对象里不认识的键原样留着
+    /// （旧版还在用的 <c>pay.defaultMode</c> 不能被新版一次保存抹掉），
+    /// 所以是"逐键覆盖"而不是"整段替换"。
+    /// </remarks>
+    private static void Apply(JsonObject target, AppSettings settings)
     {
-        var app = Ensure(root, "app");
-        app["shopName"] = settings.App.ShopName;
-        app["shopPhone"] = settings.App.ShopPhone;
-        app["machineNo"] = settings.App.MachineNo;
-        app["orderNoPrefix"] = settings.App.OrderNoPrefix;
-        app["mode"] = settings.App.Mode;
-        app["outputDir"] = settings.App.OutputDir;
-        app["bizDayCutHour"] = settings.App.BizDayCutHour;
-        app["loginPasswordHash"] = settings.App.LoginPasswordHash;
-
-        var receipt = Ensure(root, "receipt");
-        receipt["title"] = settings.Receipt.Title;
-        receipt["footer"] = settings.Receipt.Footer;
-        receipt["paperCols"] = settings.Receipt.PaperCols;
-        receipt["printTwoCopies"] = settings.Receipt.PrintTwoCopies;
-
-        var kitchen = Ensure(root, "kitchen");
-        kitchen["paperCols"] = settings.Kitchen.PaperCols;
-        kitchen["printRemark"] = settings.Kitchen.PrintRemark;
-
-        var printer = Ensure(root, "printer");
-        printer["simulate"] = settings.Printer.Simulate;
-        printer["simulateDir"] = settings.Printer.SimulateDir;
-        printer["verifyDelivery"] = settings.Printer.VerifyDelivery;
-        printer["verifyTimeoutMs"] = settings.Printer.VerifyTimeoutMs;
-
-        var pay = Ensure(root, "pay");
-        pay["allowReverseFallback"] = settings.Pay.AllowReverseFallback;
-
-        var wx = Ensure(pay, "wxpay");
-        wx["enabled"] = settings.Pay.WxPay.Enabled;
-        wx["apiBase"] = settings.Pay.WxPay.ApiBase;
-        wx["apiBaseStandby"] = settings.Pay.WxPay.ApiBaseStandby;
-        wx["appid"] = settings.Pay.WxPay.AppId;
-        wx["mchId"] = settings.Pay.WxPay.MchId;
-        wx["deviceInfo"] = settings.Pay.WxPay.DeviceInfo;
-        wx["apiKey"] = settings.Pay.WxPay.ApiKey;
-        wx["signType"] = settings.Pay.WxPay.SignType;
-        wx["certFile"] = settings.Pay.WxPay.CertFile;
-        wx["keyFile"] = settings.Pay.WxPay.KeyFile;
-        wx["spbillCreateIp"] = settings.Pay.WxPay.SpbillCreateIp;
-        wx["mock"] = settings.Pay.WxPay.Mock;
+        if (JsonSerializer.SerializeToNode(settings, ConfigFiles.Json) is JsonObject node)
+        {
+            MergeInto(target, node);
+        }
     }
 
-    private static JsonObject Object(JsonObject? parent, string name) =>
-        parent?[name] as JsonObject ?? new JsonObject();
+    /// <summary>把 <paramref name="source"/> 的键递归覆盖进 <paramref name="target"/>，不动其余的键</summary>
+    private static void MergeInto(JsonObject target, JsonObject source)
+    {
+        // 先 ToList 再写：遍历源的同时给目标赋值，会撞上同一个 JsonNode 的两处引用
+        foreach (var (key, value) in source.ToList())
+        {
+            if (value is JsonObject child && target[key] is JsonObject existing)
+            {
+                MergeInto(existing, child);
+            }
+            else
+            {
+                target[key] = value?.DeepClone();
+            }
+        }
+    }
 
     private static JsonObject Ensure(JsonObject parent, string name)
     {
@@ -313,32 +285,5 @@ public static class SettingsStore
         var created = new JsonObject();
         parent[name] = created;
         return created;
-    }
-
-    private static string String(JsonObject source, string name, string fallback) =>
-        source[name]?.GetValue<string>() is { } value ? value : fallback;
-
-    private static int Int(JsonObject source, string name, int fallback)
-    {
-        try
-        {
-            return source[name]?.GetValue<int>() ?? fallback;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
-        {
-            return fallback;
-        }
-    }
-
-    private static bool Bool(JsonObject source, string name, bool fallback)
-    {
-        try
-        {
-            return source[name]?.GetValue<bool>() ?? fallback;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
-        {
-            return fallback;
-        }
     }
 }

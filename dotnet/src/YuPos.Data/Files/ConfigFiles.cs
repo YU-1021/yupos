@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace YuPos.Data.Files;
 
@@ -183,11 +184,18 @@ public static class ConfigFiles
     }
 
     /// <summary>JSON 序列化选项：缩进 + 中文原样（不转 \uXXXX）</summary>
+    /// <remarks>
+    /// <b><c>AllowReadingFromString</c> 是必需的宽容</b>：现场配置里
+    /// <c>"paperCols": "32"</c>（数字写成字符串）真实存在过 —— 手改文件的人不知道
+    /// JSON 有类型。没有这一条，整份 <c>app-config.json</c> 会解析失败、
+    /// 回退成默认值，店主的打印机与桌台一起消失。宁可读得宽容，也不要"读不动就重来"。
+    /// </remarks>
     public static JsonSerializerOptions Json { get; } = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
+        NumberHandling = JsonNumberHandling.AllowReadingFromString,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
