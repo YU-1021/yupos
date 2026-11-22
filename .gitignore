@@ -1,47 +1,48 @@
+# ── 构建产物 ──
+dotnet/**/bin/
+dotnet/**/obj/
+dotnet/**/publish/
+dotnet/**/TestResults/
+dotnet/**/*.coverage
+dotnet/**/*.user
+dotnet/**/.vs/
+
+# ── 数据库夹具 ──
+# 现场库含真实经营数据，绝不入库
+dotnet/tests/fixtures/production.db
+# WAL 边车文件一律不入库：连接期间会重新生成，入库每次都变
+dotnet/tests/fixtures/*-wal
+dotnet/tests/fixtures/*-shm
+# 合成夹具入库：数据全是我们自己编的，入库才能在别的机器上复现
+!dotnet/tests/fixtures/reference-v6.db
+!dotnet/tests/fixtures/README.md
+
+# ── 证书与商户密钥严禁入库 ──
+# 这是公开发行版的底线：谁把 apiclient_key.pem 提交上来，
+# 等于把自己的商户号交给全互联网。
+cert/*
+!cert/README.md
+*.pem
+*.pfx
+*.p12
+
+# ── 旧 Electron 版在磁盘上的残留 ──
+# 代码已归档到 archive/electron-0.x，但本机这些目录还在：
+# node_modules 是依赖树（几十万个文件），out/ release/ 是旧构建产物。
+# 不写进这里，一次 `git add -A` 就能把它们全加进索引 —— 这个坑踩过一次。
 node_modules/
 out/
-dist/
 release/
-logs/
-data/
+dist/
+.builder-cache/
+
+# ── 运行 / 测试临时目录 ──
 .selftest/
 .selftest-packaged/
 .guitest/
 .guitest-packaged/
-.builder-cache/
-# 各类测试写出的临时目录（冒烟/运维测试）
 .opstest/
 .opstest2/
 .simtest/
 *.log
 probe-report.json
-
-# 证书与商户密钥严禁入库
-cert/*
-!cert/.gitkeep
-!cert/README.md
-config/app.config.local.json
-config/wxpay.local.json
-
-# ── C# 重构（dotnet/ 目录）──
-# 编译中间产物与输出一律不入库
-dotnet/**/bin/
-dotnet/**/obj/
-# 测试与覆盖率产物
-dotnet/**/TestResults/
-dotnet/**/*.coverage
-# ── 数据库夹具（dotnet/tests/fixtures）──
-# 现场库含真实经营数据，绝不入库
-dotnet/tests/fixtures/production.db
-# WAL 边车文件一律不入库：它们是连接期间的状态，
-# 而且**只读打开 WAL 库也会重新生成 -shm**，入库只会每次都变
-dotnet/tests/fixtures/*-wal
-dotnet/tests/fixtures/*-shm
-# 合成夹具入库：由 scripts/make-db-fixture.mjs 生成、数据全是我们自己编的，
-# 入库才能让"C# 读旧版生成的库"这条验收在 CI 上复现
-!dotnet/tests/fixtures/reference-v6.db
-!dotnet/tests/fixtures/README.md
-# 本地 IDE / 用户设置
-dotnet/**/*.user
-dotnet/**/.vs/
-
