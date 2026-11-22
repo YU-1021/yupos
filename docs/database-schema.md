@@ -1,6 +1,6 @@
 # 数据库结构
 
-> 结构版本：**v5**（`PRAGMA user_version`）
+> 结构版本：**v6**（`PRAGMA user_version`）
 > 基准快照：`dotnet/tests/fixtures/expected-schema.txt`
 > 定义位置：`dotnet/src/YuPos.Data/Sqlite/Migrations.cs`
 
