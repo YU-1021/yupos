@@ -61,9 +61,14 @@ public static class Tables
     public static readonly TableSpec Dish = new(typeof(Dish), "dish", "id");
     public static readonly TableSpec Operator = new(typeof(Operator), "operator", "id");
     public static readonly TableSpec Printer = new(typeof(Printer), "printer", "id");
-    public static readonly TableSpec Setting = new(typeof(Setting), "setting", "key");
 
     /// <summary>v2 及更早的配置表（只为升级前的导出而存在）</summary>
+    /// <remarks>
+    /// <b>没有 <c>setting</c></b>：v2 的键值设置从来没有被导出过 ——
+    /// <see cref="YuPos.Data.Files.AppConfigFile.FromDatabase"/> 只搬桌台/操作员/打印机，
+    /// 设置项一直由 <c>app.config.json</c> 承载。所以这里不放一个没人读的登记项，
+    /// 免得以后有人以为"库里的 setting 表还有用"。
+    /// </remarks>
     public static readonly IReadOnlyList<TableSpec> LegacyConfig =
     [
         Category,
@@ -71,7 +76,6 @@ public static class Tables
         DiningTable,
         Dish,
         Operator,
-        Printer,
-        Setting
+        Printer
     ];
 }

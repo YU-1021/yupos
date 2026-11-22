@@ -17,6 +17,14 @@ namespace YuPos.Data.Repositories;
 /// 外键是 <c>ON DELETE CASCADE</c>：删分类或删打印机时数据库会自动清掉相关行。
 /// 这里仍提供显式解绑，是为了在"一次只解一台"这种数据库管不到的场景下也能精确操作。
 /// </para>
+///
+/// <para>
+/// <b>⚠ 运行期唯一的调用方是 <see cref="YuPos.Data.Files.MenuFile.FromDatabase"/></b>
+/// （把 v2 旧库里的绑定导成 <c>menu.json</c>）。v3 起分类绑定已经住在菜单文件里，
+/// 运行期读写绑定请走 <c>MenuCatalog.CategoryPrinters</c>／<c>MenuService</c>。
+/// 这里<b>不在</b> <see cref="Repositories"/> 集合里 —— 加进去就等于给
+/// "读同一件事"开出第二条路，两边打架时没人查得出来。
+/// </para>
 /// </summary>
 public sealed class CategoryPrinterRepository
 {
