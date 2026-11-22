@@ -37,6 +37,7 @@ namespace YuPos.App.Services;
 public sealed class AppServices : IDisposable
 {
     private readonly List<string> _bootWarnings = [];
+    private readonly IMicropayChannel _payChannel;
     private bool _disposed;
 
     private AppServices(AppSettings settings, SqliteConnection connection, string configDirectory)
@@ -98,6 +99,18 @@ public sealed class AppServices : IDisposable
             sink: Alerts.Raise);
 
         PrintQueue = new PrintQueueService(Repositories, Printing);
+
+        // 微信付款码收款：按配置装配通道。
+        // 没配好时给一个"明确说自己没配"的通道，而不是让收银页在点下去的一瞬间抛异常 ——
+        // 那会弹"程序出错了"，而真实情况只是还没填商户号。
+        _payChannel = BuildPayChannel(settings.Pay.WxPay, configDirectory, out var payProblem);
+        WeChatPayProblem = payProblem;
+
+        Payments = new PaymentService(
+            Repositories,
+            Orders,
+            _payChannel,
+            sink: Alerts.Raise);
     }
 
     /// <summary>应用设置（与旧版共用 app.config.json）</summary>
@@ -141,6 +154,21 @@ public sealed class AppServices : IDisposable
 
     /// <summary>打印队列（查看与治理厨房工单：重打 / 作废 / 清理历史）</summary>
     public PrintQueueService PrintQueue { get; }
+
+    /// <summary>付款码收款编排（下单 → 查单 → 撤销 → 再查）</summary>
+    public PaymentService Payments { get; }
+
+    /// <summary>
+    /// 微信收款现在能不能用；不能用时这里写清原因（空串 = 可用）。
+    /// </summary>
+    /// <remarks>
+    /// 收银页据此禁用「扫码收款」并显示原因。**不能等到点了才报错** ——
+    /// 收银员在忙的时候按一下没反应，只会再按一次，然后开始怀疑扫码枪坏了。
+    /// </remarks>
+    public string WeChatPayProblem { get; }
+
+    /// <summary>微信收款是否可用</summary>
+    public bool WeChatPayReady => WeChatPayProblem.Length == 0;
 
     /// <summary>对账（收款结果不明 / 账实不符 / 挂单过夜）</summary>
     public ReconciliationService Reconciliation { get; }
@@ -216,6 +244,9 @@ public sealed class AppServices : IDisposable
         var configDir = string.IsNullOrWhiteSpace(configDirectory) ? ConfigFiles.Directory() : configDirectory;
         Directory.CreateDirectory(configDir);
 
+        // 证书目录与一份"放哪几个文件"的说明：没有商户号的人看到它就明白该干什么
+        WxPayCertificates.EnsureFolder(configDir);
+
         var settings = SettingsStore.LoadFrom(configDir, w =>
         {
             warnings.Add(w);
@@ -258,6 +289,53 @@ public sealed class AppServices : IDisposable
             connection?.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// 按配置装配付款码通道。
+    /// </summary>
+    /// <param name="wx">配置里的微信段</param>
+    /// <param name="configDirectory">配置目录（证书在它下面的 <c>cert/</c>）</param>
+    /// <param name="problem">不可用的原因；可用时为空串</param>
+    /// <remarks>
+    /// 三种情况，行为必须区分清楚：
+    /// <list type="number">
+    ///   <item><b>模拟模式</b>（<c>wx.Mock</c>，由运行模式派生）：用 Mock 通道，
+    ///     按付款码尾号编出成功/待支付/余额不足，<b>绝不真扣款</b>。</item>
+    ///   <item><b>生产模式且配置齐全</b>：真通道。</item>
+    ///   <item><b>生产模式但没配</b>：给一个"明确说没配"的通道 + 一句人话原因，
+    ///     让收银页把按钮禁用并说明白。</item>
+    /// </list>
+    /// <b>顺序不能反</b>：先看 Mock 再看 Enabled。模拟模式下即使没勾"启用微信收款"，
+    /// 演练也需要能走通流程；而生产模式没勾就是没启用。
+    /// </remarks>
+    private static IMicropayChannel BuildPayChannel(
+        AppSettings.WxPaySection wx,
+        string configDirectory,
+        out string problem)
+    {
+        if (wx.Mock)
+        {
+            problem = string.Empty;
+            return new MockMicropayChannel();
+        }
+
+        if (!wx.Enabled)
+        {
+            problem = "微信收款没有启用（设置 → 微信支付 → 勾选「启用微信收款」）";
+            return new UnconfiguredMicropayChannel(problem);
+        }
+
+        var options = WxPayV3Options.TryCreate(wx, configDirectory, out var why);
+
+        if (options is null)
+        {
+            problem = $"微信收款还用不了：{why}";
+            return new UnconfiguredMicropayChannel(problem);
+        }
+
+        problem = string.Empty;
+        return new WxPayV3Channel(options);
     }
 
     /// <summary>
@@ -349,6 +427,12 @@ public sealed class AppServices : IDisposable
         }
 
         _disposed = true;
+
+        // 通道里握着 HttpClient：不释放会留下连接池与句柄
+        if (_payChannel is IDisposable disposable)
+        {
+            disposable.Dispose();
+        }
 
         // 先关连接再清池：连接池会一直占着文件句柄
         Connection.Dispose();

@@ -185,7 +185,7 @@ public class SettingsRoundTripTests : IDisposable
         Assert.DoesNotContain("\"appId\"", text, StringComparison.Ordinal);
 
         // 派生值不落盘（它由 apiKey 算出来）
-        Assert.DoesNotContain("hasApiKey", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("hasApiV3Key", text, StringComparison.Ordinal);
     }
 
     /// <summary>手改文件的人常把数字写成字符串，读的一方要认。</summary>
@@ -235,7 +235,7 @@ public class SettingsRoundTripTests : IDisposable
 
         Assert.Equal("大排档", settings.App.ShopName);
         Assert.False(settings.Pay.WxPay.Mock);
-        Assert.False(settings.Pay.WxPay.HasApiKey);
+        Assert.False(settings.Pay.WxPay.HasApiV3Key);
     }
 
     /// <summary>遍历所有可写叶子属性：string / int / bool</summary>
@@ -271,7 +271,7 @@ public class SettingsRoundTripTests : IDisposable
                 continue;
             }
 
-            // 只读派生值（如 HasApiKey）不是设置项，跳过
+            // 只读派生值（如 HasApiV3Key）不是设置项，跳过
             if (property.SetMethod is null)
             {
                 continue;

@@ -152,7 +152,7 @@ public class MicropayClassifierTests
     [InlineData("NOTENOUGH", "顾客余额不足，请更换支付方式")]
     [InlineData("AUTHCODEEXPIRE", "顾客付款码已过期，请顾客刷新后重新扫码")]
     [InlineData("USERPAYING", "顾客正在输入支付密码")]
-    [InlineData("SIGNERROR", "签名校验失败，请检查商户 API 密钥")]
+    [InlineData("SIGNERROR", "签名校验失败，请检查商户证书与私钥是否配错")]
     public void 常见错误码有可读中文文案(string code, string expected)
     {
         Assert.Equal(expected, WeChatErrorCodes.ToText(code));

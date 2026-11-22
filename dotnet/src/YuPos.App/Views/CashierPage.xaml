@@ -175,6 +175,7 @@
 
                         <UniformGrid Margin="0,8,0,0" Columns="2">
                             <Button
+                                x:Name="ScanButton"
                                 Margin="0,0,4,0"
                                 HorizontalAlignment="Stretch"
                                 Click="OnScanCollected"

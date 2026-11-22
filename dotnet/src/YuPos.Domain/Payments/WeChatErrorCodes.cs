@@ -43,15 +43,34 @@ public static class WeChatErrorCodes
         "MCHID_NOT_EXIST",
         "APPID_MCHID_NOT_MATCH",
         "INVALID_REQUEST",
-        "TRADE_ERROR"
+        "TRADE_ERROR",
+
+        // ── APIv3 的写法 ──
+        // v3 把几个码改成了下划线风格（NOTENOUGH → NOT_ENOUGH 等）。
+        // 两套都收：旧日志里是 v2 的码，新请求回来的是 v3 的码，
+        // 差一个下划线就会让"余额不足"掉进"结果未知"——
+        // 于是顾客明明没钱，收银员却要陪着等 45 秒再撤销。
+        "NOT_ENOUGH",
+        "AUTH_CODE_EXPIRE",
+
+        // 本程序自己的码：还没配商户资料。**明确失败** ——
+        // 请求压根没发出去，不可能有交易，绝不能让它转成"查单轮询 45 秒"。
+        "NOT_CONFIGURED"
     };
 
     /// <summary>"支付结果未知"错误码：必须立即转查询</summary>
+    /// <remarks>
+    /// <b><c>ORDER_NOT_EXIST</c> 也在这里</b>：查单说"订单不存在"看起来像"没付"，
+    /// 但下单请求可能还在路上、或刚提交还没落库 —— 官方规则要求继续查而不是判失败。
+    /// 判失败的代价是放走一个可能已经付了钱的客人；多查几次的代价只是几秒。
+    /// </remarks>
     public static readonly IReadOnlySet<string> UnknownResult = new HashSet<string>(StringComparer.Ordinal)
     {
         "SYSTEMERROR",
         "BANKERROR",
-        "USERPAYING"
+        "USERPAYING",
+        "ORDER_NOT_EXIST",
+        "ORDERNOTEXIST"
     };
 
     private static readonly IReadOnlyDictionary<string, string> Text =
@@ -70,13 +89,20 @@ public static class WeChatErrorCodes
             ["USERPAYING"] = "顾客正在输入支付密码",
             ["AUTH_CODE_ERROR"] = "付款码错误，请重新扫码",
             ["AUTH_CODE_INVALID"] = "所扫条码不是微信付款码，请确认",
-            ["SIGNERROR"] = "签名校验失败，请检查商户 API 密钥",
+            ["SIGNERROR"] = "签名校验失败，请检查商户证书与私钥是否配错",
             ["LACK_PARAMS"] = "缺少必要参数，请检查商户配置",
             ["OUT_TRADE_NO_USED"] = "商户订单号重复，请勿重复提交",
             ["APPID_MCHID_NOT_MATCH"] = "appid 与商户号不匹配，请检查商户配置",
             ["INVALID_REQUEST"] = "无效请求，请检查商户权限与频率限制",
             ["TRADE_ERROR"] = "交易失败，请确认顾客账号状态",
-            ["REVERSE_EXPIRE"] = "订单超过 7 天撤销有效期，请改用退款"
+            ["REVERSE_EXPIRE"] = "订单超过 7 天撤销有效期，请改用退款",
+
+            // ── APIv3 ──
+            ["NOT_ENOUGH"] = "顾客余额不足，请更换支付方式",
+            ["AUTH_CODE_EXPIRE"] = "顾客付款码已过期，请顾客刷新后重新扫码",
+            ["ORDER_NOT_EXIST"] = "微信侧还没有这笔订单，正在确认",
+            ["SIGN_VERIFY_FAILED"] = "微信应答验签失败，结果不可信 —— 已按未确认处理，请人工核对",
+            ["NOT_CONFIGURED"] = "还没配置微信支付商户资料，请到「设置 → 微信支付」填好后重试"
         };
 
     /// <summary>错误码转中文文案；未收录时用兜底文案</summary>

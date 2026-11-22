@@ -167,6 +167,14 @@ public sealed class PaymentService
     /// <remarks>
     /// 流程见类注释：写意图 → 下单 → 状态不明就查单（3 秒一次、最长 45 秒）→ 仍不明就撤销 → 撤销后再查一次。
     /// 只有**明确收到钱**才会结账。
+    /// <para>
+    /// <b>这个方法里刻意不写 <c>ConfigureAwait(false)</c></b>：它中间要 <c>await</c> 网络与
+    /// 3 秒间隔，而 await 之后紧接着写 <c>pay_transaction</c>（<see cref="Settle"/> /
+    /// <see cref="Finish"/>）。本项目所有数据库访问都必须在**界面线程**上
+    /// （仓储里那句 <c>AssertSameThread</c> 就是拦这个的）。加了 <c>ConfigureAwait(false)</c>
+    /// 之后 continuation 会落到线程池，第一笔收款就会抛"跨线程访问"。
+    /// HTTP 调用内部的 <c>ConfigureAwait(false)</c> 保留在通道层 —— 那里不碰库。
+    /// </para>
     /// </remarks>
     public async Task<CollectResult> CollectAsync(
         long orderId,
@@ -202,8 +210,7 @@ public sealed class PaymentService
 
         // ── 第 1 步：下单 ──
         progress?.Invoke("正在向微信发起扣款…");
-        var call = await CallAsync(ApiMicropay, detail.Order.OrderNo, () => _channel.MicropayAsync(request, cancellationToken))
-            .ConfigureAwait(false);
+        var call = await CallAsync(ApiMicropay, detail.Order.OrderNo, () => _channel.MicropayAsync(request, cancellationToken));
 
         // 网络层没收到应答 = 状态不明（绝不能当成失败）
         var outcome = call.TransportError is not null
@@ -233,13 +240,12 @@ public sealed class PaymentService
 
         while (!MicropayPollPolicy.IsTimedOut(elapsed))
         {
-            await _delay(MicropayPollPolicy.IntervalMs, cancellationToken).ConfigureAwait(false);
+            await _delay(MicropayPollPolicy.IntervalMs, cancellationToken);
             elapsed += MicropayPollPolicy.IntervalMs;
 
             progress?.Invoke($"正在确认支付结果…（{elapsed / 1000} 秒）");
 
-            var query = await CallAsync(ApiQuery, detail.Order.OrderNo, () => _channel.QueryAsync(detail.Order.OrderNo, cancellationToken))
-                .ConfigureAwait(false);
+            var query = await CallAsync(ApiQuery, detail.Order.OrderNo, () => _channel.QueryAsync(detail.Order.OrderNo, cancellationToken));
 
             var queryOutcome = QueryOutcomeOf(query);
 
@@ -257,8 +263,7 @@ public sealed class PaymentService
         }
 
         // ── 第 3 步：等够了还不明确 → 撤销 ──
-        return await ReverseAndVerifyAsync(detail.Order, intent, operatorId, startedAt, progress, cancellationToken)
-            .ConfigureAwait(false);
+        return await ReverseAndVerifyAsync(detail.Order, intent, operatorId, startedAt, progress, cancellationToken);
     }
 
     /// <summary>
@@ -290,26 +295,23 @@ public sealed class PaymentService
         var wait = MicropayPollPolicy.WaitBeforeReverseMs(elapsedMs);
         if (wait > 0)
         {
-            await _delay(wait, cancellationToken).ConfigureAwait(false);
+            await _delay(wait, cancellationToken);
         }
 
         progress?.Invoke("超时未确认，正在撤销这笔交易…");
 
-        var call = await CallAsync(ApiReverse, order.OrderNo, () => _channel.ReverseAsync(order.OrderNo, cancellationToken))
-            .ConfigureAwait(false);
+        var call = await CallAsync(ApiReverse, order.OrderNo, () => _channel.ReverseAsync(order.OrderNo, cancellationToken));
 
         // 撤销没收到应答 → 用原商户订单号再撤一次（官方要求）
         if (call.TransportError is not null)
         {
             progress?.Invoke("撤销没有应答，正在重试撤销…");
-            call = await CallAsync(ApiReverse, order.OrderNo, () => _channel.ReverseAsync(order.OrderNo, cancellationToken))
-                .ConfigureAwait(false);
+            call = await CallAsync(ApiReverse, order.OrderNo, () => _channel.ReverseAsync(order.OrderNo, cancellationToken));
         }
 
         // **撤销之后必须再查一次**：撤的同时顾客可能刚付款成功
         progress?.Invoke("正在确认撤销结果…");
-        var verify = await CallAsync(ApiQuery, order.OrderNo, () => _channel.QueryAsync(order.OrderNo, cancellationToken))
-            .ConfigureAwait(false);
+        var verify = await CallAsync(ApiQuery, order.OrderNo, () => _channel.QueryAsync(order.OrderNo, cancellationToken));
 
         if (QueryOutcomeOf(verify).Kind == QueryKind.Success)
         {
@@ -574,7 +576,7 @@ public sealed class PaymentService
 
         try
         {
-            result = await call().ConfigureAwait(false);
+            result = await call();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

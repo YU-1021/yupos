@@ -162,38 +162,62 @@
             <!--  ══════════ 微信支付 ══════════  -->
             <TabItem Header="微信支付">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="16" MaxWidth="620" HorizontalAlignment="Left">
+                    <StackPanel Margin="16" MaxWidth="680" HorizontalAlignment="Left">
 
                         <TextBlock
                             Foreground="{StaticResource Muted}"
                             TextWrapping="Wrap"
-                            Text="只做「收银员扫顾客付款码」这一种收款方式。填了商户号与密钥之后，收银页的「扫码收款」才可用。" />
+                            Text="只做「收银员扫顾客付款码」这一种收款方式（APIv3 付款码支付）。没有商户号就留空 —— 收现金不受影响。" />
 
                         <CheckBox
                             x:Name="WxEnabledCheck"
                             Margin="0,12,0,0"
                             Content="启用微信收款" />
 
-                        <TextBlock Margin="0,12,0,4" Text="商户号（mch_id）" />
+                        <TextBlock Margin="0,12,0,4" Text="商户号（mchid，10 位数字）" />
                         <TextBox x:Name="WxMchIdBox" />
 
-                        <TextBlock Margin="0,8,0,4" Text="公众号 / 小程序 AppId" />
+                        <TextBlock Margin="0,8,0,4" Text="AppID（公众号或小程序的，与商户号绑定）" />
                         <TextBox x:Name="WxAppIdBox" />
 
-                        <TextBlock Margin="0,8,0,4" Text="API 密钥（保存后只显示尾号；留空 = 不改）" />
+                        <TextBlock Margin="0,8,0,4" Text="APIv3 密钥（32 字节；保存后只显示「已配置」，留空 = 不改）" />
                         <PasswordBox
-                            x:Name="WxApiKeyBox"
-                            ToolTip="已配置时会显示尾号；这里永远不回填完整密钥" />
+                            x:Name="WxApiV3KeyBox"
+                            ToolTip="商户平台 → 账户中心 → API 安全 → 设置 APIv3 密钥。这里永远不回填完整密钥" />
 
-                        <TextBlock Margin="0,8,0,4" Text="签名方式" />
-                        <ComboBox x:Name="WxSignTypeBox" Width="220" HorizontalAlignment="Left" />
+                        <TextBlock Margin="0,8,0,4" Text="微信支付公钥 ID（形如 PUB_KEY_ID_0114…）" />
+                        <TextBox x:Name="WxPublicKeyIdBox" />
 
-                        <TextBlock Margin="0,8,0,4" Text="证书文件 / 私钥文件（可空，退款与对账单才需要）" />
-                        <TextBox x:Name="WxCertFileBox" />
-                        <TextBox x:Name="WxKeyFileBox" Margin="0,4,0,0" />
+                        <TextBlock
+                            Margin="0,12,0,4"
+                            TextWrapping="Wrap"
+                            Text="证书文件名（相对 %APPDATA%\yupos\cert\；证书序列号由程序自动读出，不用手填）" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                <TextBlock Foreground="{StaticResource Muted}" Text="商户证书" />
+                                <TextBox x:Name="WxCertFileBox" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="6,0">
+                                <TextBlock Foreground="{StaticResource Muted}" Text="商户私钥" />
+                                <TextBox x:Name="WxKeyFileBox" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="6,0,0,0">
+                                <TextBlock Foreground="{StaticResource Muted}" Text="微信支付公钥" />
+                                <TextBox x:Name="WxPubKeyFileBox" />
+                            </StackPanel>
+                        </Grid>
 
-                        <TextBlock Margin="0,8,0,4" Text="终端号 device_info（可空）" />
-                        <TextBox x:Name="WxDeviceInfoBox" />
+                        <TextBlock
+                            x:Name="WxCertStatusText"
+                            Margin="0,8,0,0"
+                            Foreground="{StaticResource Muted}"
+                            TextWrapping="Wrap"
+                            Text="证书状态：未检查" />
 
                         <CheckBox
                             x:Name="WxMockCheck"
@@ -204,18 +228,25 @@
                             Margin="0,12,0,0"
                             Foreground="{StaticResource Muted}"
                             TextWrapping="Wrap"
-                            Text="提示：API 密钥目前是明文存在配置文件里。正式使用前建议加一层 Windows 数据保护（DPAPI），已列入待办。" />
+                            Text="私钥与 APIv3 密钥明文保存在 %APPDATA%\yupos\app-config.json（该目录默认只对本机账户可读）。多人共用这台机器时请分开账户使用。" />
 
-                        <Button
-                            Margin="0,20,0,0"
-                            HorizontalAlignment="Left"
-                            MinWidth="160"
-                            Click="OnSaveSettings"
-                            Content="保存设置"
-                            Style="{StaticResource PrimaryButton}" />
+                        <StackPanel Margin="0,20,0,0" Orientation="Horizontal">
+                            <Button
+                                MinWidth="150"
+                                Click="OnSaveSettings"
+                                Content="保存设置"
+                                Style="{StaticResource PrimaryButton}" />
+                            <Button
+                                x:Name="TestWxButton"
+                                Margin="12,0,0,0"
+                                MinWidth="150"
+                                Click="OnTestWx"
+                                Content="测试连接" />
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
+
 
             <!--  ══════════ 登录口令 ══════════  -->
             <TabItem Header="登录口令">

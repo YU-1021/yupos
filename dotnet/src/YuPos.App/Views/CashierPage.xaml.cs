@@ -6,6 +6,7 @@ using System.Windows.Input;
 using MessageBox = HandyControl.Controls.MessageBox;
 using System.Windows.Media;
 using YuPos.App.Services;
+using YuPos.Application.Payments;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
 using YuPos.Application.Tables;
@@ -57,7 +58,19 @@ public partial class CashierPage : UserControl
 
         SimulateNotice.Visibility = _services.IsSimulating ? Visibility.Visible : Visibility.Collapsed;
 
+        // 微信收款没配好时，按钮一进来就是灰的，并把原因挂在 ToolTip 上。
+        // 等到人按下去才报错是不够的：忙的时候按一下没反应，只会再按一次，
+        // 然后开始怀疑扫码枪坏了。
+        ApplyWeChatAvailability();
+
         ReloadPending();
+    }
+
+    /// <summary>按"微信收款能不能用"设置按钮状态与说明</summary>
+    private void ApplyWeChatAvailability()
+    {
+        ScanButton.IsEnabled = _services.WeChatPayReady;
+        ScanButton.ToolTip = _services.WeChatPayReady ? null : _services.WeChatPayProblem;
     }
 
     // ─────────────────────── 挂单 ───────────────────────
@@ -485,10 +498,95 @@ public partial class CashierPage : UserControl
             MessageBoxResult.Cancel) == MessageBoxResult.OK;
     }
 
-    private void OnScanCollected(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// 扫码收款：扫顾客手机上的付款码，从顾客微信扣钱。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这里是 <c>async void</c>，这是 WPF 事件处理器唯一正确的写法</b>：
+    /// 里面要等网络、要轮询最长 45 秒，同步写会把界面卡死（收银员以为程序崩了，
+    /// 会去强杀 —— 而那正好落在"钱扣了、账没落"的窗口里）。
+    /// </para>
+    /// <para>
+    /// 三条纪律：
+    /// </para>
+    /// <list type="number">
+    ///   <item><b>先拦未配置</b>：没填商户号就别发请求，直接说清去哪填。</item>
+    ///   <item><b>按钮全程禁用</b>：一轮收款没结束前不许再发，否则同一单会被下两次。</item>
+    ///   <item><b><c>finally</c> 里恢复</b>：中途抛异常也不能让按钮永远灰着。</item>
+    /// </list>
+    /// <para>
+    /// <b>五档结果必须分开显示</b>，尤其 <see cref="CollectStatus.PaidNotSettled"/>：
+    /// 那是"微信说钱已收到、但我们这边结账没写进库"，此时<b>绝对不能重收</b>，
+    /// 否则同一个顾客被扣两次。
+    /// </para>
+    /// </remarks>
+    private async void OnScanCollected(object sender, RoutedEventArgs e)
     {
-        // 扫码收款走微信 v2 客户端（后续阶段）；在此之前给明确说明而不是静默无反应
-        ShowMessage("扫码收款（微信付款码）在后续阶段接上，当前请用现金收款", isError: true);
+        if (_selected is null)
+        {
+            ShowMessage("请先选一张挂单", isError: true);
+            return;
+        }
+
+        if (!_services.WeChatPayReady)
+        {
+            // 未配置时把原因直接说出来，并指向设置页 —— 别只写"不可用"
+            ShowMessage(_services.WeChatPayProblem, isError: true);
+            return;
+        }
+
+        var authCode = ScanInput.Text.Trim();
+
+        if (authCode.Length == 0)
+        {
+            ShowMessage("先扫顾客的付款码（或手动输入 18 位数字）再点收款", isError: true);
+            ScanInput.Focus();
+            return;
+        }
+
+        var orderId = _selected.Id;
+
+        ScanButton.IsEnabled = false;
+
+        try
+        {
+            ShowMessage("正在向微信发起扣款…", isError: false);
+
+            var result = await _services.Payments.CollectAsync(
+                orderId,
+                authCode,
+                RequireOperator(),
+                progress: message => ShowMessage(message, isError: false));
+
+            // 无论成败都要刷新：这一单的状态可能已经变了（结账 / 撤销 / 待核对）
+            ReloadPending();
+            ScanInput.Clear();
+
+            ShowMessage(result.Message, isError: result.Status is not CollectStatus.Paid);
+
+            if (result.Status == CollectStatus.PaidNotSettled)
+            {
+                // 最危险的一档：钱在微信手里、账上没落。必须用模态框挡住，
+                // 不能让它随下一次扫码被顶掉。
+                MessageBox.Show(
+                    result.Message + "\n\n**不要重新收款**。请先到微信商户后台核对这一单，"
+                    + "然后联系技术支持把账补上。",
+                    "微信已扣款但未落账",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+        catch (DomainException ex)
+        {
+            ReloadPending();
+            ShowMessage($"扫码收款失败：{ex.Message}", isError: true);
+        }
+        finally
+        {
+            ApplyWeChatAvailability();
+            ScanInput.Focus();
+        }
     }
 
     /// <summary>

@@ -1,10 +1,15 @@
+using System.Globalization;
+using System.Net.Http;
+using System.Security.Cryptography;
 using System.Windows;
 using System.IO;
 using System.Windows.Controls;
 using System.Windows.Media;
 using YuPos.App.Services;
+using YuPos.Application.Payments;
 using YuPos.Application.Settings;
 using YuPos.Domain;
+using YuPos.Domain.Payments;
 using YuPos.Domain.Runtime;
 
 namespace YuPos.App.Views;
@@ -35,7 +40,6 @@ public partial class SettingsPage : UserControl
 
         ReceiptPaperBox.ItemsSource = PaperOptions();
         KitchenPaperBox.ItemsSource = PaperOptions();
-        WxSignTypeBox.ItemsSource = new[] { "HMAC-SHA256", "MD5" };
 
         LoadSettings();
         ReloadPasswordState();
@@ -73,14 +77,38 @@ public partial class SettingsPage : UserControl
         WxMchIdBox.Text = _config.Pay.WxPay.MchId;
         WxAppIdBox.Text = _config.Pay.WxPay.AppId;
         // **不回填完整密钥**：密钥一旦显示在界面上，就可能被截图、被路过的人看见；
-        // 这里只给"配置过没有 + 尾号"，要改就整条重输（留空表示不改）
-        WxApiKeyBox.Password = string.Empty;
-        WxApiKeyBox.ToolTip = DescribeApiKeyState(_config.Pay.WxPay.ApiKey);
-        WxSignTypeBox.Text = _config.Pay.WxPay.SignType;
-        WxCertFileBox.Text = _config.Pay.WxPay.CertFile;
-        WxKeyFileBox.Text = _config.Pay.WxPay.KeyFile;
-        WxDeviceInfoBox.Text = _config.Pay.WxPay.DeviceInfo;
+        // 这里只给"配置过没有"，要改就整条重输（留空表示不改）
+        WxApiV3KeyBox.Password = string.Empty;
+        WxApiV3KeyBox.ToolTip = _config.Pay.WxPay.HasApiV3Key
+            ? "已配置 APIv3 密钥（不回显）。要换就整条重输，留空表示不改。"
+            : "还没填 APIv3 密钥。商户平台 → 账户中心 → API 安全 → 设置 APIv3 密钥。";
+        WxPublicKeyIdBox.Text = _config.Pay.WxPay.WeChatPayPublicKeyId;
+        WxCertFileBox.Text = _config.Pay.WxPay.MerchantCertFile;
+        WxKeyFileBox.Text = _config.Pay.WxPay.MerchantKeyFile;
+        WxPubKeyFileBox.Text = _config.Pay.WxPay.WeChatPayPublicKeyFile;
         WxMockCheck.IsChecked = _config.Pay.WxPay.Mock;
+
+        ShowWeChatCertState();
+    }
+
+    /// <summary>
+    /// 把证书状态摊在界面上：读得到就显示序列号与有效期，读不到就说清缺哪个文件。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么要显示序列号</b>：它出现在每个请求的 <c>Authorization</c> 头里。
+    /// 配错证书时的报错是笼统的 <c>SIGN_ERROR</c>，只有把"程序实际用的是哪张证书"
+    /// 摆出来，人才知道是文件放错了还是商户平台那边绑错了。
+    /// </remarks>
+    private void ShowWeChatCertState()
+    {
+        var cert = WxPayCertificates.Describe(
+            _services.ConfigDirectory,
+            WxCertFileBox.Text,
+            WxKeyFileBox.Text,
+            WxPubKeyFileBox.Text);
+
+        WxCertStatusText.Text = cert.Message;
+        WxCertStatusText.Foreground = (Brush)FindResource(cert.Ok ? "Ok" : "Danger");
     }
 
     private void UpdateModeWarning()
@@ -232,16 +260,17 @@ public partial class SettingsPage : UserControl
             _config.Pay.WxPay.Enabled = WxEnabledCheck.IsChecked == true;
             _config.Pay.WxPay.MchId = WxMchIdBox.Text.Trim();
             _config.Pay.WxPay.AppId = WxAppIdBox.Text.Trim();
+            _config.Pay.WxPay.WeChatPayPublicKeyId = WxPublicKeyIdBox.Text.Trim();
 
             // 留空 = 不改原有密钥（界面上本来也不回填，避免"看起来是空的其实有"）
-            if (!string.IsNullOrWhiteSpace(WxApiKeyBox.Password))
+            if (!string.IsNullOrWhiteSpace(WxApiV3KeyBox.Password))
             {
-                _config.Pay.WxPay.ApiKey = WxApiKeyBox.Password;
+                _config.Pay.WxPay.ApiV3Key = WxApiV3KeyBox.Password;
             }
-            _config.Pay.WxPay.SignType = WxSignTypeBox.Text;
-            _config.Pay.WxPay.CertFile = WxCertFileBox.Text.Trim();
-            _config.Pay.WxPay.KeyFile = WxKeyFileBox.Text.Trim();
-            _config.Pay.WxPay.DeviceInfo = WxDeviceInfoBox.Text.Trim();
+
+            _config.Pay.WxPay.MerchantCertFile = WxCertFileBox.Text.Trim();
+            _config.Pay.WxPay.MerchantKeyFile = WxKeyFileBox.Text.Trim();
+            _config.Pay.WxPay.WeChatPayPublicKeyFile = WxPubKeyFileBox.Text.Trim();
             _config.Pay.WxPay.Mock = WxMockCheck.IsChecked == true;
 
             _settings.SaveSettings(_config);
@@ -312,22 +341,96 @@ public partial class SettingsPage : UserControl
     }
 
     /// <summary>
-    /// 微信支付密钥当前状态的说明（不回显明文）。
+    /// 用界面上的值试连一次，验证商户资料到底对不对。
     /// </summary>
     /// <remarks>
-    /// 密钥一旦显示在界面上就可能被截图、被路过的人看见。
-    /// 这里只给"配置过没有 + 尾号 4 位"，要改就整条重输。
+    /// <para>
+    /// <b>为什么查一个不存在的单号</b>：这是唯一"零金额、零副作用"还能验证全链路的请求。
+    /// 微信会正常走鉴权与签名，然后回 <c>ORDER_NOT_EXIST</c> ——
+    /// <b>能正确回这个错误，就说明私钥、证书序列号、商户号、网络全都通了</b>。
+    /// </para>
+    /// <para>
+    /// 反过来，不同的错误指向不同的问题，界面直接把结论说出来：
+    /// 签名类 → 证书/私钥配错；商户号类 → 商户号或 AppID 不对；
+    /// 连不上 → 网络或防火墙。比让店主对着 <c>SIGN_ERROR</c> 猜要省太多时间。
+    /// </para>
+    /// <para>
+    /// <b>不落盘</b>：测试用的是界面上的当前值，不要求先保存 ——
+    /// 否则"改一个字段就要先存一遍"会让试错变得很难受。
+    /// </para>
     /// </remarks>
-    private static string DescribeApiKeyState(string? apiKey)
+    private async void OnTestWx(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(apiKey))
+        TestWxButton.IsEnabled = false;
+        WxCertStatusText.Foreground = (Brush)FindResource("Muted");
+        WxCertStatusText.Text = "正在测试…（会用本机商户资料查一个不存在的单号，不产生任何交易）";
+
+        try
         {
-            return "还没配密钥。填入后保存即可；保存后这里只显示尾号。";
+            // 用界面上的值临时装配，密钥留空时沿用已保存的那条
+            var probe = new AppSettings.WxPaySection
+            {
+                Enabled = true,
+                MchId = WxMchIdBox.Text.Trim(),
+                AppId = WxAppIdBox.Text.Trim(),
+                ApiV3Key = string.IsNullOrWhiteSpace(WxApiV3KeyBox.Password)
+                    ? _config.Pay.WxPay.ApiV3Key
+                    : WxApiV3KeyBox.Password,
+                WeChatPayPublicKeyId = WxPublicKeyIdBox.Text.Trim(),
+                MerchantCertFile = WxCertFileBox.Text.Trim(),
+                MerchantKeyFile = WxKeyFileBox.Text.Trim(),
+                WeChatPayPublicKeyFile = WxPubKeyFileBox.Text.Trim(),
+                ApiBase = _config.Pay.WxPay.ApiBase
+            };
+
+            var options = WxPayV3Options.TryCreate(probe, _services.ConfigDirectory, out var problem);
+
+            if (options is null)
+            {
+                ShowCertState(false, $"还差一步：{problem}");
+                return;
+            }
+
+            using var channel = new WxPayV3Channel(options);
+            var outTradeNo = "POSTEST" + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+            var call = await channel.QueryAsync(outTradeNo, CancellationToken.None);
+
+            if (call.TransportError is not null)
+            {
+                ShowCertState(false, $"连不上微信支付：{call.TransportError}（检查网络/代理/防火墙）");
+                return;
+            }
+
+            var code = call.Response.ErrCode;
+            var text = WeChatErrorCodes.ToText(code, call.Response.ErrCodeDes);
+
+            if (string.Equals(code, "ORDER_NOT_EXIST", StringComparison.Ordinal)
+                || string.Equals(code, "ORDERNOTEXIST", StringComparison.Ordinal))
+            {
+                ShowCertState(true, $"连接正常 ✓ 商户号与签名都通了（微信回「订单不存在」，这是预期的）。序列号 {options.SerialNo}");
+                return;
+            }
+
+            ShowCertState(false, $"微信回了「{code}」：{text}");
         }
+        catch (DomainException ex)
+        {
+            ShowCertState(false, ex.Message);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or CryptographicException)
+        {
+            ShowCertState(false, $"测试失败：{ex.Message}");
+        }
+        finally
+        {
+            TestWxButton.IsEnabled = true;
+        }
+    }
 
-        var tail = apiKey.Length <= 4 ? apiKey : apiKey[^4..];
-
-        return $"已配置（尾号 {tail}）。留空保存 = 不改；要换就在框里输入新的整条密钥。";
+    private void ShowCertState(bool ok, string message)
+    {
+        WxCertStatusText.Text = message;
+        WxCertStatusText.Foreground = (Brush)FindResource(ok ? "Ok" : "Danger");
     }
 
     private void ShowPasswordMessage(string message, bool isError)

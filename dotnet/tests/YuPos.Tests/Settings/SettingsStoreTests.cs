@@ -252,11 +252,11 @@ public class SettingsStoreTests
     [Fact]
     public void 密钥回显只给布尔标记不泄露内容()
     {
-        var settings = SettingsStore.Parse("""{ "pay": { "wxpay": { "apiKey": "abc123def456" } } }""");
+        var settings = SettingsStore.Parse("""{ "pay": { "wxpay": { "apiV3Key": "abc123def456" } } }""");
 
-        Assert.True(settings.Pay.WxPay.HasApiKey);
-        // 界面只该拿到 HasApiKey，不该拿到 ApiKey
-        Assert.DoesNotContain("abc123def456", settings.Pay.WxPay.HasApiKey.ToString(), StringComparison.Ordinal);
+        Assert.True(settings.Pay.WxPay.HasApiV3Key);
+        // 界面只该拿到 HasApiV3Key，不该拿到密钥本身
+        Assert.DoesNotContain("abc123def456", settings.Pay.WxPay.HasApiV3Key.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

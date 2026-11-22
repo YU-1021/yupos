@@ -158,17 +158,34 @@ public sealed class AppSettings
         private WxPaySection _wxPay = new();
     }
 
-    /// <summary>微信支付（v2 普通商户）</summary>
+    /// <summary>
+    /// 微信支付（APIv3 · 付款码支付 / 被扫）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么是 v3 而不是 v2</b>：v2 只对存量商户可用，新申请的商户号只给 v3。
+    /// 这套程序是要发给别人用的，用 v2 等于对新用户关门。
+    /// </para>
+    /// <para>
+    /// <b>为什么验签用「微信支付公钥」而不是平台证书</b>：平台证书要定时下载、轮换、缓存，
+    /// 在单机 POS 上是一整套多余机制。公钥模式只需商户在后台下载一次公钥与公钥 ID，
+    /// 填进来即可，永不过期。
+    /// </para>
+    /// <para>
+    /// <b>证书序列号不让人手填</b>：它可以从 <see cref="MerchantCertFile"/> 这张证书里读出来。
+    /// 少一个手填项就少一类"填错一位、报 SIGN_ERROR"的故障。
+    /// </para>
+    /// </remarks>
     public sealed class WxPaySection
     {
+        /// <summary>启用微信收款</summary>
         public bool Enabled { get; set; }
 
+        /// <summary>接口域名（一般不用改；排障时可指向本地假服务）</summary>
         public string ApiBase { get; set; } = "https://api.mch.weixin.qq.com";
 
-        public string ApiBaseStandby { get; set; } = "https://api2.mch.weixin.qq.com";
-
         /// <summary>
-        /// 微信支付 AppID。
+        /// 微信支付 AppID（公众号或小程序的，不是商户号）。
         /// </summary>
         /// <remarks>
         /// <b>键名是小写 <c>appid</c></b>：同 <see cref="PaySection.WxPay"/>，
@@ -178,33 +195,46 @@ public sealed class AppSettings
         [JsonPropertyName("appid")]
         public string AppId { get; set; } = string.Empty;
 
+        /// <summary>商户号（10 位数字，与 AppID 是绑定关系）</summary>
         public string MchId { get; set; } = string.Empty;
 
-        public string DeviceInfo { get; set; } = string.Empty;
+        /// <summary>
+        /// 商户 API 证书文件名（相对 <c>%APPDATA%\yupos\cert</c>）。
+        /// </summary>
+        /// <remarks>
+        /// 程序启动/保存设置时从这张证书里读出**证书序列号**放进请求头。
+        /// 顺带用它读有效期，到期前在自检面板提示。
+        /// </remarks>
+        public string MerchantCertFile { get; set; } = "apiclient_cert.pem";
 
-        /// <summary>APIv2 密钥。仅供写入，界面永不回显（回显用 HasApiKey）</summary>
-        public string ApiKey { get; set; } = string.Empty;
+        /// <summary>商户 API 私钥文件名（相对 cert 目录）。每个请求都用它签名</summary>
+        public string MerchantKeyFile { get; set; } = "apiclient_key.pem";
 
-        public string SignType { get; set; } = "HMAC-SHA256";
+        /// <summary>
+        /// APIv3 密钥（32 字节）。用于解密回调与敏感字段。
+        /// </summary>
+        /// <remarks>
+        /// <b>仅供写入，界面永不回显</b>（回显用 <see cref="HasApiV3Key"/>）。
+        /// 它和私钥是两样东西：私钥签名，密钥解密，缺一个都会在某个环节失败。
+        /// </remarks>
+        public string ApiV3Key { get; set; } = string.Empty;
 
-        /// <summary>证书文件名，相对 cert 目录；仅撤销/退款接口需要</summary>
-        public string CertFile { get; set; } = "apiclient_cert.pem";
+        /// <summary>微信支付公钥 ID（形如 <c>PUB_KEY_ID_0114…</c>），与应答头的 serial 比对</summary>
+        public string WeChatPayPublicKeyId { get; set; } = string.Empty;
 
-        public string KeyFile { get; set; } = "apiclient_key.pem";
+        /// <summary>微信支付公钥文件名（相对 cert 目录）。用来验证微信的应答</summary>
+        public string WeChatPayPublicKeyFile { get; set; } = "pub_key.pem";
 
-        /// <summary>调用接口的机器出口 IP；留空则启动时自动探测</summary>
-        public string SpbillCreateIp { get; set; } = string.Empty;
-
-        /// <summary>无真实商户号时走本地模拟</summary>
+        /// <summary>无真实商户号时走本地模拟（只在开发模式下生效）</summary>
         public bool Mock { get; set; }
 
-        /// <summary>是否已配置密钥（用于界面回显，不泄露密钥本身）</summary>
+        /// <summary>是否已配置 APIv3 密钥（用于界面回显，不泄露密钥本身）</summary>
         /// <remarks>
-        /// <b>不写进配置</b>：它是从 <see cref="ApiKey"/> 算出来的派生值。
+        /// <b>不写进配置</b>：它是从 <see cref="ApiV3Key"/> 算出来的派生值。
         /// 写进去既没用，又会在文件里多出一个"改不了、也不该看的"键。
         /// </remarks>
         [JsonIgnore]
-        public bool HasApiKey => !string.IsNullOrWhiteSpace(ApiKey);
+        public bool HasApiV3Key => !string.IsNullOrWhiteSpace(ApiV3Key);
     }
 
     /// <summary>
