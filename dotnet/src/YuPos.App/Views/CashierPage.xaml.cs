@@ -302,6 +302,15 @@ public partial class CashierPage : UserControl
         }
         catch (DomainException ex)
         {
+            // **失败也要刷新，而且先刷新再提示** ——
+            // ReloadPending 选中单据时会把消息区清掉（LoadSelection 里的 HideMessage），
+            // 反过来写的话提示刚显示就被抹掉，界面上什么都不剩。
+            //
+            // 为什么要刷新：收款失败往往不是"没成"，而是"这单已经不是待结账了" ——
+            // 刚在另一处结算过、或者上一次点击其实已经成功、或者单据已被作废。
+            // 不刷新的话列表里它还在，收银员会一直点、一直失败，
+            // 而真正发生的状态变化一次都看不到。
+            ReloadPending();
             ShowMessage($"收款失败：{ex.Message}", isError: true);
         }
     }
@@ -420,6 +429,10 @@ public partial class CashierPage : UserControl
         }
         catch (DomainException ex)
         {
+            // 同收款：退菜失败多半是"这一行已经被改过了"（并发退菜、已整单作废、
+            // 或者剩下的数量不够退）。先按库里的真值刷新明细与合计，再报原因 ——
+            // 客人正盯着右上角的金额，不能让它停在过期数字上。
+            ReloadPending();
             ShowMessage($"退菜失败：{ex.Message}", isError: true);
         }
     }

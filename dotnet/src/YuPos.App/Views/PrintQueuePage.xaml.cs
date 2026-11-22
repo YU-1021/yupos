@@ -345,6 +345,16 @@ public partial class PrintQueuePage : UserControl
     // ─────────────────────────── 小工具 ───────────────────────────
 
     /// <summary>统一的动作包装：业务异常显示给人看，界面不崩</summary>
+    /// <remarks>
+    /// <b>成功与失败都要刷新</b>：失败往往不是"什么都没发生"，而是
+    /// "这张工单已经不是刚才那个状态了"（被另一处重打过、单子已作废）。
+    /// 不刷新的话，人会对着一行过期数据反复点重打。
+    /// <para>
+    /// 写成"先刷新、再提示"的顺序：本页的 <c>Reload</c> 本身不清消息，
+    /// 但收银页的刷新会清（见 <c>CashierPage</c> 收款失败那段），
+    /// 两处保持同一个顺序，改的时候不用再想一遍。
+    /// </para>
+    /// </remarks>
     private void Run(Action action)
     {
         try
@@ -354,6 +364,7 @@ public partial class PrintQueuePage : UserControl
         }
         catch (DomainException ex)
         {
+            Reload();
             ShowMessage(ex.Message, isError: true);
         }
     }

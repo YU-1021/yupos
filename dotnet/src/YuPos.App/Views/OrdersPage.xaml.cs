@@ -301,6 +301,11 @@ public partial class OrdersPage : UserControl
         }
         catch (DomainException ex)
         {
+            // 作废失败通常意味着"这单已经不能作废了"（已收款、已被别处作废）。
+            // 先刷新明细与列表再报原因：否则人对着一个过期状态反复点作废，
+            // 越点越困惑，而单子的真实状态一次都没显示出来。
+            LoadDetail(_selectedId);
+            Reload();
             ShowMessage(ex.Message);
         }
     }
