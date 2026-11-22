@@ -103,8 +103,8 @@ public sealed class PrintTicket
     /// <summary>来源，见 <see cref="TicketPrintMode"/></summary>
     public string PrintMode { get; set; } = TicketPrintMode.Auto;
 
-    /// <summary>SUCCESS / FAIL</summary>
-    public string Status { get; set; } = "PENDING";
+    /// <summary>见 <see cref="TicketStatus"/>（PENDING / SUCCESS / FAIL）</summary>
+    public string Status { get; set; } = TicketStatus.Pending;
 
     public string? ErrMsg { get; set; }
 

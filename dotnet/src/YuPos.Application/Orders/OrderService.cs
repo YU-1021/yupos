@@ -3,6 +3,7 @@ using YuPos.Data.Repositories;
 using YuPos.Domain;
 using YuPos.Domain.Entities;
 using YuPos.Domain.Orders;
+using YuPos.Domain.Payments;
 using YuPos.Domain.Runtime;
 
 namespace YuPos.Application.Orders;
@@ -677,7 +678,7 @@ public sealed class OrderService
                 TransactionId = wxTransactionId,
                 OutTradeNo = order.OrderNo,
                 TradeType = "MICROPAY",
-                TradeState = "SUCCESS",
+                TradeState = WxTradeState.Success,
                 AmountCent = chargedCent,
                 Status = PayStatus.Success,
                 OperatorId = operatorId,
@@ -692,7 +693,7 @@ public sealed class OrderService
             intent.TransactionId = wxTransactionId;
             intent.OutTradeNo = order.OrderNo;
             intent.TradeType = "MICROPAY";
-            intent.TradeState = "SUCCESS";
+            intent.TradeState = WxTradeState.Success;
             // **不动 intent.AmountCent**：那是提交给微信的实扣金额，是唯一的对账锚点
             intent.OperatorId = operatorId;
             intent.ConfirmedBy = operatorId;

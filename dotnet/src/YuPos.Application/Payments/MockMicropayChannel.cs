@@ -49,15 +49,15 @@ public sealed class MockMicropayChannel : IMicropayChannel
         MicropayCall call = LastDigitOf(outTradeNo) switch
         {
             // 第 2 次查单才成功
-            '1' => count >= 2 ? Query("SUCCESS") : Query("USERPAYING"),
+            '1' => count >= 2 ? Query(WxTradeState.Success) : Query(WxTradeState.UserPaying),
 
             // 一直等到超时
-            '3' or '4' => Query("USERPAYING"),
+            '3' or '4' => Query(WxTradeState.UserPaying),
 
             // 下单超时但钱其实收到了 / 撤销的同时付款成功
-            '5' or '6' => Query("SUCCESS"),
+            '5' or '6' => Query(WxTradeState.Success),
 
-            _ => Query("SUCCESS")
+            _ => Query(WxTradeState.Success)
         };
 
         return Task.FromResult(call);
@@ -69,9 +69,9 @@ public sealed class MockMicropayChannel : IMicropayChannel
         MicropayCall call = LastDigitOf(outTradeNo) == '4'
             ? Network()
             : new MicropayCall(
-                new WxPayResponse("SUCCESS", "OK", "SUCCESS", null, null, "MICROPAY", null),
+                new WxPayResponse(WxReturnCode.Success, "OK", WxReturnCode.Success, null, null, "MICROPAY", null),
                 "simulated reverse",
-                "SUCCESS",
+                WxReturnCode.Success, // 原始响应占位：模拟通道不解析自己造的这段文本
                 200,
                 80);
 
@@ -84,21 +84,21 @@ public sealed class MockMicropayChannel : IMicropayChannel
     private static string TxId(string outTradeNo) => "SIM" + outTradeNo;
 
     private static MicropayCall Success(string txId) =>
-        new(new WxPayResponse("SUCCESS", "OK", "SUCCESS", null, null, "MICROPAY", txId),
+        new(new WxPayResponse(WxReturnCode.Success, "OK", WxReturnCode.Success, null, null, "MICROPAY", txId),
             "simulated micropay",
-            "SUCCESS",
+            WxReturnCode.Success, // 原始响应占位（不参与判定）
             200,
             70);
 
     private static MicropayCall UserPaying() =>
-        new(new WxPayResponse("SUCCESS", "OK", "FAIL", "USERPAYING", "顾客支付中", "MICROPAY", null),
+        new(new WxPayResponse(WxReturnCode.Success, "OK", WxReturnCode.Fail, WxTradeState.UserPaying, "顾客支付中", "MICROPAY", null),
             "simulated micropay",
-            "USERPAYING",
+            WxTradeState.UserPaying, // 原始响应占位（不参与判定）
             200,
             90);
 
     private static MicropayCall Fail(string errCode, string message) =>
-        new(new WxPayResponse("SUCCESS", "OK", "FAIL", errCode, message, "MICROPAY", null),
+        new(new WxPayResponse(WxReturnCode.Success, "OK", WxReturnCode.Fail, errCode, message, "MICROPAY", null),
             "simulated micropay",
             errCode,
             200,
@@ -108,8 +108,8 @@ public sealed class MockMicropayChannel : IMicropayChannel
         new(default, "simulated micropay", null, 0, 30000, "网络超时（模拟）");
 
     private static MicropayCall Query(string tradeState) =>
-        new(new WxPayResponse("SUCCESS", "OK", "SUCCESS", null, null, "MICROPAY",
-                tradeState == "SUCCESS" ? "SIMTX" : null),
+        new(new WxPayResponse(WxReturnCode.Success, "OK", WxReturnCode.Success, null, null, "MICROPAY",
+                tradeState == WxTradeState.Success ? "SIMTX" : null),
             "simulated query",
             tradeState,
             200,

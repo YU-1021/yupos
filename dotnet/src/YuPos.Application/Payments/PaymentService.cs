@@ -608,7 +608,7 @@ public sealed class PaymentService
                 ResponseXml = call.RawResponse,
                 HttpStatus = call.HttpStatus,
                 CostMs = call.CostMs,
-                Ok = call.TransportError is null && call.Response.ResultCode == "SUCCESS",
+                Ok = call.TransportError is null && call.Response.ResultCode == WxReturnCode.Success,
                 ErrCode = call.TransportError ?? call.Response.ErrCode,
                 CreatedAt = AppTime.ToDbText(_now())
             });

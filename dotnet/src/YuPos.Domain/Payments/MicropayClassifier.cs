@@ -66,7 +66,7 @@ public static class MicropayClassifier
 {
     public static MicropayOutcome Classify(WxPayResponse response)
     {
-        if (!string.Equals(response.ReturnCode, "SUCCESS", StringComparison.Ordinal))
+        if (!string.Equals(response.ReturnCode, WxReturnCode.Success, StringComparison.Ordinal))
         {
             return new MicropayOutcome(
                 MicropayKind.Fail,
@@ -77,7 +77,7 @@ public static class MicropayClassifier
         var code = string.IsNullOrEmpty(response.ErrCode) ? "UNKNOWN" : response.ErrCode!;
         var message = WeChatErrorCodes.ToText(code, response.ErrCodeDes);
 
-        if (string.Equals(response.ResultCode, "SUCCESS", StringComparison.Ordinal))
+        if (string.Equals(response.ResultCode, WxReturnCode.Success, StringComparison.Ordinal))
         {
             // 走到这里说明通信与业务都成功：钱已经收到
             if (string.Equals(response.TradeType, "MICROPAY", StringComparison.Ordinal) ||
@@ -151,7 +151,7 @@ public static class OrderQueryClassifier
 
     public static OrderQueryOutcome Classify(string? returnCode, string? tradeState, string? tradeStateDesc, string? errCode = null)
     {
-        if (!string.Equals(returnCode, "SUCCESS", StringComparison.Ordinal))
+        if (!string.Equals(returnCode, WxReturnCode.Success, StringComparison.Ordinal))
         {
             // 查询失败不等于支付失败：网络抖一下就判定失败会真的丢钱
             return new OrderQueryOutcome(
@@ -160,7 +160,7 @@ public static class OrderQueryClassifier
                 WeChatErrorCodes.ToText(errCode, "查询支付状态失败，稍后重试"));
         }
 
-        if (string.Equals(tradeState, "SUCCESS", StringComparison.Ordinal))
+        if (string.Equals(tradeState, WxTradeState.Success, StringComparison.Ordinal))
         {
             return new OrderQueryOutcome(QueryKind.Success, tradeState, "支付成功");
         }
