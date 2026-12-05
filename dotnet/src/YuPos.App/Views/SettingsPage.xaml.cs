@@ -58,6 +58,8 @@ public partial class SettingsPage : UserControl
         CutHourBox.Text = _config.App.BizDayCutHour.ToString(
             System.Globalization.CultureInfo.InvariantCulture);
         OutputDirBox.Text = _config.App.OutputDir;
+        LogDirBox.Text = _config.App.LogDir;
+        UpdateLogPathHint();
 
         // 模式：配置里是空的（未指定）时按"是否在模拟"来显示，避免默认就进生产
         var isDev = _services.IsSimulating;
@@ -233,7 +235,11 @@ public partial class SettingsPage : UserControl
             _config.App.OrderNoPrefix = string.IsNullOrWhiteSpace(OrderNoPrefixBox.Text)
                 ? "Y"
                 : OrderNoPrefixBox.Text.Trim();
-            _config.App.OutputDir = OutputDirBox.Text.Trim();
+            // 两个目录都先校验成绝对路径：填错一个字（比如带了个英文冒号）
+            // 会让 Path 在运行时抛异常，而那时程序已经"保存成功"了，
+            // 表现就是"日志不再更新，重启后还报错"。在这里当场拦住。
+            _config.App.OutputDir = NormalizeDirectory(OutputDirBox.Text, "输出目录");
+            _config.App.LogDir = NormalizeDirectory(LogDirBox.Text, "日志目录");
             _config.App.Mode = ProdRadio.IsChecked == true ? AppMode.Prod : AppMode.Dev;
 
             // 营业日切点：必须是 0~23 的整数，越界当场说清楚而不是默默回落
@@ -274,6 +280,11 @@ public partial class SettingsPage : UserControl
             _config.Pay.WxPay.Mock = WxMockCheck.IsChecked == true;
 
             _settings.SaveSettings(_config);
+
+            // 日志目录当下就切过去：不重启也能在新位置看到"设置已保存"这条记录。
+            // 建不出目录时 AppLog 自己静默降级（不再写日志），不会反过来打断保存。
+            YuPos.App.Diagnostics.AppLog.Init(_config.App.OutputDir, _config.App.LogDir);
+            UpdateLogPathHint();
 
             // 顶栏的模式文字/店名、自检面板的路径都要跟着变 ——
             // 否则"把模拟改成生产"之后顶栏还挂着"模拟模式"，人会以为没生效
@@ -438,6 +449,126 @@ public partial class SettingsPage : UserControl
         PasswordMessageText.Text = message;
         PasswordMessageText.Foreground = (Brush)FindResource(isError ? "Danger" : "Ok");
         PasswordMessageText.Visibility = Visibility.Visible;
+    }
+
+    // ─────────────────────── 目录 ───────────────────────
+
+    /// <summary>
+    /// 把界面上填的目录规整成绝对路径；留空返回空串（表示"用默认"）。
+    /// </summary>
+    /// <remarks>
+    /// 填错一个字（多余的引号、全角冒号、不存在的盘符）时当场说清楚，
+    /// 而不是等保存之后、某次写文件时才在后台炸掉 ——
+    /// 那时的表现是"日志不再更新"，谁也想不到是设置里一个字符的事。
+    /// </remarks>
+    private static string NormalizeDirectory(string? text, string fieldName)
+    {
+        var value = (text ?? string.Empty).Trim();
+
+        if (value.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return Path.GetFullPath(value);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new DomainValidationException($"{fieldName}不像一个可用的路径：{value}");
+        }
+    }
+
+    /// <summary>把"保存后会写到哪里"写在输入框下面</summary>
+    private void UpdateLogPathHint()
+    {
+        try
+        {
+            var root = YuPos.App.Diagnostics.AppLog.ResolveRoot(OutputDirBox.Text, LogDirBox.Text);
+            var today = Path.Combine(
+                root,
+                DateTime.Now.ToString(
+                    YuPos.App.Diagnostics.AppLog.DayFolderFormat,
+                    System.Globalization.CultureInfo.InvariantCulture));
+
+            LogPathHintText.Text =
+                $"保存后写到：{root}{Environment.NewLine}"
+                + $"今天的两个文件：{Path.Combine(today, YuPos.App.Diagnostics.AppLog.FullFileName)}"
+                + $" 与 {Path.Combine(today, YuPos.App.Diagnostics.AppLog.ErrorFileName)}";
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            LogPathHintText.Text = "这个路径不可用（检查一下有没有多余字符或写错的盘符）";
+        }
+    }
+
+    private void OnBrowseOutputDir(object sender, RoutedEventArgs e) =>
+        PickFolder(OutputDirBox, "选择输出目录", YuPos.Hardware.Printing.OutputPaths.Resolve());
+
+    private void OnBrowseLogDir(object sender, RoutedEventArgs e) =>
+        PickFolder(
+            LogDirBox,
+            "选择日志目录",
+            YuPos.App.Diagnostics.AppLog.Directory ?? YuPos.Hardware.Printing.OutputPaths.Resolve());
+
+    /// <summary>弹一个"选择文件夹"对话框，选中就填进输入框</summary>
+    private void PickFolder(TextBox target, string title, string fallback)
+    {
+        try
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = title };
+
+            var current = target.Text.Trim();
+            var start = current.Length > 0 && Directory.Exists(current) ? current : fallback;
+
+            if (Directory.Exists(start))
+            {
+                dialog.InitialDirectory = start;
+            }
+
+            if (dialog.ShowDialog() == true)
+            {
+                target.Text = dialog.FolderName;
+                UpdateLogPathHint();
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            // 无桌面会话/被组策略禁掉时对话框会打不开：给个能手工填的退路
+            ShowSettingsMessage($"打开目录选择框失败：{ex.Message}（可以把路径直接粘进输入框）", isError: true);
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "打开目录是给使用者的一次性动作：失败必须原样告诉人，不能再抛出去。")]
+    private void OnOpenLogDir(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            // 打开"已生效"的目录（配置里的值），不是输入框里还没保存的值
+            var root = YuPos.App.Diagnostics.AppLog.Directory
+                ?? YuPos.App.Diagnostics.AppLog.ResolveRoot(_config.App.OutputDir, _config.App.LogDir);
+
+            var today = Path.Combine(
+                root,
+                DateTime.Now.ToString(
+                    YuPos.App.Diagnostics.AppLog.DayFolderFormat,
+                    System.Globalization.CultureInfo.InvariantCulture));
+
+            // 有今天的日期文件夹就打开它（日志就在里面），否则打开根目录。都不在就先建根目录
+            var dir = Directory.Exists(today) ? today : root;
+            Directory.CreateDirectory(dir);
+
+            System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo(dir) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ShowSettingsMessage($"打开日志目录失败：{ex.Message}", isError: true);
+        }
     }
 
     // ─────────────────────── 辅助 ───────────────────────

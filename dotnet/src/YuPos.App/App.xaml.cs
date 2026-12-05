@@ -132,10 +132,13 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        // 配置里可能把输出目录指到别处；装配完之后按实际生效的目录再指一次，
-        // 保证日志与模拟打印、数据库备份落在同一个地方（出问题只让人找一个目录）。
-        AppLog.Init(_services.Settings.App.OutputDir);
-        AppLog.Info($"启动完成，数据库 {AppServices.DatabaseFile}，输出目录 {_services.OutputDir}");
+        // 配置里可能把日志目录/输出目录指到别处；装配完之后按实际生效的目录再指一次。
+        // 默认日志就在输出目录下的 logs，与模拟打印、数据库备份落在同一个地方
+        // （出问题只让人找一个目录）；单独设了 app.logDir 时按那个走。
+        AppLog.Init(_services.Settings.App.OutputDir, _services.Settings.App.LogDir);
+        AppLog.Info(
+            $"启动完成，数据库 {AppServices.DatabaseFile}，输出目录 {_services.OutputDir}，" +
+            $"日志目录 {AppLog.Directory}");
 
         // **开机先备份**：收银机是"开一天用一天"，开机那一刻备一份，
         // 之后一整天的误操作都还有得救。同一天只备一次（见 DatabaseBackup 注释）。

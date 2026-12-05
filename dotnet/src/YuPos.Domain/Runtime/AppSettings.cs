@@ -75,6 +75,19 @@ public sealed class AppSettings
         public string OutputDir { get; set; } = string.Empty;
 
         /// <summary>
+        /// 日志根目录；留空表示「输出目录\logs」。
+        /// </summary>
+        /// <remarks>
+        /// 单独一项而不是直接跟着输出目录走：出问题时要拿到的是<b>日志</b>，
+        /// 有人想把日志放到 D 盘或共享盘（系统盘坏了日志也没了），
+        /// 但备份和模拟小票仍留在桌面上好找。
+        /// <para>
+        /// 目录之下按日期分文件夹，每天两个文件（<c>yupos.log</c> / <c>yupos-error.log</c>）。
+        /// </para>
+        /// </remarks>
+        public string LogDir { get; set; } = string.Empty;
+
+        /// <summary>
         /// 进入程序的店铺口令（scrypt 哈希，形如 <c>scrypt$salt$hash</c>）。
         /// 空 = 免口令，开机直接进入（单人小店常见）。
         /// </summary>

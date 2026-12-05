@@ -118,7 +118,10 @@ public partial class DashboardPage : UserControl
     /// </remarks>
     private void ReloadLog()
     {
-        var dir = YuPos.App.Diagnostics.AppLog.Directory;
+        // 指向**今天的日期文件夹**：出问题的人是来"把今天的日志找出来"的，
+        // 直接给到那一层，少点两下
+        var dir = YuPos.App.Diagnostics.AppLog.TodayDirectory
+            ?? YuPos.App.Diagnostics.AppLog.Directory;
 
         LogPathText.Text = string.IsNullOrEmpty(dir)
             ? "日志没有初始化（写日志失败不影响收银，但出问题就查不到了）"
@@ -384,7 +387,8 @@ public partial class DashboardPage : UserControl
     {
         try
         {
-            var dir = YuPos.App.Diagnostics.AppLog.Directory;
+            var dir = YuPos.App.Diagnostics.AppLog.TodayDirectory
+                ?? YuPos.App.Diagnostics.AppLog.Directory;
 
             if (string.IsNullOrEmpty(dir))
             {

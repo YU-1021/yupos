@@ -269,4 +269,44 @@ public class SettingsStoreTests
         Assert.Equal(32, settings.Receipt.PaperCols);
         Assert.True(settings.Kitchen.PrintRemark);
     }
+
+    /// <summary>
+    /// 日志目录（<c>app.logDir</c>）要能存进配置、也能读回来。
+    /// </summary>
+    /// <remarks>
+    /// 键名一旦写成别的（比如 <c>logDirectory</c>），表现是"设置页填了、重启就没了"——
+    /// 而这种"写进去了但读不出来"的问题不会报任何错，只能靠断言键名本身挡住。
+    /// </remarks>
+    [Fact]
+    public void 日志目录能存进去也能读回来()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cfg-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+
+        try
+        {
+            var file = Path.Combine(dir, "app.config.json");
+            var wanted = Path.Combine(dir, "logs-here");
+
+            var settings = new AppSettings();
+            settings.App.LogDir = wanted;
+            SettingsStore.Save(settings, file);
+
+            var text = File.ReadAllText(file);
+
+            // 键名定死：界面上那一项读的是 app.logDir
+            Assert.Contains("\"logDir\"", text, StringComparison.Ordinal);
+
+            var loaded = SettingsStore.Load(file);
+
+            Assert.Equal(wanted, loaded.App.LogDir);
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
 }

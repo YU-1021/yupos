@@ -374,7 +374,7 @@
                         <TextBlock
                             Margin="0,8,0,0"
                             Foreground="{StaticResource Muted}"
-                            Text="日志按天一个文件，单个文件到 20MB 另起，只保留最近 30 天。"
+                            Text="按日期分文件夹，每天两个文件：yupos.log（完整）、yupos-error.log（只含报错，发给别人时给这个就够）。单个文件到 20MB 另起，只保留最近 30 天。"
                             TextWrapping="Wrap" />
                     </StackPanel>
                 </GroupBox>

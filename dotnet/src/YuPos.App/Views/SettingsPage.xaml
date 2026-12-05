@@ -88,7 +88,54 @@
                             Foreground="{StaticResource Muted}"
                             TextWrapping="Wrap"
                             Text="模拟打印的单据、诊断文件、数据库备份都放这里。留空则用「桌面\yupos-诊断」。" />
-                        <TextBox x:Name="OutputDirBox" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="OutputDirBox" Grid.Column="0" />
+                            <Button
+                                Grid.Column="1"
+                                MinWidth="80"
+                                Margin="8,0,0,0"
+                                Click="OnBrowseOutputDir"
+                                Content="浏览…" />
+                        </Grid>
+
+                        <TextBlock Margin="0,16,0,4" Style="{StaticResource SectionTitle}" Text="日志目录" />
+                        <TextBlock
+                            Margin="0,4,0,8"
+                            Foreground="{StaticResource Muted}"
+                            TextWrapping="Wrap"
+                            Text="留空则写在「输出目录\logs」。日志按日期分文件夹，每天两个文件：yupos.log（完整）、yupos-error.log（只含报错）。" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox
+                                x:Name="LogDirBox"
+                                Grid.Column="0"
+                                ToolTip="留空 = 输出目录\logs。想放 D 盘或共享盘就选别处（系统盘坏了日志跟着没）" />
+                            <Button
+                                Grid.Column="1"
+                                MinWidth="80"
+                                Margin="8,0,0,0"
+                                Click="OnBrowseLogDir"
+                                Content="浏览…" />
+                            <Button
+                                Grid.Column="2"
+                                MinWidth="80"
+                                Margin="8,0,0,0"
+                                Click="OnOpenLogDir"
+                                Content="打开" />
+                        </Grid>
+                        <TextBlock
+                            x:Name="LogPathHintText"
+                            Margin="0,6,0,0"
+                            Foreground="{StaticResource Muted}"
+                            TextWrapping="Wrap" />
 
                         <Button
                             Margin="0,20,0,0"
