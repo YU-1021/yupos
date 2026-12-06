@@ -110,7 +110,9 @@ public sealed class AppServices : IDisposable
             Repositories,
             Orders,
             _payChannel,
-            sink: Alerts.Raise);
+            sink: Alerts.Raise,
+            // 微信账单上的商品描述用店主自己填的店名（设置里改，改了下次收款就生效）
+            shopName: () => Settings.App.ShopName);
     }
 
     /// <summary>应用设置（与旧版共用 app.config.json）</summary>

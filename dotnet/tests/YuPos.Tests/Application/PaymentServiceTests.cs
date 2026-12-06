@@ -33,10 +33,13 @@ public class PaymentServiceTests : IDisposable
     public void Dispose() => _db.Dispose();
 
     /// <summary>造一张金额末位可控的单（场景由单号末位决定）</summary>
-    private Order Open(string tableNo = "6")
+    /// <param name="tableNo">桌号</param>
+    /// <param name="people">就餐人数（0 = 不限）</param>
+    private Order Open(string tableNo = "6", long people = 0)
     {
         var cart = new Domain.Orders.DraftCart();
         cart.SetTable(tableNo);
+        cart.SetPeopleCount(people);
         cart.AddDish(_db.Dish("小炒肉"));
         cart.AddDish(_db.Dish("米饭"));
 
@@ -51,13 +54,14 @@ public class PaymentServiceTests : IDisposable
         _db.Repositories.Orders.Update(order, orderId);
     }
 
-    private PaymentService Create(IMicropayChannel? channel = null) =>
+    private PaymentService Create(IMicropayChannel? channel = null, string? shopName = null) =>
         new(
             _db.Repositories,
             _db.Orders,
             channel ?? new MockMicropayChannel(),
             () => _db.Now,
-            (_, _) => Task.CompletedTask);
+            (_, _) => Task.CompletedTask,
+            shopName: () => shopName);
 
     private const string ValidCode = "134567890123456789";
 
@@ -217,5 +221,83 @@ public class PaymentServiceTests : IDisposable
 
         await Assert.ThrowsAsync<YuPos.Domain.DomainStateException>(
             () => Create().CollectAsync(order.Id, ValidCode, _db.OperatorId));
+    }
+
+    // ─────────────────── 微信账单上的商品描述 ───────────────────
+
+    /// <summary>记下请求体的假通道（收款结果仍由 Mock 决定）</summary>
+    private sealed class BodySpy : IMicropayChannel
+    {
+        private readonly IMicropayChannel _inner = new MockMicropayChannel();
+
+        public string? Body { get; private set; }
+
+        public bool CanReverse => _inner.CanReverse;
+
+        public Task<MicropayCall> MicropayAsync(MicropayRequest request, CancellationToken cancellationToken)
+        {
+            Body = request.Body;
+            return _inner.MicropayAsync(request, cancellationToken);
+        }
+
+        public Task<MicropayCall> QueryAsync(string outTradeNo, CancellationToken cancellationToken) =>
+            _inner.QueryAsync(outTradeNo, cancellationToken);
+
+        public Task<MicropayCall> ReverseAsync(string outTradeNo, CancellationToken cancellationToken) =>
+            _inner.ReverseAsync(outTradeNo, cancellationToken);
+    }
+
+    /// <summary>
+    /// 商品描述是「店名 + 消费」，<b>不带人数</b>。
+    /// </summary>
+    /// <remarks>
+    /// 这行字会出现在顾客的微信账单上。写人数是店里的记账习惯，
+    /// 不该漏到顾客那边；"消费 4 人"读起来更像"卖了 4 个人"。
+    /// </remarks>
+    [Fact]
+    public async Task 商品描述是店名加消费且不带人数()
+    {
+        var order = Open(people: 4);
+        ForceScenario(order.Id, '0');
+
+        var spy = new BodySpy();
+        var result = await Create(spy, "老王大排档").CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        Assert.Equal(CollectStatus.Paid, result.Status);
+        Assert.Equal("老王大排档消费", spy.Body);
+    }
+
+    /// <summary>
+    /// 没配店名（或配置是空白）时退回中性的「消费」。
+    /// </summary>
+    /// <remarks>
+    /// 不能再写死"大排档消费"：这套程序是发给别人用的，
+    /// 写死等于别人家的顾客在账单上看到我们的店名。
+    /// </remarks>
+    [Fact]
+    public async Task 没配店名时商品描述退回消费()
+    {
+        var order = Open();
+        ForceScenario(order.Id, '0');
+
+        var spy = new BodySpy();
+        await Create(spy, "   ").CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        Assert.Equal("消费", spy.Body);
+    }
+
+    /// <summary>店名被填成一大段字时截断，描述不许无限长</summary>
+    [Fact]
+    public async Task 店名过长时商品描述会被截断()
+    {
+        var order = Open();
+        ForceScenario(order.Id, '0');
+
+        var spy = new BodySpy();
+        var longName = new string('店', 100);
+        await Create(spy, longName).CollectAsync(order.Id, ValidCode, _db.OperatorId);
+
+        Assert.NotNull(spy.Body);
+        Assert.Equal(new string('店', 32) + "消费", spy.Body);
     }
 }

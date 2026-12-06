@@ -135,10 +135,14 @@ public sealed class PaymentService
     private readonly Func<DateTime> _now;
     private readonly Func<long, CancellationToken, Task> _delay;
     private readonly CriticalSink? _sink;
+    private readonly Func<string?>? _shopName;
 
     private const string ApiMicropay = "micropay";
     private const string ApiQuery = "orderquery";
     private const string ApiReverse = "reverse";
+
+    /// <summary>商品描述里店名最多留几个字（微信描述上限 128 字符，收据上太多也显示不下）</summary>
+    private const int MaxShopNameLength = 32;
 
     public PaymentService(
         Repositories repositories,
@@ -146,7 +150,8 @@ public sealed class PaymentService
         IMicropayChannel channel,
         Func<DateTime>? now = null,
         Func<long, CancellationToken, Task>? delay = null,
-        CriticalSink? sink = null)
+        CriticalSink? sink = null,
+        Func<string?>? shopName = null)
     {
         _repos = repositories ?? throw new ArgumentNullException(nameof(repositories));
         _orders = orders ?? throw new ArgumentNullException(nameof(orders));
@@ -154,6 +159,42 @@ public sealed class PaymentService
         _now = now ?? (() => AppTime.Now);
         _delay = delay ?? ((ms, ct) => Task.Delay((int)ms, ct));
         _sink = sink;
+        _shopName = shopName;
+    }
+
+    /// <summary>
+    /// 微信账单上给顾客看的那行商品描述。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 写成「店名 + 消费」，例如「老王大排档消费」。
+    /// </para>
+    /// <para>
+    /// <b>不写人数</b>：那是店里的记录，不是账目；顾客在微信里看到
+    /// "大排档消费 0 人"只会觉得这店很奇怪。
+    /// </para>
+    /// <para>
+    /// <b>不写死"大排档"</b>：这套程序是发给别人用的，店名在设置里，
+    /// 写死就等于每个店家的顾客都在账单上看到别人的店名。
+    /// 店名没配（空）时退回中性的「消费」。
+    /// </para>
+    /// </remarks>
+    private string DescribeOrder()
+    {
+        var shop = (_shopName?.Invoke() ?? string.Empty).Trim();
+
+        if (shop.Length == 0)
+        {
+            return "消费";
+        }
+
+        // 店名被填成一大段字时截断：描述是给人看的一行，不是公告栏
+        if (shop.Length > MaxShopNameLength)
+        {
+            shop = shop[..MaxShopNameLength];
+        }
+
+        return shop + "消费";
     }
 
     /// <summary>
@@ -206,11 +247,7 @@ public sealed class PaymentService
             detail.Order.OrderNo,
             detail.Order.TotalCent,
             code,
-            // 人数 0 = 开台时选了「不限」：描述里就不写人数，
-            // 免得顾客在微信账单上看到"消费 0 人"
-            detail.Order.PeopleCount > 0
-                ? $"大排档消费 {detail.Order.PeopleCount} 人"
-                : "大排档消费");
+            DescribeOrder());
 
         // ── 第 1 步：下单 ──
         progress?.Invoke("正在向微信发起扣款…");
