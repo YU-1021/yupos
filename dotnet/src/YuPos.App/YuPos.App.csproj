@@ -43,6 +43,9 @@
       项目名与命名空间保持 YuPos.*（改了要动几百个文件，且对使用者毫无意义）。
     -->
     <AssemblyName>YuPOS</AssemblyName>
+
+    <!-- exe 与任务栏的图标（窗口标题栏的图标在 XAML 里用 Resource 指定） -->
+    <ApplicationIcon>..\..\assets\YuPOS.ico</ApplicationIcon>
   </PropertyGroup>
 
 </Project>

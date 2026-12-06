@@ -181,6 +181,7 @@ dotnet/
   tests/
     YuPos.Tests/        领域 + 应用 + 数据 + 打印（不需要打印机）
     YuPos.App.Tests/    界面级测试
+  assets/               图标：YuPOS.svg 是源图，YuPOS.ico 由 make-icon.py 生成
 docs/                   设计与审计记录
 ```
 
