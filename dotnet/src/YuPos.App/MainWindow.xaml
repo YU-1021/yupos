@@ -9,7 +9,7 @@
     MinHeight="600"
     Background="{StaticResource Canvas}"
     FontFamily="{StaticResource UiFont}"
-    FontSize="14"
+    FontSize="16"
     WindowStartupLocation="CenterScreen">
 
     <!--
@@ -62,7 +62,7 @@
                     <TextBlock
                         x:Name="ShopNameText"
                         VerticalAlignment="Center"
-                        FontSize="16"
+                        FontSize="18"
                         FontWeight="Bold" />
                     <TextBlock
                         x:Name="PageTitleText"
@@ -127,7 +127,7 @@
                         <Setter Property="MinHeight" Value="{StaticResource HitTouch}" />
                         <Setter Property="Padding" Value="10,8" />
                         <Setter Property="Margin" Value="0,0,0,2" />
-                        <Setter Property="FontSize" Value="14" />
+                        <Setter Property="FontSize" Value="16" />
                         <Setter Property="VerticalContentAlignment" Value="Center" />
                     </Style>
                 </ListBox.ItemContainerStyle>

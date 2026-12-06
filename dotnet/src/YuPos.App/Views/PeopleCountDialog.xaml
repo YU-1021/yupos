@@ -7,7 +7,7 @@
     SizeToContent="Height"
     ResizeMode="NoResize"
     FontFamily="{StaticResource UiFont}"
-    FontSize="14"
+    FontSize="16"
     ShowInTaskbar="False"
     WindowStartupLocation="CenterOwner">
 
@@ -18,7 +18,7 @@
         系统输入框无法统一外观、也走不了我们的校验（界面规约第 8 条）。
     -->
     <StackPanel Margin="16">
-        <TextBlock x:Name="TableText" FontSize="16" FontWeight="Bold" />
+        <TextBlock x:Name="TableText" FontSize="18" FontWeight="Bold" />
         <TextBlock
             Margin="0,4,0,12"
             Foreground="{StaticResource Muted}"

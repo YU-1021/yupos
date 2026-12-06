@@ -21,7 +21,7 @@
                         <StackPanel Margin="0,0,0,16">
                             <TextBlock
                                 Margin="0,0,0,8"
-                                FontSize="15"
+                                FontSize="16"
                                 FontWeight="Bold"
                                 Text="{Binding Area}" />
                             <ItemsControl ItemsSource="{Binding Slots}">
@@ -33,8 +33,8 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Button
-                                            Width="110"
-                                            Height="88"
+                                            Width="120"
+                                            Height="92"
                                             Margin="0,0,10,10"
                                             Background="{Binding Background}"
                                             BorderBrush="{StaticResource Line}"
@@ -42,16 +42,23 @@
                                             Foreground="{Binding Foreground}"
                                             Tag="{Binding}">
                                             <StackPanel VerticalAlignment="Center">
+                                                <!--
+                                                    桌号可能被店主起成"大厅靠窗1"这种长名：
+                                                    字号放大后一行放不下就会**从中间截断**（半个字），
+                                                    所以用省略号收尾 —— 宁可见"大厅靠…"，
+                                                    也不要一个数字被切掉一半。
+                                                -->
                                                 <TextBlock
                                                     HorizontalAlignment="Center"
-                                                    FontSize="26"
+                                                    FontSize="28"
                                                     FontWeight="Bold"
                                                     Foreground="{Binding Foreground}"
-                                                    Text="{Binding TableName}" />
+                                                    Text="{Binding TableName}"
+                                                    TextTrimming="CharacterEllipsis" />
                                                 <TextBlock
                                                     Margin="0,2,0,0"
                                                     HorizontalAlignment="Center"
-                                                    FontSize="12"
+                                                    FontSize="13"
                                                     Foreground="{Binding Foreground}"
                                                     Text="{Binding Hint}" />
                                             </StackPanel>

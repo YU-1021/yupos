@@ -23,7 +23,7 @@
             <TextBlock
                 x:Name="ShopNameText"
                 HorizontalAlignment="Center"
-                FontSize="24"
+                FontSize="26"
                 FontWeight="Bold" />
             <TextBlock
                 x:Name="SubtitleText"

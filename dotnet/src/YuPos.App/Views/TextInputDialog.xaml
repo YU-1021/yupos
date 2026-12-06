@@ -6,7 +6,7 @@
     SizeToContent="Height"
     ResizeMode="NoResize"
     FontFamily="{StaticResource UiFont}"
-    FontSize="14"
+    FontSize="16"
     ShowInTaskbar="False"
     WindowStartupLocation="CenterOwner">
 

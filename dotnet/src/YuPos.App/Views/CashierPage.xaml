@@ -142,7 +142,7 @@
                             <TextBlock
                                 x:Name="TotalText"
                                 VerticalAlignment="Center"
-                                FontSize="22"
+                                FontSize="24"
                                 Style="{StaticResource Amount}" />
                         </DockPanel>
                         <TextBlock

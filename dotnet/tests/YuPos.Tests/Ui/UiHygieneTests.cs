@@ -167,6 +167,40 @@ public class UiHygieneTests
     }
 
     /// <summary>
+    /// 主按钮（蓝底白字）**必须自己接管悬停态背景**。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// HandyControl 的默认按钮在悬停时把背景换成近白色的「次级面」，
+    /// 与主按钮的白字叠在一起 —— 表现是"鼠标一移上去，按钮就变空白"，
+    /// 收银员会以为按钮不可点或者程序卡住了。
+    /// </para>
+    /// <para>
+    /// 修法是在 PrimaryButton 里用同级触发器把背景按回更深的蓝。
+    /// 这条守住"触发器还在、且确实设了背景"：哪天有人清理样式把它删掉，
+    /// 这里会红，而不是等店主打来电话说按钮上的字没了。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 主按钮必须自己接管悬停背景()
+    {
+        var theme = StripXmlComments(
+            File.ReadAllText(Path.Combine(AppRoot, "Themes", ThemeFileName)));
+
+        var start = theme.IndexOf("x:Key=\"PrimaryButton\"", StringComparison.Ordinal);
+        Assert.True(start > 0, $"{ThemeFileName} 里找不到 PrimaryButton");
+
+        var end = theme.IndexOf("</Style>", start, StringComparison.Ordinal);
+        Assert.True(end > start, "PrimaryButton 样式没有正常结束");
+
+        var body = theme[start..end];
+
+        Assert.Contains("Property=\"IsMouseOver\"", body, StringComparison.Ordinal);
+        Assert.Contains("Property=\"Background\"", body, StringComparison.Ordinal);
+        Assert.Contains("AccentHover", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// 页面不得直接引用 <c>SystemColors</c>。
     /// </summary>
     /// <remarks>
@@ -222,6 +256,11 @@ public class UiHygieneTests
     /// <c>TargetType="Control"</c> 不会替换任何具体控件（Button/TextBox…）的样式，
     /// 它只是给所有控件加一层可继承属性（字体等）。这是本项目唯一的例外。
     /// </para>
+    /// <para>
+    /// <b>匹配写法要带 <c>[\s&gt;]</c></b>：只写 <c>&lt;Style\b</c> 会把
+    /// <c>&lt;Style.Triggers&gt;</c> 也当成样式开头，于是给样式加触发器
+    /// 反而被这条守卫拦下（真的发生过）。
+    /// </para>
     /// </remarks>
     [Fact]
     public void 隐式样式必须继承库的样式()
@@ -232,7 +271,7 @@ public class UiHygieneTests
         {
             var text = StripXmlComments(File.ReadAllText(file));
 
-            foreach (Match match in Regex.Matches(text, @"<Style\b[^>]*>", RegexOptions.Singleline))
+            foreach (Match match in Regex.Matches(text, @"<Style[\s>][^>]*>", RegexOptions.Singleline))
             {
                 var tag = match.Value;
 

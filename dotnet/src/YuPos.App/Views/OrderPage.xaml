@@ -37,7 +37,7 @@
                 <TextBlock
                     x:Name="SessionText"
                     VerticalAlignment="Center"
-                    FontSize="16"
+                    FontSize="18"
                     FontWeight="Bold" />
                 <TextBlock
                     x:Name="SessionHintText"
@@ -136,7 +136,7 @@
                             <TextBlock
                                 x:Name="TotalText"
                                 VerticalAlignment="Center"
-                                FontSize="24"
+                                FontSize="26"
                                 Foreground="{StaticResource Danger}"
                                 Style="{StaticResource Amount}" />
                         </DockPanel>
