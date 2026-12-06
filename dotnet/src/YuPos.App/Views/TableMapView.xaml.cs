@@ -66,9 +66,12 @@ public partial class TableMapView : UserControl
 
     private SlotView ToSlotView(TableSlot slot)
     {
+        // 人数 0 = 开台时选了「不限」：只显示开台时间，不写"0人" ——
+        // 桌台图上"0人 19:30"会让人以为这桌没人坐着却挂着单
         var hint = slot.IsOccupied
-            // 有人时显示人数与开台时间：收银员一眼能看出这桌坐多久了
-            ? $"{slot.GuestCount}人 {TimeShort.Of(slot.OpenedAt)}"
+            ? (slot.GuestCount > 0
+                ? $"{slot.GuestCount}人 {TimeShort.Of(slot.OpenedAt)}"
+                : TimeShort.Of(slot.OpenedAt))
             : "空闲";
 
         return new SlotView(

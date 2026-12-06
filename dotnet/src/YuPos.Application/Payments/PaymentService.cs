@@ -206,7 +206,11 @@ public sealed class PaymentService
             detail.Order.OrderNo,
             detail.Order.TotalCent,
             code,
-            $"大排档消费 {detail.Order.PeopleCount} 人");
+            // 人数 0 = 开台时选了「不限」：描述里就不写人数，
+            // 免得顾客在微信账单上看到"消费 0 人"
+            detail.Order.PeopleCount > 0
+                ? $"大排档消费 {detail.Order.PeopleCount} 人"
+                : "大排档消费");
 
         // ── 第 1 步：下单 ──
         progress?.Invoke("正在向微信发起扣款…");

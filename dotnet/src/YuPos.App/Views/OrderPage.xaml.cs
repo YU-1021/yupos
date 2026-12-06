@@ -83,9 +83,16 @@ public partial class OrderPage : UserControl
         _cart.SetPeopleCount(_session.PeopleCount);
 
         SaveButton.Content = "开单";
+
+        // 人数为 0 表示开台时选了「不限」，这时不显示人数 ——
+        // 挂一个"0 人"在桌名后面比不写更让人犯嘀咕
+        var people = _session.PeopleCount > 0
+            ? $"　{_session.PeopleCount} 人"
+            : string.Empty;
+
         SessionText.Text = _session.TableName is { Length: > 0 } table
-            ? $"{TableNumber.Display(table)}　{_session.PeopleCount} 人"
-            : $"打包带走　{_session.PeopleCount} 人";
+            ? $"{TableNumber.Display(table)}{people}"
+            : $"打包带走{people}";
         SessionHintText.Text = "点完菜后按「开单」";
         RefreshKitchenButton();
     }

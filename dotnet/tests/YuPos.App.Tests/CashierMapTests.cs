@@ -213,4 +213,40 @@ public class CashierMapTests : IDisposable
         });
     }
 
+    /// <summary>
+    /// 开台时选「不限」（人数 0）的桌台，桌台图上只显示开台时间，不写"0人"。
+    /// </summary>
+    /// <remarks>
+    /// 0 是领域里既有的"未填"值（打包单、导航直接进来也是 0）。
+    /// 如果照原样拼成"0人 19:30"，收银员会以为这桌没人却挂着单。
+    /// </remarks>
+    [Fact]
+    public void 人数不限的桌台只显示开台时间()
+    {
+        PageLoadTests.RunSta(() =>
+        {
+            PageLoadTests.EnsureApplicationResources();
+            using var services = _host.CreateServicesForTest();
+            SignIn(services);
+
+            var cart = new DraftCart();
+            cart.SetTable("7");
+            cart.SetPeopleCount(0);
+            cart.AddDish(services.MenuAdmin.AllDishes()[0], categoryName: "热菜");
+            services.Orders.CreateOrder(cart, services.Session.RequireOperatorId());
+
+            var page = new CashierPage(services);
+            page.Measure(new Size(1200, 800));
+            page.Arrange(new Rect(0, 0, 1200, 800));
+            page.UpdateLayout();
+
+            var button = FindTableButton(page, "7");
+            Assert.NotNull(button);
+
+            var slot = (TableMapView.SlotView)button!.Tag;
+
+            Assert.DoesNotContain("0人", slot.Hint, StringComparison.Ordinal);
+            Assert.Matches(@"^\d{2}:\d{2}$", slot.Hint);
+        });
+    }
 }

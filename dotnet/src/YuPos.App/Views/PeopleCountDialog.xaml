@@ -26,15 +26,44 @@
 
         <TextBox x:Name="CountInput" Text="2" />
 
-        <!-- 常见人数做成快捷键，收银员少敲键盘 -->
-        <WrapPanel Margin="0,10,0,0">
-            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="1" Tag="1" />
-            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="2" Tag="2" />
-            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="3" Tag="3" />
-            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="4" Tag="4" />
-            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="5" Tag="5" />
-            <Button MinWidth="52" Margin="0,0,6,6" Click="OnQuickPick" Content="6" Tag="6" />
-        </WrapPanel>
+        <!--
+            常见人数做成快捷键，收银员少敲键盘。
+
+            4×4 = 16 格：第 1 格「不限」，剩下 15 格正好是 1~15。
+            用 UniformGrid 而不是 WrapPanel —— WrapPanel 按可用宽度换行，
+            字号一变（比如全局字号调整）就从 4 列变成 3 列，
+            一屏看不出这是"1~15 的人数表"；UniformGrid 永远 4×4。
+
+            「不限」= 不记录人数（PeopleCount = 0）：小票不打印人数行，
+            桌台图照常显示"有人"。0 本来就是领域里的"未填"值，
+            小票模板早就按 > 0 才打印。
+        -->
+        <UniformGrid
+            Margin="0,10,0,0"
+            Columns="4"
+            Rows="4">
+            <Button
+                Margin="0,0,6,6"
+                HorizontalAlignment="Stretch"
+                Click="OnUnlimited"
+                Content="不限"
+                ToolTip="不记录人数：小票上不打印人数行，桌台图照常显示有人" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="1" Tag="1" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="2" Tag="2" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="3" Tag="3" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="4" Tag="4" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="5" Tag="5" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="6" Tag="6" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="7" Tag="7" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="8" Tag="8" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="9" Tag="9" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="10" Tag="10" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="11" Tag="11" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="12" Tag="12" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="13" Tag="13" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="14" Tag="14" />
+            <Button Margin="0,0,6,6" Click="OnQuickPick" HorizontalAlignment="Stretch" Content="15" Tag="15" />
+        </UniformGrid>
 
         <TextBlock
             x:Name="ErrorText"

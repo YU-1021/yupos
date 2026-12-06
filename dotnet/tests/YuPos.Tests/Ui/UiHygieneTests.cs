@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace YuPos.Tests.Ui;
@@ -198,6 +199,52 @@ public class UiHygieneTests
         Assert.Contains("Property=\"IsMouseOver\"", body, StringComparison.Ordinal);
         Assert.Contains("Property=\"Background\"", body, StringComparison.Ordinal);
         Assert.Contains("AccentHover", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 开台人数快选必须是 <b>4×4</b>：首格「不限」，其余 1~15。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 16 个位置 = 4 列 × 4 行，所以「不限」占掉一格之后正好是 1~15。
+    /// 这不是巧合而是需求：多一个少一个都会让网格错位，
+    /// 或者出现"第 16 格是空的"这种一眼就不对的东西。
+    /// </para>
+    /// <para>
+    /// 也守住「不限」必须是<b>第一格</b>：它在 1 左边意味着"不填人数"，
+    /// 混在数字中间容易被当成第 16 个人数。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void 开台人数快选是四乘四且首格为不限()
+    {
+        var file = Path.Combine(AppRoot, "Views", "PeopleCountDialog.xaml");
+        Assert.True(File.Exists(file), $"找不到开台人数对话框：{file}");
+
+        var text = StripXmlComments(File.ReadAllText(file));
+
+        Assert.Contains("<UniformGrid", text, StringComparison.Ordinal);
+        Assert.Contains("Columns=\"4\"", text, StringComparison.Ordinal);
+        Assert.Contains("Rows=\"4\"", text, StringComparison.Ordinal);
+
+        var quick = Regex.Matches(text, @"Click=""OnQuickPick""[^/>]*Tag=""(?<n>\d+)""");
+        var numbers = quick
+            .Select(m => int.Parse(m.Groups["n"].Value, CultureInfo.InvariantCulture))
+            .ToArray();
+
+        Assert.Equal(Enumerable.Range(1, 15), numbers);
+
+        // 「不限」在第一格
+        var unlimitedAt = text.IndexOf("Click=\"OnUnlimited\"", StringComparison.Ordinal);
+        var firstNumberAt = text.IndexOf("Click=\"OnQuickPick\"", StringComparison.Ordinal);
+
+        Assert.True(unlimitedAt > 0, "没有「不限」这一格");
+        Assert.True(unlimitedAt < firstNumberAt, "「不限」必须是第一格（在 1 的左边）");
+        Assert.Contains("Content=\"不限\"", text, StringComparison.Ordinal);
+
+        // 15 个数字 + 不限 = 16 格，正好填满 4×4
+        Assert.Equal(16, text.Split("Click=\"OnQuickPick\"", StringSplitOptions.None).Length - 1
+            + (text.Split("Click=\"OnUnlimited\"", StringSplitOptions.None).Length - 1));
     }
 
     /// <summary>

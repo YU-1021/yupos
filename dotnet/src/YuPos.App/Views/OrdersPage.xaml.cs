@@ -220,8 +220,11 @@ public partial class OrdersPage : UserControl
 
         var order = detail.Order;
 
+        // 0 = 开台时选了「不限」，不显示人数（与小票口径一致）
+        var people = order.PeopleCount > 0 ? $"　{order.PeopleCount} 人" : string.Empty;
+
         DetailTitle.Text =
-            $"{order.OrderNo}　{TableText(order.TableNo)}　{order.PeopleCount} 人　{StatusText(order.Status)}"
+            $"{order.OrderNo}　{TableText(order.TableNo)}{people}　{StatusText(order.Status)}"
             + (string.IsNullOrWhiteSpace(order.CancelReason) ? string.Empty : $"（原因：{order.CancelReason}）");
 
         foreach (var line in detail.Lines.Lines.Where(l => l.EffectiveQty > 0 || l.IsVoid))
