@@ -88,6 +88,16 @@ public sealed class AppSettings
         public string LogDir { get; set; } = string.Empty;
 
         /// <summary>
+        /// 日志保留天数；<b>0 = 永不过期</b>（默认）。
+        /// </summary>
+        /// <remarks>
+        /// 默认不删：店里一天也就几兆，一年一两百兆，真出纠纷时
+        /// 去年的日志就是证据（"这单到底收没收钱"）。
+        /// 磁盘紧张的机器可以填 30 / 90 之类，超过天数的日期文件夹在启动时清掉。
+        /// </remarks>
+        public int LogKeepDays { get; set; }
+
+        /// <summary>
         /// 进入程序的店铺口令（scrypt 哈希，形如 <c>scrypt$salt$hash</c>）。
         /// 空 = 免口令，开机直接进入（单人小店常见）。
         /// </summary>
@@ -278,6 +288,10 @@ public sealed class AppSettings
         // 配置可能被人手改成 0 或负值，这里夹到合理区间，
         // 免得"填错一个数字 → 每张小票都卡 0 毫秒 → 全部未确认"。
         Printer.VerifyTimeoutMs = Math.Clamp(Printer.VerifyTimeoutMs, 200, 10000);
+
+        // 日志保留天数：负数是手改配置时的笔误，按"永不删除"处理；
+        // 上限十年 —— 再大就等于永不删除，没必要留着溢出风险。
+        App.LogKeepDays = App.LogKeepDays < 0 ? 0 : Math.Min(App.LogKeepDays, 3650);
 
         return this;
     }

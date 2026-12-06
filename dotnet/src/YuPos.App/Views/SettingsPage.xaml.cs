@@ -59,6 +59,8 @@ public partial class SettingsPage : UserControl
             System.Globalization.CultureInfo.InvariantCulture);
         OutputDirBox.Text = _config.App.OutputDir;
         LogDirBox.Text = _config.App.LogDir;
+        LogKeepDaysBox.Text = _config.App.LogKeepDays.ToString(
+            System.Globalization.CultureInfo.InvariantCulture);
         UpdateLogPathHint();
 
         // 模式：配置里是空的（未指定）时按"是否在模拟"来显示，避免默认就进生产
@@ -240,6 +242,16 @@ public partial class SettingsPage : UserControl
             // 表现就是"日志不再更新，重启后还报错"。在这里当场拦住。
             _config.App.OutputDir = NormalizeDirectory(OutputDirBox.Text, "输出目录");
             _config.App.LogDir = NormalizeDirectory(LogDirBox.Text, "日志目录");
+
+            // 保留天数：0 = 永不过期。这是"要不要删掉历史日志"的决定，
+            // 填错一个字符就悄悄变成"全删"或"永不删"，所以必须当场校验。
+            if (!int.TryParse(LogKeepDaysBox.Text.Trim(), out var logKeepDays) || logKeepDays < 0)
+            {
+                throw new DomainValidationException(
+                    "日志保留天数要填 0 或正整数（0 = 永不过期，推荐）");
+            }
+
+            _config.App.LogKeepDays = logKeepDays;
             _config.App.Mode = ProdRadio.IsChecked == true ? AppMode.Prod : AppMode.Dev;
 
             // 营业日切点：必须是 0~23 的整数，越界当场说清楚而不是默默回落
@@ -283,7 +295,10 @@ public partial class SettingsPage : UserControl
 
             // 日志目录当下就切过去：不重启也能在新位置看到"设置已保存"这条记录。
             // 建不出目录时 AppLog 自己静默降级（不再写日志），不会反过来打断保存。
-            YuPos.App.Diagnostics.AppLog.Init(_config.App.OutputDir, _config.App.LogDir);
+            YuPos.App.Diagnostics.AppLog.Init(
+                _config.App.OutputDir,
+                _config.App.LogDir,
+                _config.App.LogKeepDays);
             UpdateLogPathHint();
 
             // 顶栏的模式文字/店名、自检面板的路径都要跟着变 ——
@@ -480,7 +495,7 @@ public partial class SettingsPage : UserControl
         }
     }
 
-    /// <summary>把"保存后会写到哪里"写在输入框下面</summary>
+    /// <summary>把"保存后会写到哪里、留多久"写在输入框下面</summary>
     private void UpdateLogPathHint()
     {
         try
@@ -492,10 +507,15 @@ public partial class SettingsPage : UserControl
                     YuPos.App.Diagnostics.AppLog.DayFolderFormat,
                     System.Globalization.CultureInfo.InvariantCulture));
 
+            var retention = int.TryParse(LogKeepDaysBox.Text.Trim(), out var keep) && keep > 0
+                ? $"只留最近 {keep} 天（更早的启动时删掉）"
+                : "永不过期（不会自动删）";
+
             LogPathHintText.Text =
                 $"保存后写到：{root}{Environment.NewLine}"
                 + $"今天的两个文件：{Path.Combine(today, YuPos.App.Diagnostics.AppLog.FullFileName)}"
-                + $" 与 {Path.Combine(today, YuPos.App.Diagnostics.AppLog.ErrorFileName)}";
+                + $" 与 {Path.Combine(today, YuPos.App.Diagnostics.AppLog.ErrorFileName)}{Environment.NewLine}"
+                + $"留存：{retention}";
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {

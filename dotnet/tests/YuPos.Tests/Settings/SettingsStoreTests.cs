@@ -271,6 +271,26 @@ public class SettingsStoreTests
     }
 
     /// <summary>
+    /// 日志保留天数：默认<b>永不删除</b>；手改配置写成负数也按"永不删除"处理。
+    /// </summary>
+    /// <remarks>
+    /// 负数的处理最要紧：如果把 -5 当成"保留 -5 天"直接拿去比较日期，
+    /// 结果是<b>所有日志都被判过期、启动时全部删掉</b> —— 一个笔误换来历史日志清零。
+    /// </remarks>
+    [Fact]
+    public void 日志保留天数默认不删且负数按零处理()
+    {
+        Assert.Equal(0, new AppSettings().Normalize().App.LogKeepDays);
+
+        var negative = SettingsStore.Parse("""{ "app": { "logKeepDays": -5 } }""").Normalize();
+        Assert.Equal(0, negative.App.LogKeepDays);
+
+        // 上限十年：再大就等于永不删除，没必要留着溢出的余地
+        var huge = SettingsStore.Parse("""{ "app": { "logKeepDays": 99999 } }""").Normalize();
+        Assert.Equal(3650, huge.App.LogKeepDays);
+    }
+
+    /// <summary>
     /// 日志目录（<c>app.logDir</c>）要能存进配置、也能读回来。
     /// </summary>
     /// <remarks>
@@ -290,16 +310,19 @@ public class SettingsStoreTests
 
             var settings = new AppSettings();
             settings.App.LogDir = wanted;
+            settings.App.LogKeepDays = 30;
             SettingsStore.Save(settings, file);
 
             var text = File.ReadAllText(file);
 
             // 键名定死：界面上那一项读的是 app.logDir
             Assert.Contains("\"logDir\"", text, StringComparison.Ordinal);
+            Assert.Contains("\"logKeepDays\"", text, StringComparison.Ordinal);
 
             var loaded = SettingsStore.Load(file);
 
             Assert.Equal(wanted, loaded.App.LogDir);
+            Assert.Equal(30, loaded.App.LogKeepDays);
         }
         finally
         {

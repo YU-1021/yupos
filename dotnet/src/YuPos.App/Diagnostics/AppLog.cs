@@ -46,8 +46,20 @@ public static class AppLog
     /// <summary>单个日志文件的上限（超过就另起一个）</summary>
     public const long MaxFileBytes = 20L * 1024 * 1024;
 
-    /// <summary>日志保留天数（按日期文件夹整体清理）</summary>
-    public const int KeepDays = 30;
+    /// <summary>
+    /// 默认保留天数：<b>0 = 永不过期</b>。
+    /// </summary>
+    /// <remarks>
+    /// 默认不删是刻意的：店里那台机器一天写不了几兆，一年也就一两百兆，
+    /// 真出纠纷（"这单到底收没收钱"）时去年的日志就是证据。
+    /// 怕占地方的人可以在「设置 → 日志保留天数」里填一个数。
+    /// </remarks>
+    public const int KeepDaysDefault = 0;
+
+    /// <summary>当前生效的保留天数（0 = 永不过期）</summary>
+    public static int KeepDays => _keepDays;
+
+    private static int _keepDays = KeepDaysDefault;
 
     /// <summary>完整日志的文件名</summary>
     public const string FullFileName = "yupos.log";
@@ -87,11 +99,14 @@ public static class AppLog
     /// <param name="logDir">
     /// 日志根目录（设置里那一项）。留空则用 <c>{输出目录}\logs</c>。
     /// </param>
+    /// <param name="keepDays">
+    /// 保留天数，<b>0 = 永不过期</b>（默认）。超过这个天数的日期文件夹会在初始化时被删掉。
+    /// </param>
     /// <remarks>
     /// 可以在启动早期调用；<b>重复调用是安全的</b>（换目录时会重新清理旧文件）。
     /// 启动时会调两次：先默认目录（保证崩溃时也有日志），装配完按配置再指一次。
     /// </remarks>
-    public static void Init(string? outputDir = null, string? logDir = null)
+    public static void Init(string? outputDir = null, string? logDir = null, int keepDays = KeepDaysDefault)
     {
         lock (Gate)
         {
@@ -101,9 +116,11 @@ public static class AppLog
 
                 // 目录没变就不重复记一行：程序启动会调两次，
                 // 两次都一样时那条重复记录只会让人以为"启动了两次"
-                var changed = !string.Equals(_root, resolved, StringComparison.OrdinalIgnoreCase);
+                var changed = !string.Equals(_root, resolved, StringComparison.OrdinalIgnoreCase)
+                    || _keepDays != Math.Max(0, keepDays);
 
                 _root = resolved;
+                _keepDays = Math.Max(0, keepDays);
 
                 // 换了目录就把"当前文件"清掉：否则界面会指着上一个目录里的文件
                 // （测试里这一点很直观：同进程换目录后 CurrentFile 还是新建之前那个）
@@ -123,7 +140,7 @@ public static class AppLog
 
                 if (changed)
                 {
-                    Write("INFO", $"日志目录 {_root}");
+                    Write("INFO", $"日志目录 {_root}（保留：{RetentionText()}）");
                 }
             }
             catch
@@ -338,11 +355,15 @@ public static class AppLog
         }
     }
 
+    /// <summary>保留策略的人话描述（写进启动日志，省得事后猜"日志为什么没删/怎么少了"）</summary>
+    private static string RetentionText() =>
+        _keepDays <= 0 ? "永不过期" : $"最近 {_keepDays} 天";
+
     /// <summary>
-    /// 删掉超过保留期的日志。
+    /// 删掉超过保留期的日志（<b>保留天数为 0 时什么都不删</b>）。
     /// </summary>
     /// <remarks>
-    /// <b>按日期文件夹整体删</b>：一天两个文件，30 天就是 60 个，逐个算反而更容易算错。
+    /// <b>按日期文件夹整体删</b>：一天两个文件，按天算反而比按文件算更不容易漏。
     /// 另外顺带清理升级前平铺在根目录的 <c>yupos-YYYYMMDD.log</c>，
     /// 否则老机器上那份旧日志会永远留着。
     /// <para>
@@ -356,7 +377,14 @@ public static class AppLog
             return;
         }
 
-        var deadline = DateTime.Now.Date.AddDays(-KeepDays);
+        // 0 = 永不过期：连遍历都不做。店里那台机器一天几兆，
+        // 留着的价值（"这单到底收没收钱"）比省下那点磁盘大得多。
+        if (_keepDays <= 0)
+        {
+            return;
+        }
+
+        var deadline = DateTime.Now.Date.AddDays(-_keepDays);
 
         try
         {

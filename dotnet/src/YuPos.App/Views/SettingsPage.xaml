@@ -137,6 +137,24 @@
                             Foreground="{StaticResource Muted}"
                             TextWrapping="Wrap" />
 
+                        <TextBlock Margin="0,10,0,4" Text="日志保留天数" />
+                        <StackPanel Orientation="Horizontal">
+                            <TextBox
+                                x:Name="LogKeepDaysBox"
+                                Width="70"
+                                ToolTip="0 = 永不过期（默认）。填 30 就是只留最近 30 天" />
+                            <TextBlock
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource Muted}"
+                                Text="天（0 = 永不过期，默认）" />
+                        </StackPanel>
+                        <TextBlock
+                            Margin="0,4,0,0"
+                            Foreground="{StaticResource Muted}"
+                            TextWrapping="Wrap"
+                            Text="超过这个天数的日期文件夹会在程序启动时被删掉。磁盘不紧张就留 0：真出纠纷时去年的日志就是证据。" />
+
                         <Button
                             Margin="0,20,0,0"
                             HorizontalAlignment="Left"

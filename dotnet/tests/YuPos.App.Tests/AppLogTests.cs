@@ -322,6 +322,7 @@ public class AppLogTests
     public void 超过保留期的日期文件夹会被清掉()
     {
         var dir = NewDir();
+        const int Keep = 30;
 
         try
         {
@@ -330,7 +331,7 @@ public class AppLogTests
 
             var oldDay = Path.Combine(
                 logs,
-                DateTime.Now.AddDays(-(AppLog.KeepDays + 5)).ToString(
+                DateTime.Now.AddDays(-(Keep + 5)).ToString(
                     AppLog.DayFolderFormat,
                     System.Globalization.CultureInfo.InvariantCulture));
             Directory.CreateDirectory(oldDay);
@@ -344,7 +345,7 @@ public class AppLogTests
             Directory.CreateDirectory(recentDay);
             File.WriteAllText(Path.Combine(recentDay, AppLog.FullFileName), "最近");
 
-            AppLog.Init(dir);
+            AppLog.Init(dir, logDir: null, keepDays: Keep);
 
             Assert.False(Directory.Exists(oldDay), "超过保留期的日期文件夹应当被整个删掉");
             Assert.True(Directory.Exists(recentDay), "保留期内的不能删");
@@ -376,7 +377,8 @@ public class AppLogTests
             Directory.SetLastWriteTime(mine, DateTime.Now.AddDays(-1000));
             File.SetLastWriteTime(mineFile, DateTime.Now.AddDays(-1000));
 
-            AppLog.Init(dir);
+            // 显式给保留天数：不给就是"永不过期"，那这个用例什么也证明不了
+            AppLog.Init(dir, logDir: null, keepDays: 30);
 
             Assert.True(File.Exists(mineFile), "名字不是日期的目录不该被清理");
         }
@@ -402,7 +404,7 @@ public class AppLogTests
 
             var old = Path.Combine(logs, "yupos-20200101.log");
             File.WriteAllText(old, "很久以前");
-            File.SetLastWriteTime(old, DateTime.Now.AddDays(-(AppLog.KeepDays + 5)));
+            File.SetLastWriteTime(old, DateTime.Now.AddDays(-35));
 
             // 文件名里的日期必须落在保留期内，
             // 否则这条断言会随真实日期变红（2026-11-01 在今天已经算过期了）
@@ -414,10 +416,72 @@ public class AppLogTests
             File.WriteAllText(recent, "最近");
             File.SetLastWriteTime(recent, DateTime.Now.AddDays(-1));
 
-            AppLog.Init(dir);
+            AppLog.Init(dir, logDir: null, keepDays: 30);
 
             Assert.False(File.Exists(old), "超过保留期的旧日志应当被清掉");
             Assert.True(File.Exists(recent), "保留期内的不能删");
+        }
+        finally
+        {
+            CleanUp(dir);
+        }
+    }
+
+    /// <summary>
+    /// <b>默认永不过期</b>：不填天数就一条都不删。
+    /// </summary>
+    /// <remarks>
+    /// 这是刻意选的默认值：日志是"这单到底收没收钱"的证据，
+    /// 自动删掉的风险比占那几十兆磁盘大得多。想删得自己填天数。
+    /// </remarks>
+    [Fact]
+    public void 默认永不过期不删任何日志()
+    {
+        var dir = NewDir();
+
+        try
+        {
+            var logs = Path.Combine(dir, "logs");
+
+            var oldDay = Path.Combine(
+                logs,
+                DateTime.Now.AddDays(-1000).ToString(
+                    AppLog.DayFolderFormat,
+                    System.Globalization.CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(oldDay);
+
+            var oldFile = Path.Combine(oldDay, AppLog.FullFileName);
+            File.WriteAllText(oldFile, "三年前的日志");
+
+            // 旧版平铺格式同理：默认也不清
+            var oldFlat = Path.Combine(logs, "yupos-20200101.log");
+            File.WriteAllText(oldFlat, "旧版平铺");
+
+            AppLog.Init(dir);
+
+            Assert.Equal(0, AppLog.KeepDays);
+            Assert.True(File.Exists(oldFile), "默认不删日期文件夹");
+            Assert.True(File.Exists(oldFlat), "默认也不清旧格式文件");
+        }
+        finally
+        {
+            CleanUp(dir);
+        }
+    }
+
+    /// <summary>保留天数是设置项：传进来要生效、要能读回，改回 0 就恢复"永不删"</summary>
+    [Fact]
+    public void 保留天数可以指定也能读回()
+    {
+        var dir = NewDir();
+
+        try
+        {
+            AppLog.Init(dir, logDir: null, keepDays: 7);
+            Assert.Equal(7, AppLog.KeepDays);
+
+            AppLog.Init(dir);
+            Assert.Equal(0, AppLog.KeepDays);
         }
         finally
         {
