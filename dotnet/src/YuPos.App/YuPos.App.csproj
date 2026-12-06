@@ -35,6 +35,14 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+
+    <!--
+      进程名 / 可执行文件名 = **YuPOS**（原名 YuPos.App.exe）。
+
+      任务管理器里显示的就是它，也是店主口里"那个程序"的名字。
+      项目名与命名空间保持 YuPos.*（改了要动几百个文件，且对使用者毫无意义）。
+    -->
+    <AssemblyName>YuPOS</AssemblyName>
   </PropertyGroup>
 
 </Project>

@@ -62,11 +62,18 @@ internal static class WpfTestHost
             // **顺序必须与 App.xaml 完全一致**（HC 皮肤 → HC 模板 → 本项目主题）。
             // 测试环境与真机外观不一致时，LayoutHealthTests 断言的就不是真机布局，
             // 等于白测 —— 这类"测了个假对象"的问题比没测更糟。
+            //
+            // ‼️ 本程序集的 pack 名要**运行时取**，不能写死 "YuPos.App"：
+            // 可执行文件已经改名叫 YuPOS（进程名），写死的那份 URI 会去
+            // 加载一个不存在的程序集，整个测试主机直接崩掉
+            // （症状是"只跑了七八个用例就中止"）。
+            var appAssembly = typeof(YuPos.App.App).Assembly.GetName().Name;
+
             foreach (var source in new[]
                      {
                          "pack://application:,,,/HandyControl;component/Themes/SkinDefault.xaml",
                          "pack://application:,,,/HandyControl;component/Themes/Theme.xaml",
-                         "pack://application:,,,/YuPos.App;component/Themes/AppTheme.xaml"
+                         $"pack://application:,,,/{appAssembly};component/Themes/AppTheme.xaml"
                      })
             {
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary

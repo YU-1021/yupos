@@ -92,7 +92,7 @@ public partial class App : System.Windows.Application
                 + "同时开两个会让单号重复、两台界面各改各的，所以这里不让开第二个。\n\n"
                 + "请切换到已经开着的那个窗口；如果找不到它，"
                 + "先在任务栏里找一找，或重启电脑后再试。",
-                "yupos 已经在运行",
+                "YuPOS 已经在运行",
                 MessageBoxImage.Information);
 
             Shutdown(0);
@@ -125,7 +125,7 @@ public partial class App : System.Windows.Application
                 $"启动失败，无法打开数据库。\n\n{ex.Message}{detail}\n\n" +
                 $"数据库位置：\n{AppServices.DatabaseFile}\n\n" +
                 "请确认该文件没有被其它程序占用，并检查磁盘空间。",
-                "yupos 启动失败",
+                "YuPOS 启动失败",
                 MessageBoxImage.Error);
 
             Shutdown(1);
@@ -243,7 +243,7 @@ public partial class App : System.Windows.Application
                 $"最后一次：{e.Exception.Message}\n\n" +
                 $"日志：{AppLog.CurrentFile}\n\n" +
                 "建议记下手上的单、重启程序再继续。",
-                "yupos 出错了",
+                "YuPOS 出错了",
                 MessageBoxImage.Warning);
 
             _uiExceptionCount = 0;
@@ -255,7 +255,7 @@ public partial class App : System.Windows.Application
             $"原因：{e.Exception.Message}\n\n" +
             (healed ? "界面已自动重载，可以继续用。\n\n" : string.Empty) +
             $"日志：{AppLog.CurrentFile}",
-            "yupos 出错了",
+            "YuPOS 出错了",
             MessageBoxImage.Warning);
     }
 
@@ -390,7 +390,7 @@ public partial class App : System.Windows.Application
         {
             MessageBox.Show(
                 $"清空订单失败：{ex.Message}",
-                "yupos",
+                "YuPOS",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
@@ -438,7 +438,7 @@ public partial class App : System.Windows.Application
                 $"数据库已重建，下次启动会按最新结构新建。\n\n" +
                 $"数据库：{dbFile}\n" +
                 $"原库备份：{(Directory.Exists(backupDir) ? backupDir : "（原先没有数据库文件）")}",
-                "yupos 重建数据库",
+                "YuPOS 重建数据库",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
         }
@@ -446,7 +446,7 @@ public partial class App : System.Windows.Application
         {
             MessageBox.Show(
                 $"重建数据库失败：{ex.Message}\n\n数据库：{dbFile}",
-                "yupos 重建失败",
+                "YuPOS 重建失败",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
