@@ -24,7 +24,7 @@
     <InvariantGlobalization>false</InvariantGlobalization>
 
     <!-- 版本与旧版对齐，便于双轨比对与升级路径说明 -->
-    <Version>0.2.2</Version>
+    <Version>0.1.3</Version>
     <Product>YuPOS</Product>
     <Company>YuPOS</Company>
 
